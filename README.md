@@ -2,6 +2,18 @@
 
 LDP（Loader & Dumper Platform）是 **OB Loader/Dumper 4.3.5 的轻量可视化编排平台**，用于配置数据任务、管理执行节点，以及查看任务状态、日志和结果证据。平台沿用官方工具能力，支持范围与真实验证状态以[开发任务地图](docs/03-technical/development-task-map.md)为准。
 
+## 1.0.0 验收候选
+
+三套候选安装包、`SHA256SUMS.txt` 和 `release-manifest.json` 存放在 [GitHub Releases](https://github.com/Dionysus-YT/ob-data-orch/releases) 的 `v1.0.0-rc.7` 草稿中，由仓库维护者取得。包内版本为 `1.0.0`，构建自[提交 `6d536ee`](https://github.com/Dionysus-YT/ob-data-orch/commit/6d536eee164525c022fccff43d6dbf44eac6122b)。下载后先按 `SHA256SUMS.txt` 校验，再按[安装步骤](#使用安装包)启动。
+
+| 目标 | 本批候选验收结果 |
+| --- | --- |
+| Windows x86_64 | Windows 11 上通过隔离进程启动、HTTPS 登录、Agent 注册和心跳。 |
+| Linux x86_64 | Ubuntu 22.04.5 WSL2 上通过 systemd 安装、服务重启和同身份 Agent 心跳。 |
+| Linux aarch64 | CentOS Linux 7 AltArch 上通过 systemd 安装、服务重启和同身份 Agent 心跳。 |
+
+三套环境均完成 Java 8 和 OB Loader/Dumper `4.3.5` 的版本查询。正式发布待完成 Windows 服务安装与重启，以及三平台的导出、普通导入、旁路导入真实任务验收。 [首版验收](docs/03-technical/development-task-map.md#首版验收)
+
 ## 部署方式
 
 一台控制面连接一台或多台 Agent：
@@ -43,7 +55,7 @@ npm --prefix web ci
 
 Vite 由开发入口管理，浏览器统一访问上面的 HTTPS 地址。稳定后再执行下方构建与安装包升级流程。详细说明见[源码开发模式](docs/03-technical/deployment-operations.md#源码开发模式)。
 
-## 稳定版本：安装包启动
+## 使用安装包
 
 组件程序与系统服务统一命名为 `ldp_server`、`ldp_agent`。已有旧命名安装先按[组件命名切换](docs/03-technical/deployment-operations.md#2026-11-04-ldp-组件命名切换)更新原目录启动器，再就地升级，保留配置与节点身份。
 
