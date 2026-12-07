@@ -86,14 +86,14 @@ func TestOpenAPICoversConfirmedOperations(t *testing.T) {
 		"/agent/v1/enrollments:exchange":                          {"post"},
 		"/agent/v1/runtime-configuration:sync":                    {"post"},
 		"/agent/v1/heartbeats":                                    {"post"},
-		"/agent/v1/executions:claim":                              {"post"},
+		"/agent/v1/executions:claim-next":                         {"post"},
 		"/agent/v1/executions/{executionId}:acknowledge-lease":    {"post"},
 		"/agent/v1/executions/{executionId}:renew-lease":          {"post"},
 		"/agent/v1/executions/{executionId}:poll-control":         {"post"},
 		"/agent/v1/executions/{executionId}/secret-slots:resolve": {"post"},
-		"/agent/v1/executions/{executionId}/events:append":        {"post"},
-		"/agent/v1/executions/{executionId}/logs:append":          {"post"},
-		"/agent/v1/executions/{executionId}/logs:gap":             {"post"},
+		"/agent/v1/executions/{executionId}:events:append":        {"post"},
+		"/agent/v1/executions/{executionId}:logs:append":          {"post"},
+		"/agent/v1/executions/{executionId}:logs:gap":             {"post"},
 		"/agent/v1/executions/{executionId}:reconcile":            {"post"},
 		"/agent/v1/executions/{executionId}:release":              {"post"},
 		"/agent/v1/prechecks:claim-next":                          {"post"},
@@ -416,7 +416,7 @@ func TestOpenAPI任务日志仅遮蔽秘密并保留运行上下文(t *testing.T
 			t.Fatalf("%s 未声明已确认的任务日志可见边界", path)
 		}
 	}
-	agentLogs := object(t, object(t, paths, "/agent/v1/executions/{executionId}/logs:append"), "post")
+	agentLogs := object(t, object(t, paths, "/agent/v1/executions/{executionId}:logs:append"), "post")
 	if agentLogs["x-redaction"] != "AGENT_BEFORE_UPLOAD_SECRETS_ONLY" || agentLogs["x-log-content-boundary"] != "SECRETS_ONLY_WITH_OPERATIONAL_CONTEXT" {
 		t.Fatal("Agent 日志上传没有声明秘密遮蔽与运行上下文保留边界")
 	}

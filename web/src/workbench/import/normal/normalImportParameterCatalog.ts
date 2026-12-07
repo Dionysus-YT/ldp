@@ -18,7 +18,7 @@ const groups: readonly ParameterGroup[] = [
 
 // 字段提示与目录共用含义，避免同一参数在不同入口出现两套解释。
 const details: Record<string, ParameterDetail> = {
-  host: { label: '连接地址', description: '目标数据源的 ODP 地址；由受管连接上下文提供。' },
+  host: { label: '连接地址', description: '目标数据源的连接地址；由受管连接上下文提供。' },
   port: { label: 'SQL 端口', description: '目标数据源的 SQL 连接端口，不是旁路 RPC 端口。' },
   user: { label: '数据库账号', description: '目标数据源的完整数据库账号，由受管连接上下文提供。' },
   password: { label: '数据库凭据', description: '由安全凭据通道短时解析；页面、配置摘要和命令预览不得展示秘密。' },

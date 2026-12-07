@@ -53,7 +53,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request, principal i
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "OVERVIEW_UNAVAILABLE", "无法读取首页快照，请稍后重试。", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "OVERVIEW_UNAVAILABLE", "无法读取首页快照，请稍后重试。", true, err)
 		return
 	}
 	projection := s.projectOverview(ctx, principal, query, facts)

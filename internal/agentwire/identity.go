@@ -14,12 +14,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ob-data-orch/internal/credential"
 	"ob-data-orch/internal/identifier"
 	"ob-data-orch/internal/nodefacts"
 	"ob-data-orch/internal/outputpath"
+	"ob-data-orch/internal/servicelog"
 )
 
 const (
@@ -103,14 +105,20 @@ type AgentIdentity struct {
 	NodeID  string
 }
 
-// StateStore 管理仅属于本机 Agent 的受保护身份状态。
+// StateStore 保存本机 Agent 的受保护身份和已应用配置，并为固定机器协议提供同一身份的认证通道。
 // 机器凭据和一次性关联材料始终位于 AES-GCM 密文中，根密钥由平台受保护载体保存。
 type StateStore struct {
 	// runtimeMu 保证工具领取与执行期间的配置不会被心跳同步替换。
-	runtimeMu   sync.RWMutex
-	directory   string
-	statePath   string
-	rootKeyPath string
+	runtimeMu sync.RWMutex
+	// 已核验的内容变更优先于后续领取。同步与诊断计数由 runtimeSyncMu 串行维护。
+	runtimeUpdatePending atomic.Bool
+	runtimeSyncMu        sync.Mutex
+	runtimeSyncDelays    servicelog.FailureSeries
+	clientMu             sync.Mutex
+	client               *httpsClient
+	directory            string
+	statePath            string
+	rootKeyPath          string
 }
 
 type identityState struct {
@@ -139,11 +147,11 @@ type encryptedIdentityState struct {
 // 它只校验路径，不在调用时创建密钥或状态文件，避免普通启动意外改变机器身份。
 func OpenStateStore(directory string) (*StateStore, error) {
 	if strings.TrimSpace(directory) == "" || strings.ContainsRune(directory, 0) {
-		return nil, ErrIdentityUnavailable
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_DIRECTORY_INVALID", "本机身份目录未配置或路径无效", nil)
 	}
 	absDirectory, err := filepath.Abs(directory)
 	if err != nil {
-		return nil, ErrIdentityUnavailable
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_DIRECTORY_RESOLVE_FAILED", "无法解析本机身份目录", err)
 	}
 	return &StateStore{
 		directory:   filepath.Clean(absDirectory),
@@ -174,10 +182,10 @@ func (s *StateStore) LogQueueDirectory() (string, error) {
 // 仅本机明确请求重新注册时才替换已完成关联；待关联材料始终不可覆盖，防止丢失安全重试能力。
 func (s *StateStore) PrepareEnrollment(input EnrollmentConfig) error {
 	if s == nil || !validEnrollmentConfig(input) {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_ENROLLMENT_CONFIGURATION_INVALID", "本机 Agent 关联输入未通过校验，未保存关联状态", nil)
 	}
 	if err := ensurePrivateDirectory(s.directory); err != nil {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_DIRECTORY_PREPARE_FAILED", "无法为运行账户准备私有身份目录", err)
 	}
 	if existing, found, err := s.loadState(); err != nil {
 		return err
@@ -185,7 +193,7 @@ func (s *StateStore) PrepareEnrollment(input EnrollmentConfig) error {
 		defer existing.destroy()
 		if !existing.pendingEnrollment() {
 			if !input.ReplaceExisting {
-				return ErrIdentityUnavailable
+				return OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_ALREADY_ASSOCIATED", "已有已关联的机器身份，需通过显式重新注册入口变更", nil)
 			}
 		} else {
 			if existing.EnrollmentID == input.EnrollmentID && existing.NodeID == input.NodeID && bytes.Equal(existing.EnrollmentMaterial, input.EnrollmentMaterial) {
@@ -226,10 +234,10 @@ func (s *StateStore) PrepareEnrollment(input EnrollmentConfig) error {
 	// 注册时先建立私有队列，让环境检查不依赖首次领取；失败时尚未替换旧身份。
 	queueRoot := filepath.Join(s.directory, "log-queues")
 	if err := ensurePrivateDirectory(queueRoot); err != nil {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_LOG_QUEUE_DIRECTORY_PREPARE_FAILED", "无法准备私有日志队列根目录，未替换原身份", err)
 	}
 	if err := ensurePrivateDirectory(filepath.Join(queueRoot, agentID)); err != nil {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_LOG_QUEUE_NAMESPACE_PREPARE_FAILED", "无法为新身份创建日志队列目录，未替换原身份", err)
 	}
 	return s.saveState(&state)
 }
@@ -242,15 +250,15 @@ func (s *StateStore) EnsureEnrollment(ctx context.Context) error {
 		return err
 	}
 	if !found {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_NOT_ENROLLED", "本机没有可用于关联的身份状态，请完成注册", nil)
 	}
 	defer state.destroy()
 	if !state.pendingEnrollment() {
 		return nil
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	runtimeConfiguration, err := client.exchangeEnrollment(ctx, &state)
 	if err != nil {
@@ -275,18 +283,18 @@ func (s *StateStore) SendHeartbeat(ctx context.Context, input Heartbeat) (Heartb
 		return HeartbeatResult{}, err
 	}
 	if !found {
-		return HeartbeatResult{}, ErrIdentityUnavailable
+		return HeartbeatResult{}, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_NOT_ENROLLED", "本机尚无机器身份，未发送心跳", nil)
 	}
 	defer state.destroy()
 	if state.pendingEnrollment() {
 		return HeartbeatResult{}, ErrEnrollmentPending
 	}
 	if !validHeartbeat(input) {
-		return HeartbeatResult{}, ErrProtocolRejected
+		return HeartbeatResult{}, OperationFailure(ErrProtocolRejected, "HEARTBEAT_FACTS_INVALID", "Agent 心跳字段未通过本机协议校验，未发送心跳", nil)
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return HeartbeatResult{}, ErrIdentityUnavailable
+		return HeartbeatResult{}, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -320,11 +328,14 @@ func (s *StateStore) RuntimeConfiguration() (RuntimeConfiguration, error) {
 		return RuntimeConfiguration{}, err
 	}
 	if !found {
-		return RuntimeConfiguration{}, ErrIdentityUnavailable
+		return RuntimeConfiguration{}, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_NOT_ENROLLED", "本机尚无机器身份，无法读取已应用的运行配置", nil)
 	}
 	defer state.destroy()
-	if state.pendingEnrollment() || !validRuntimeConfiguration(state.RuntimeConfiguration) {
-		return RuntimeConfiguration{}, ErrIdentityUnavailable
+	if state.pendingEnrollment() {
+		return RuntimeConfiguration{}, OperationFailure(ErrIdentityUnavailable, "AGENT_RUNTIME_ENROLLMENT_PENDING", "机器关联未完成，运行配置尚不可用", nil)
+	}
+	if !validRuntimeConfiguration(state.RuntimeConfiguration) {
+		return RuntimeConfiguration{}, OperationFailure(ErrIdentityUnavailable, "AGENT_RUNTIME_CONFIGURATION_MISSING", "本机没有已应用且有效的运行配置", nil)
 	}
 	configuration := state.RuntimeConfiguration
 	configuration.AllowedRoots = append([]string(nil), state.RuntimeConfiguration.AllowedRoots...)
@@ -335,37 +346,44 @@ func (s *StateStore) loadState() (identityState, bool, error) {
 	if s == nil {
 		return identityState{}, false, ErrIdentityUnavailable
 	}
-	if info, err := os.Lstat(s.statePath); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(s.statePath)
+	if errors.Is(err, os.ErrNotExist) {
 		return identityState{}, false, nil
-	} else if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-		return identityState{}, false, ErrIdentityUnavailable
+	}
+	if err != nil {
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_STATE_STAT_FAILED", "无法检查本机身份文件", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_STATE_FILE_INVALID", "本机身份状态必须是受保护的普通文件，已拒绝加载", nil)
 	}
 	if err := securePrivatePath(s.statePath, false); err != nil {
-		return identityState{}, false, ErrIdentityUnavailable
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_STATE_ACCESS_UNSAFE", "本机身份文件未通过运行账户的权限校验", err)
 	}
 	content, err := os.ReadFile(s.statePath)
 	if err != nil {
-		return identityState{}, false, ErrIdentityUnavailable
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_STATE_READ_FAILED", "无法读取本机身份文件", err)
 	}
 	defer credential.Zero(content)
-	if info, err := os.Lstat(s.rootKeyPath); err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-		return identityState{}, false, ErrIdentityUnavailable
+	if info, err := os.Lstat(s.rootKeyPath); errors.Is(err, os.ErrNotExist) {
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_ROOT_KEY_MISSING", "本机身份文件已存在，但配套根密钥缺失，请恢复原密钥", nil)
+	} else if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_ROOT_KEY_FILE_INVALID", "本机身份根密钥路径未通过检查", err)
 	}
 	if err := securePrivatePath(s.rootKeyPath, false); err != nil {
-		return identityState{}, false, ErrIdentityUnavailable
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_ROOT_KEY_ACCESS_UNSAFE", "本机身份根密钥未通过运行账户的权限校验", err)
 	}
 	rootKey, err := s.loadOrCreateRootKey()
 	if err != nil {
-		return identityState{}, false, ErrIdentityUnavailable
+		return identityState{}, false, err
 	}
 	defer credential.Zero(rootKey)
 	state, err := decryptIdentityState(content, rootKey, identityAAD(s.statePath))
 	if err != nil {
-		return identityState{}, false, ErrIdentityUnavailable
+		return identityState{}, false, err
 	}
 	if !validIdentityState(state) {
 		state.destroy()
-		return identityState{}, false, ErrIdentityUnavailable
+		return identityState{}, false, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_PAYLOAD_INVALID", "本机身份解密成功，但关联或机器身份字段不符合要求", nil)
 	}
 	return state, true, nil
 }
@@ -375,20 +393,20 @@ func (s *StateStore) saveState(state *identityState) error {
 		return ErrIdentityUnavailable
 	}
 	if err := ensurePrivateDirectory(s.directory); err != nil {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_DIRECTORY_PREPARE_FAILED", "无法准备私有身份目录，身份状态未保存", err)
 	}
 	rootKey, err := s.loadOrCreateRootKey()
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	defer credential.Zero(rootKey)
 	content, err := encryptIdentityState(*state, rootKey, identityAAD(s.statePath))
 	if err != nil {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_ENCRYPT_FAILED", "本机身份状态未能加密，未写入磁盘", err)
 	}
 	defer credential.Zero(content)
 	if err := writePrivateFileAtomically(s.statePath, content); err != nil {
-		return ErrIdentityUnavailable
+		return OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_SAVE_UNCONFIRMED", "本机身份状态未确认持久化", err)
 	}
 	return nil
 }
@@ -408,7 +426,7 @@ func (s *StateStore) loadOrCreateRootKey() ([]byte, error) {
 	}
 	rootKey, err := credential.LoadOrCreateRootKey(s.rootKeyPath, identityRootKeyID)
 	if err != nil {
-		return nil, ErrIdentityUnavailable
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_ROOT_KEY_LOAD_FAILED", "无法加载本机身份根密钥", err)
 	}
 	if err := securePrivatePath(s.rootKeyPath, false); err != nil {
 		credential.Zero(rootKey)
@@ -448,7 +466,7 @@ func encryptIdentityState(state identityState, rootKey []byte, aad []byte) ([]by
 func decryptIdentityState(content, rootKey, aad []byte) (identityState, error) {
 	var record encryptedIdentityState
 	if err := decodeStrictJSON(content, &record); err != nil || record.FormatVersion != identityStateFormatVersion || len(record.Nonce) == 0 || len(record.Ciphertext) == 0 {
-		return identityState{}, errors.New("identity state record is invalid")
+		return identityState{}, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_RECORD_INVALID", "本机身份文件的格式、版本或加密字段无效", nil)
 	}
 	defer credential.Zero(record.Nonce)
 	defer credential.Zero(record.Ciphertext)
@@ -458,16 +476,16 @@ func decryptIdentityState(content, rootKey, aad []byte) (identityState, error) {
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil || len(record.Nonce) != gcm.NonceSize() {
-		return identityState{}, errors.New("identity state cipher is invalid")
+		return identityState{}, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_CIPHER_INVALID", "本机身份文件的加密参数无效", nil)
 	}
 	plaintext, err := gcm.Open(nil, record.Nonce, record.Ciphertext, aad)
 	if err != nil {
-		return identityState{}, err
+		return identityState{}, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_AUTHENTICITY_FAILED", "本机身份密文未通过认证，请核对配套根密钥与原安装目录", nil)
 	}
 	defer credential.Zero(plaintext)
 	var state identityState
 	if err := decodeStrictJSON(plaintext, &state); err != nil {
-		return identityState{}, err
+		return identityState{}, OperationFailure(ErrIdentityUnavailable, "AGENT_IDENTITY_PAYLOAD_INVALID", "本机身份解密成功，但身份数据格式无效", nil)
 	}
 	return state, nil
 }

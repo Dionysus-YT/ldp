@@ -103,7 +103,7 @@ for (const target of [
       toolHome: '/opt/synthetic-tools', javaPath: '/opt/synthetic-java/bin/java',
     }])
     await expect(page.locator('.node-detail-title')).toContainText('Linux · ' + target.architecture)
-    await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ob-data-orch-agent-' + target.package + '.zip')
+    await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ldp_agent-' + target.package + '.zip')
     await expect(page.getByRole('region', { name: '完成 Agent 关联', exact: true }).getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveCount(0)
     expect(state.enrollments).toBe(0)
     await expect(page.getByRole('region', { name: '完成 Agent 关联', exact: true })).toContainText('root 或 sudo 权限运行 start.sh')
@@ -214,7 +214,7 @@ test('校验定位、预算 DTO 与创建后独立签发沿用原注册流程', 
     toolHome: 'E:/synthetic-tools', javaPath: 'C:/synthetic-java/bin/java.exe',
     budgetPolicy: { systemReservedBytes: 2147483648, taskOverheadBytes: 1342177280 },
   }])
-  await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ob-data-orch-agent-windows-x86_64.zip')
+  await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ldp_agent-windows-x86_64.zip')
   await expect(page.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveCount(1)
   expect(state.enrollments).toBe(0)
   await page.getByRole('button', { name: '生成一次性注册码' }).click()

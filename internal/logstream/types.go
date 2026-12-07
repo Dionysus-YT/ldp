@@ -102,6 +102,12 @@ type PageCursor struct {
 	RecordOffset int
 }
 
+// PositionedRecord 将已校验的日志与它自己的续读位置绑定，供单条 SSE 事件发送。
+type PositionedRecord struct {
+	Record Record
+	Cursor PageCursor
+}
+
 // IndexedBatch 是 SQLite 索引定位 JSONL 批次所需的非正文元数据。
 // Message 始终留在分段文件，不能加入本结构或 SQLite 索引实现。
 type IndexedBatch struct {
@@ -144,9 +150,11 @@ type IndexedSegment struct {
 // AppendPlan 是文件追加前从 SQLite 取得的活动段和序号事实。
 // 先 fsync 文件再登记 Batch，调用方若登记失败必须截断到 SegmentByteLength。
 type AppendPlan struct {
-	Decision          BatchDecision
-	ExpectedSequence  int64
-	LastDigest        string
+	Decision         BatchDecision
+	ExpectedSequence int64
+	LastDigest       string
+	// TaskID 来自索引中的执行归属，只用于通知对应任务的订阅者。
+	TaskID            string
 	SegmentID         string
 	SegmentOrdinal    int64
 	SegmentByteLength int64

@@ -13,10 +13,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ob-data-orch/internal/servicelog"
 )
 
 const (
 	persistedLogPageSize = 200
+	streamPageBodyBytes  = 1 << 20
 	maxSegmentBytes      = 8 << 20
 )
 
@@ -29,8 +32,9 @@ type PersistentStore struct {
 	root          string
 	index         BatchIndex
 	writers       map[string]*SegmentWriter
-	updates       chan struct{}
 	needsRecovery bool
+	subscribersMu sync.Mutex
+	subscribers   map[string]map[chan struct{}]struct{}
 }
 
 // NewPersistentStore 创建控制面本机分段日志存储。
@@ -44,10 +48,10 @@ func NewPersistentStore(root string, index BatchIndex) (*PersistentStore, error)
 		return nil, fmt.Errorf("resolve log root: %w", err)
 	}
 	return &PersistentStore{
-		root:    filepath.Clean(absRoot),
-		index:   index,
-		writers: make(map[string]*SegmentWriter),
-		updates: make(chan struct{}, 1),
+		root:        filepath.Clean(absRoot),
+		index:       index,
+		writers:     make(map[string]*SegmentWriter),
+		subscribers: make(map[string]map[chan struct{}]struct{}),
 		// 新建实例必须先核对上一次进程留下的活动段，不能假设内存句柄仍存在。
 		needsRecovery: true,
 	}, nil
@@ -191,7 +195,8 @@ func (store *PersistentStore) appendIndexedLocked(ctx context.Context, entry Ind
 		}
 		return BatchResult{}, ErrStorageCorrupt
 	}
-	store.notify()
+	// 登记已提交，即使随后封段需要恢复，也应唤醒订阅者重新检查持久水位。
+	defer store.notify(plan.TaskID)
 	if entry.SegmentOffsetEnd >= maxSegmentBytes {
 		if err := store.sealWriterLocked(ctx, entry.SegmentID, writer); err != nil {
 			return BatchResult{}, err
@@ -203,96 +208,109 @@ func (store *PersistentStore) appendIndexedLocked(ctx context.Context, entry Ind
 // ReadPage 从一个固定快照读取最多 200 条已登记记录。
 // cursor 为 nil 时先固定当前水位；后续页不会混入新批次，保证阅读位置稳定。
 func (store *PersistentStore) ReadPage(ctx context.Context, taskID string, cursor *PageCursor) ([]Record, *PageCursor, *PageCursor, error) {
-	return store.readPageLimit(ctx, taskID, cursor, persistedLogPageSize)
+	page, more, err := store.readTaskLogPage(ctx, taskID, cursor, false, 0)
+	return taskLogPageRecords(page, more, nil, err)
 }
 
-func (store *PersistentStore) readPageLimit(ctx context.Context, taskID string, cursor *PageCursor, limit int) ([]Record, *PageCursor, *PageCursor, error) {
-	if store == nil || strings.TrimSpace(taskID) == "" || limit < 1 || limit > persistedLogPageSize {
-		return nil, nil, nil, ErrInvalidInput
+func (store *PersistentStore) readTaskLogPage(ctx context.Context, taskID string, cursor *PageCursor, refreshSnapshot bool, bodyLimit int) ([]PositionedRecord, bool, error) {
+	if store == nil || strings.TrimSpace(taskID) == "" {
+		return nil, false, ErrInvalidInput
 	}
 	store.readMu.RLock()
 	defer store.readMu.RUnlock()
 	if err := store.retentionError(ctx, taskID); err != nil {
-		return nil, nil, nil, err
+		return nil, false, err
 	}
 	if err := store.ensureRecovered(ctx); err != nil {
-		return nil, nil, nil, err
+		return nil, false, err
 	}
 	working := PageCursor{}
-	if cursor == nil {
+	if cursor != nil {
+		working = *cursor
+	}
+	if cursor == nil || refreshSnapshot {
 		snapshot, found, err := store.index.LatestTaskLogPosition(ctx, taskID)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if !found {
-			return []Record{}, nil, nil, nil
+		if err != nil || !found {
+			return nil, false, err
 		}
 		working.Snapshot = snapshot
-	} else {
-		working = *cursor
-		if working.Snapshot.BatchID == "" || working.Snapshot.ReceivedAt.IsZero() || working.RecordOffset < 0 {
-			return nil, nil, nil, ErrInvalidInput
-		}
+	}
+	if working.Snapshot.BatchID == "" || working.Snapshot.ReceivedAt.IsZero() || working.RecordOffset < 0 {
+		return nil, false, ErrInvalidInput
 	}
 
-	items := make([]Record, 0, limit)
-	last := PageCursor{Snapshot: working.Snapshot, Position: working.Position, RecordOffset: working.RecordOffset}
-	for len(items) < limit {
-		batch, found, err := store.index.NextTaskLogBatch(ctx, taskID, working.Snapshot, working.Position, true)
+	var items []PositionedRecord
+	bodyBytes := 0
+	includeAfter := true
+	for {
+		batch, found, err := store.index.NextTaskLogBatch(ctx, taskID, working.Snapshot, working.Position, includeAfter)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, false, err
 		}
 		if !found {
-			break
+			return items, false, nil
 		}
 		records, err := store.readBatch(batch)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, false, err
 		}
+		position := batchPosition(batch)
 		start := 0
-		if samePosition(batchPosition(batch), working.Position) {
+		if includeAfter && samePosition(position, working.Position) {
+			if working.RecordOffset >= len(records) {
+				return nil, false, ErrStorageCorrupt
+			}
 			start = working.RecordOffset + 1
 		}
-		if start > len(records) {
-			return nil, nil, nil, ErrStorageCorrupt
+		end := min(len(records), start+persistedLogPageSize-len(items))
+		if items == nil && start < end {
+			items = make([]PositionedRecord, 0, end-start)
 		}
-		if start == len(records) {
-			batch, found, err = store.index.NextTaskLogBatch(ctx, taskID, working.Snapshot, working.Position, false)
+		for offset := start; offset < end; offset++ {
+			bodyBytes += len(records[offset].Message)
+			if bodyLimit > 0 && bodyBytes > bodyLimit {
+				return items, true, nil
+			}
+			items = append(items, PositionedRecord{
+				Record: records[offset],
+				Cursor: PageCursor{Snapshot: working.Snapshot, Position: position, RecordOffset: offset},
+			})
+		}
+		if end < len(records) {
+			return items, true, nil
+		}
+		if samePosition(position, working.Snapshot) {
+			return items, false, nil
+		}
+		if len(items) == persistedLogPageSize {
+			// 页恰好停在批次末尾时，只查后续索引。下一页仍须校验正文才能发送。
+			_, found, err := store.index.NextTaskLogBatch(ctx, taskID, working.Snapshot, position, false)
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, false, err
 			}
-			if !found {
-				break
-			}
-			records, err = store.readBatch(batch)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			start = 0
+			return items, found, nil
 		}
-		for index := start; index < len(records) && len(items) < limit; index++ {
-			items = append(items, records[index])
-			last = PageCursor{Snapshot: working.Snapshot, Position: batchPosition(batch), RecordOffset: index}
-		}
-		working.Position = batchPosition(batch)
-		working.RecordOffset = len(records) - 1
-		if len(records) == 0 {
-			return nil, nil, nil, ErrStorageCorrupt
-		}
+		working.Position = position
+		includeAfter = false
 	}
-	if len(items) == 0 {
-		return items, nil, nil, nil
-	}
-	hasMore, err := store.hasFollowingRecord(ctx, taskID, last)
+}
+
+func taskLogPageRecords(page []PositionedRecord, more bool, last *PageCursor, err error) ([]Record, *PageCursor, *PageCursor, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if !hasMore {
-		return items, nil, &last, nil
+	items := make([]Record, len(page))
+	for index, entry := range page {
+		items[index] = entry.Record
 	}
-	// next 与 last 都是最后可靠位置；调用方继续同一固定快照时使用 next，
-	// SSE 重连则把 last 作为 after 位置重新建立新的快照。
-	return items, &last, &last, nil
+	if len(page) > 0 {
+		position := page[len(page)-1].Cursor
+		last = &position
+	}
+	if more {
+		return items, last, last, nil
+	}
+	return items, nil, last, nil
 }
 
 // ReadSince 以最后可靠位置为起点建立新快照，供 SSE 连接和断线后的 REST 增量补读使用。
@@ -303,91 +321,34 @@ func (store *PersistentStore) ReadSince(ctx context.Context, taskID string, afte
 
 // ReadSincePage 建立增量快照并保留续页游标；相同批次中尚未读取的 offset 也必须送达。
 func (store *PersistentStore) ReadSincePage(ctx context.Context, taskID string, after *PageCursor) ([]Record, *PageCursor, *PageCursor, error) {
-	if store == nil || strings.TrimSpace(taskID) == "" {
-		return nil, nil, nil, ErrInvalidInput
+	page, more, err := store.readTaskLogPage(ctx, taskID, after, true, 0)
+	return taskLogPageRecords(page, more, after, err)
+}
+
+// ReadStreamPage 校验最多 200 条且正文不超过 1 MiB 的日志，为每条事件保留独立游标。
+// 半页断线可从已收到的位置续读，长连接只保留一页待发送数据。
+func (store *PersistentStore) ReadStreamPage(ctx context.Context, taskID string, after *PageCursor) ([]PositionedRecord, bool, error) {
+	return store.readTaskLogPage(ctx, taskID, after, true, streamPageBodyBytes)
+}
+
+// SubscribeTask 为每个连接提供任务级通知。相邻通知可合并，订阅者须沿游标补齐已登记日志。
+// 连接结束时调用返回的释放函数，避免保留不再使用的订阅。
+func (store *PersistentStore) SubscribeTask(taskID string) (<-chan struct{}, func()) {
+	store.subscribersMu.Lock()
+	defer store.subscribersMu.Unlock()
+	updates := make(chan struct{}, 1)
+	if store.subscribers[taskID] == nil {
+		store.subscribers[taskID] = make(map[chan struct{}]struct{})
 	}
-	if err := store.retentionError(ctx, taskID); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := store.ensureRecovered(ctx); err != nil {
-		return nil, nil, nil, err
-	}
-	if after == nil {
-		return store.readPageLimit(ctx, taskID, nil, persistedLogPageSize)
-	}
-	snapshot, found, err := store.index.LatestTaskLogPosition(ctx, taskID)
-	if err != nil || !found {
-		if err == nil {
-			err = store.retentionError(ctx, taskID)
+	store.subscribers[taskID][updates] = struct{}{}
+	return updates, func() {
+		store.subscribersMu.Lock()
+		defer store.subscribersMu.Unlock()
+		delete(store.subscribers[taskID], updates)
+		if len(store.subscribers[taskID]) == 0 {
+			delete(store.subscribers, taskID)
 		}
-		return []Record{}, nil, nil, err
 	}
-	if comparePosition(snapshot, after.Position) < 0 {
-		return []Record{}, nil, after, nil
-	}
-	cursor := &PageCursor{Snapshot: snapshot, Position: after.Position, RecordOffset: after.RecordOffset}
-	items, next, last, err := store.readPageLimit(ctx, taskID, cursor, persistedLogPageSize)
-	if err == nil && last == nil {
-		last = after
-	}
-	return items, next, last, err
-}
-
-// ReadNextSince 以单条事件粒度推进最后可靠游标，避免 SSE 在半页断开时静默跨过未送达记录。
-func (store *PersistentStore) ReadNextSince(ctx context.Context, taskID string, after *PageCursor) (Record, *PageCursor, bool, error) {
-	if store == nil || strings.TrimSpace(taskID) == "" {
-		return Record{}, after, false, ErrInvalidInput
-	}
-	if err := store.retentionError(ctx, taskID); err != nil {
-		return Record{}, after, false, err
-	}
-	if err := store.ensureRecovered(ctx); err != nil {
-		return Record{}, after, false, err
-	}
-	snapshot, found, err := store.index.LatestTaskLogPosition(ctx, taskID)
-	if err != nil || !found {
-		return Record{}, after, false, err
-	}
-	var cursor *PageCursor
-	if after == nil {
-		cursor = &PageCursor{Snapshot: snapshot}
-	} else {
-		cursor = &PageCursor{Snapshot: snapshot, Position: after.Position, RecordOffset: after.RecordOffset}
-	}
-	items, _, last, err := store.readPageLimit(ctx, taskID, cursor, 1)
-	if err != nil || len(items) == 0 || last == nil {
-		return Record{}, after, false, err
-	}
-	return items[0], last, true, nil
-}
-
-func (store *PersistentStore) hasFollowingRecord(ctx context.Context, taskID string, cursor PageCursor) (bool, error) {
-	batch, found, err := store.index.NextTaskLogBatch(ctx, taskID, cursor.Snapshot, cursor.Position, true)
-	if err != nil || !found {
-		return false, err
-	}
-	records, err := store.readBatch(batch)
-	if err != nil {
-		return false, err
-	}
-	if samePosition(batchPosition(batch), cursor.Position) && cursor.RecordOffset+1 < len(records) {
-		return true, nil
-	}
-	batch, found, err = store.index.NextTaskLogBatch(ctx, taskID, cursor.Snapshot, cursor.Position, false)
-	if err != nil || !found {
-		return false, err
-	}
-	records, err = store.readBatch(batch)
-	return len(records) > 0, err
-}
-
-// Subscribe 返回批次登记完成后的非阻塞通知。
-// 通知只表示“可能有新已持久化记录”，订阅方必须重新按游标读取，不能把通知本身当成日志事实。
-func (store *PersistentStore) Subscribe() <-chan struct{} {
-	if store == nil {
-		return nil
-	}
-	return store.updates
 }
 
 // Close 释放活动段文件句柄，供控制面关闭和合成测试清理使用。
@@ -478,13 +439,23 @@ func (store *PersistentStore) recoverLocked(ctx context.Context) error {
 		sealedPath := filepath.Join(store.root, segment.SegmentID+".jsonl")
 		openInfo, openErr := os.Stat(openPath)
 		sealedInfo, sealedErr := os.Stat(sealedPath)
-		if (openErr == nil && sealedErr == nil) || (openErr != nil && !os.IsNotExist(openErr)) || (sealedErr != nil && !os.IsNotExist(sealedErr)) {
-			return ErrStorageCorrupt
+		if openErr == nil && sealedErr == nil {
+			return servicelog.WithCause(ErrStorageCorrupt, "LOG_SEGMENT_DUPLICATE_STATE", "同一日志段的活动文件和封存文件同时存在，无法安全恢复")
+		}
+		if openErr != nil && !os.IsNotExist(openErr) {
+			cause := servicelog.Diagnose(openErr, servicelog.Cause{Code: "LOG_ACTIVE_SEGMENT_STAT_FAILED", Message: "文件状态读取失败"})
+			cause.Message = "无法检查活动日志段，" + cause.Message
+			return cause.Wrap(ErrStorageCorrupt)
+		}
+		if sealedErr != nil && !os.IsNotExist(sealedErr) {
+			cause := servicelog.Diagnose(sealedErr, servicelog.Cause{Code: "LOG_SEALED_SEGMENT_STAT_FAILED", Message: "文件状态读取失败"})
+			cause.Message = "无法检查封存日志段，" + cause.Message
+			return cause.Wrap(ErrStorageCorrupt)
 		}
 		switch {
 		case sealedErr == nil:
 			if sealedInfo.IsDir() || sealedInfo.Size() != segment.ByteLength {
-				return ErrStorageCorrupt
+				return servicelog.WithCause(ErrStorageCorrupt, "LOG_SEALED_SEGMENT_SIZE_OR_TYPE_INVALID", "封存日志段的类型或长度与持久索引不一致")
 			}
 			digest, err := segmentDigest(sealedPath)
 			if err != nil {
@@ -498,7 +469,7 @@ func (store *PersistentStore) recoverLocked(ctx context.Context) error {
 			}
 		case openErr == nil:
 			if openInfo.IsDir() || openInfo.Size() < segment.ByteLength {
-				return ErrStorageCorrupt
+				return servicelog.WithCause(ErrStorageCorrupt, "LOG_ACTIVE_SEGMENT_TRUNCATED_OR_INVALID", "活动日志段类型无效或短于已确认的文件长度")
 			}
 			if openInfo.Size() > segment.ByteLength {
 				if err := truncateOpenSegment(openPath, segment.ByteLength); err != nil {
@@ -509,7 +480,7 @@ func (store *PersistentStore) recoverLocked(ctx context.Context) error {
 				return err
 			}
 		case segment.ByteLength != 0:
-			return ErrStorageCorrupt
+			return servicelog.WithCause(ErrStorageCorrupt, "LOG_INDEXED_SEGMENT_MISSING", "持久索引已有确认记录，但对应日志段文件缺失")
 		}
 	}
 	store.needsRecovery = false
@@ -740,10 +711,14 @@ func storedSourceKind(value string, parser ...string) (SourceKind, error) {
 	}
 }
 
-func (store *PersistentStore) notify() {
-	select {
-	case store.updates <- struct{}{}:
-	default:
+func (store *PersistentStore) notify(taskID string) {
+	store.subscribersMu.Lock()
+	defer store.subscribersMu.Unlock()
+	for updates := range store.subscribers[taskID] {
+		select {
+		case updates <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -817,14 +792,4 @@ func batchPosition(batch IndexedBatch) BatchPosition {
 
 func samePosition(left, right BatchPosition) bool {
 	return left.BatchID != "" && left.BatchID == right.BatchID && left.ReceivedAt.Equal(right.ReceivedAt)
-}
-
-func comparePosition(left, right BatchPosition) int {
-	if left.ReceivedAt.Before(right.ReceivedAt) {
-		return -1
-	}
-	if left.ReceivedAt.After(right.ReceivedAt) {
-		return 1
-	}
-	return strings.Compare(left.BatchID, right.BatchID)
 }

@@ -15,10 +15,21 @@ import (
 // 密码按字节转义成 JSON 字符串，避免创建不可清零的 Go 明文字符串。
 func directSourceRequest(payload input) error {
 	parts := strings.Split(payload.Username, "@")
-	if len(parts) != 2 || strings.Contains(parts[1], "#") || !utf8.Valid(payload.Password) {
+	wsl := payload.Action == "wsl-source-request"
+	if len(parts) != 2 || !wsl && strings.Contains(parts[1], "#") || !utf8.Valid(payload.Password) {
 		return errors.New("直连请求身份无效")
 	}
 	mode, displayName, database := "MYSQL", "direct-api-"+payload.RunID[:12], payload.Database
+	kind, tenant, cluster := "OBSERVER_DIRECT", parts[1], ""
+	if wsl {
+		// WSL 仅克隆已由 connection 核对的现有 TEST 源，并绑定本轮专属数据库。
+		// 连接秘密继续只经过匿名管道，不允许新增任意端点或 SQL 输入。
+		if payload.ConnectionKind != "ODP" && payload.ConnectionKind != "OBSERVER_DIRECT" {
+			return errors.New("WSL 测试源范围无效")
+		}
+		kind, displayName = payload.ConnectionKind, "wsl-native-"+payload.RunID[:12]
+		tenant, cluster, _ = strings.Cut(parts[1], "#")
+	}
 	if payload.Action == "direct-oracle-source-request" {
 		mode, displayName, database = "ORACLE", "direct-oracle-api-"+payload.RunID[:12], ""
 		if parts[0] != strings.ToUpper(parts[0]) {
@@ -36,7 +47,7 @@ func directSourceRequest(payload input) error {
 		TenantName        string `json:"tenantName"`
 		Username          string `json:"username"`
 		DefaultDatabase   string `json:"defaultDatabase"`
-	}{displayName, "TEST", "OBSERVER_DIRECT", mode, payload.Host, payload.Port, "", parts[1], parts[0], database}
+	}{displayName, "TEST", kind, mode, payload.Host, payload.Port, cluster, tenant, parts[0], database}
 	encoded, err := json.Marshal(fields)
 	if err != nil {
 		return err

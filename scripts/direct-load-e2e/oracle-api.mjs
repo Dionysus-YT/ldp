@@ -15,7 +15,7 @@ const originalId='55208ffb-2171-4e69-bb97-5af53c2f0d81',nodeId='7ebf034b-7874-48
 const execute=promisify(execFile),helper=path.join(root,'artifacts/direct-load-oracle-tools/fixture-oracle.exe')
 const helperArgs=action=>['-action',action,'-database',owned.database,'-run-id',owned.runId,'-python','C:/Users/Dionysus/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe']
 const inputRoot=path.join(root,'ob-data',`dlvt-oracle-${owned.runId.slice(0,12)}`),table=`DLVO_${owned.runId.slice(0,12).toUpperCase()}_BASIC`
-const client=new ApiClient(await readFile(path.join(root,'var/dev/control-plane/data/control-plane-ca.pem')))
+const client=new ApiClient(await readFile(path.join(root,'var/dev/ldp_server/data/ldp_server-ca.pem')))
 const state={scope:'LIVE_ORACLE_DIRECT_API_VALIDATION',runId:owned.runId,records:[],drafts:[],checks:[],tasks:[]}
 let activeCheck=false,fixtureCreated=false,inputCreated=false,originalBefore
 const requireFact=(value,code)=>{if(!value)throw new Error(code)}

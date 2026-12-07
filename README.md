@@ -1,6 +1,6 @@
-# OB Data Orch
+# LDP
 
-OB Data Orch 是 **OB Loader/Dumper 4.3.5 的轻量可视化编排平台**，用于配置数据任务、管理执行节点，以及查看任务状态、日志和结果证据。平台沿用官方工具能力，支持范围与真实验证状态以[开发任务地图](docs/03-technical/development-task-map.md)为准。
+LDP（Loader & Dumper Platform）是 **OB Loader/Dumper 4.3.5 的轻量可视化编排平台**，用于配置数据任务、管理执行节点，以及查看任务状态、日志和结果证据。平台沿用官方工具能力，支持范围与真实验证状态以[开发任务地图](docs/03-technical/development-task-map.md)为准。
 
 ## 部署方式
 
@@ -14,20 +14,25 @@ OB Data Orch 是 **OB Loader/Dumper 4.3.5 的轻量可视化编排平台**，用
 
 ## 日常开发：直接运行源码
 
-在 Windows AMD64 开发机器的仓库根目录执行（Go 1.26、Node.js 24、npm 11）：
+在 Windows x86_64 开发机、仓库根目录先运行合成验证。需要 Go 1.26、Node.js 24 和 npm 11。
 
 ```powershell
+# 先跑合成导出回归，使用临时 SQLite 与假依赖
+.\scripts\verify-export-synthetic.ps1
+
 # 首次或前端锁文件变化后安装依赖
 npm --prefix web ci
 
 # 终端一：开发控制面 + Vite，首次提示设置开发 admin 密码
-.\scripts\dev.ps1 -RealExecution
+.\scripts\dev.ps1
 
 # 终端二：需要节点联调时启动开发 Agent，首次粘贴网页注册码
-.\scripts\dev.ps1 -Agent -RealExecution
+.\scripts\dev.ps1 -Agent
 ```
 
-浏览器访问 **`https://127.0.0.1:18443`**。首次需信任 `var/dev/control-plane/data/control-plane-ca.pem` 公钥，再以 `admin` 登录。创建 Windows 节点后，将注册码粘贴到第二个终端；开发 Agent 无需下载和安装服务。
+浏览器访问 **`https://127.0.0.1:18443`**。首次需信任 `var/dev/ldp_server/data/ldp_server-ca.pem` 公钥，再以 `admin` 登录。创建 Windows 节点后，将注册码粘贴到第二个终端；开发 Agent 无需下载和安装服务。
+
+已有开发目录如曾启用真实模式，即使省略启动参数也会沿用原值。开发本机页面时先按[源码开发模式](docs/03-technical/deployment-operations.md#源码开发模式)核对已保存的开关。
 
 开发控制面启动和重建同时生成三平台 Agent 下载资源，节点详情页可下载绑定本机控制面地址与 CA 的安装包。
 
@@ -40,26 +45,28 @@ Vite 由开发入口管理，浏览器统一访问上面的 HTTPS 地址。稳�
 
 ## 稳定版本：安装包启动
 
+组件程序与系统服务统一命名为 `ldp_server`、`ldp_agent`。已有旧命名安装先按[组件命名切换](docs/03-technical/deployment-operations.md#2026-11-04-ldp-组件命名切换)更新原目录启动器，再就地升级，保留配置与节点身份。
+
 ### 1. 准备安装包
 
 使用与控制面机器匹配的完整安装包，解压到固定的本机磁盘目录：
 
 | 包名 | 目标 |
 |---|---|
-| `ob-data-orch-windows-x86_64.zip` | Windows · x86_64 |
-| `ob-data-orch-linux-x86_64.zip` | 指定麒麟目标 · x86_64 |
-| `ob-data-orch-linux-aarch64.zip` | 指定麒麟目标 · aarch64 |
+| `ldp_server-windows-x86_64.zip` | Windows · x86_64 |
+| `ldp_server-linux-x86_64.zip` | Linux · x86_64 |
+| `ldp_server-linux-aarch64.zip` | Linux · aarch64 |
 
-Linux 包仅对应[技术栈列明的三个麒麟目标](docs/03-technical/technology-stack.md)，不代表任意 Linux 发行版均受支持；目标机原生认证仍待完成。没有成品包时，按下方“从源码构建”生成。
+按操作系统和架构选包。具体发行版、系统版本和真实任务组合以[首版验收](docs/03-technical/development-task-map.md#首版验收)及该版本的发布记录为准。没有成品包时，按下方“从源码构建”生成。
 
 ### 2. 启动控制面
 
 - **Windows**：右键包内 `启动.cmd`，选择“以管理员身份运行”。
-- **Linux**：在解压目录执行 `chmod +x control-plane start.sh`，再执行 `sudo ./start.sh`。
+- **Linux**：在解压目录执行 `chmod +x ldp_server start.sh`，再执行 `sudo ./start.sh`。
 
 选择 **1 启动**，按提示填写固定 HTTPS 地址并设置 `admin` 密码。Windows 首次安装还需当前 Windows 账户的密码，不能使用 PIN；后续维护须使用同一账户。Linux 入口创建固定专用服务账户。
 
-启动检查通过后，在浏览器打开所填地址并登录。Windows 入口会为本机安装 CA 公钥信任；其他访问机器及 Linux 浏览器需先信任控制面 `data/control-plane-ca.pem`。详见[首次安装](docs/03-technical/deployment-operations.md#首次安装控制面)。
+启动检查通过后，在浏览器打开所填地址并登录。Windows 入口会为本机安装 CA 公钥信任；其他访问机器及 Linux 浏览器需先信任控制面 `data/ldp_server-ca.pem`。详见[首次安装](docs/03-technical/deployment-operations.md#首次安装控制面)。
 
 ### 3. 关联 Agent
 
@@ -74,7 +81,7 @@ Linux 包仅对应[技术栈列明的三个麒麟目标](docs/03-technical/techn
 
 先准备可用执行节点，再在“数据源”维护连接信息。获准进行真实验证后，使用连接测试和导出向导完成参数配置、预检查、提交；随后在任务中心查看状态、日志与结果证据。
 
-**安装包默认关闭真实执行。** 节点在线不等于数据库可连接，也不等于可以运行导出。启用条件和操作方法见[网页使用与真实执行](docs/03-technical/deployment-operations.md#网页使用与真实执行)。
+**新安装默认启用真实导出、普通导入和旁路导入，三个目标平台使用同一能力配置。** 任务仍须通过节点环境、权限及预检查。升级保留原控制面和 Agent 的开关，旧安装不会被自动开启；操作方法见[网页使用与真实执行](docs/03-technical/deployment-operations.md#网页使用与真实执行)。当前候选包与验收范围见[开发任务地图](docs/03-technical/development-task-map.md#当前状态)。CA 文件和证书名称统一为 `ldp_server-ca.pem` / `LDP Server CA`，兼容迁移及实际安装见[CA 同步记录](docs/03-technical/evidence/ca-naming-2026-11-05.md)。历史 Linux x86_64 的任务证据和连接条件见[WSL 验收记录](docs/03-technical/evidence/wsl-real-acceptance-2026-11-05.md)。
 
 ## 日常启停与升级
 
@@ -98,10 +105,12 @@ Linux 包仅对应[技术栈列明的三个麒麟目标](docs/03-technical/techn
 npm --prefix web ci
 
 # 构建前端及三个目标的控制面、Agent 成品包
-./scripts/build-package.ps1
+./scripts/build-package.ps1 -Version 1.0.0-local
 ```
 
-输出位于 `artifacts/release-时间/`，包含三个 ZIP 及对应目录。构建不会安装、停止或更新现有服务。完整包中的 `web/` 和 `agents/` 必须与控制面程序一起交付。
+`-Target` 可选 `windows-x86_64`、`linux-x86_64` 或 `linux-aarch64`。例如在构建命令后加 `-Target linux-aarch64`，只生成该平台的控制面 ZIP。省略 `-Target` 时生成三个控制面 ZIP。每个 ZIP 都含三平台 Agent 下载资源。
+
+输出位于 `artifacts/release-时间/`，包含目标 ZIP、对应目录、`SHA256SUMS.txt` 和 `release-manifest.json`。程序嵌入版本、源码提交（含 dirty 标记）和 UTC 构建时间。构建不会安装、停止或更新现有服务。完整包中的 `web/` 和 `agents/` 必须与控制面程序一起交付。
 
 ## 开发验证
 
@@ -113,7 +122,7 @@ npm --prefix web ci
 
 合成回归使用临时数据和假依赖，不构成真实数据库、官方工具或目标平台运行验收。启动入口测试使用假服务操作，不安装系统服务。
 
-当前启动改造已通过代码回归、隔离升级测试及三目标构建；**Windows 服务安装、开机自启和麒麟原生运行仍未完成验证**。具体范围见[验证记录](docs/03-technical/deployment-operations.md#2026-09-15-启动入口修复验证)，开发顺序和准入仍以任务地图为准。
+当前启动改造已通过代码回归、隔离升级测试及三目标构建。各目标的实际服务安装、自启、重启和真实任务验收见[首版验收](docs/03-technical/development-task-map.md#首版验收)。
 
 ## 文档与源码
 

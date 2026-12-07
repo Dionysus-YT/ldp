@@ -17,7 +17,7 @@
 | 会话有效性、HTTP 取消 | `nodeSession.ts` | 仅节点模块内部共享的真实复用能力；每次绑定变更产生新会话代；A → B → A 不能恢复旧回调 |
 | 状态展示与主操作资格 | `executionNodePresentation.ts` | `nodeCategoryStates` 独立映射管理/Agent/运行环境/任务槽位；通用接收资格不代表模块可用，资格筛选仍使用 API 可信投影 |
 | 资源图表与额度圆环 | `NodeResourceUsage.vue`、`NodeExecutionQuota.vue`、`nodeResourcePresentation.ts` | 使用真实百分比/预算；未知不填零；仅节点业务组件，不创建通用 UI Wrapper |
-| 磁盘快照补读与缓存 | `useNodeResourceSnapshots.ts` | 只保留采样键及最高使用率磁盘的百分比、已用/总量，不复制详情/路径/表单；同一份事实支持图形与悬停容量，三并发、旧代取消、修订与采样匹配、卸载清空 |
+| 磁盘用量 | `NodeResourceUsage.vue`、`nodeResourcePresentation.ts` | 列表使用授权响应中的 `diskUsage` 容量对，同一采样用于使用率与容量提示。单节点详情沿用目录采样 |
 | 注册码编码与固定启动入口 | `executionNodeEnrollmentInstructions.ts` | 原 `obdo-r1` 协议；固定包下载、启动指令不携带材料 |
 | 请求、安全、响应验证 | `api/browser.ts`、`api/nodeRuntimeFacts.ts`、`api/nodeResponseValidation.ts` | 原 API/CSRF/If-Match/幂等机制不变；采集解析保留严格 DTO 校验，响应错误统一补充区域、固定原因及处理建议，不依赖 workbench |
 
@@ -35,7 +35,7 @@
 
 2026-10-10 已接入真实预算与完整节点任务汇总：`useNodeForm.ts` 唯一表单拥有 GiB 配置输入，DTO 在保存边界转换为字节；没有第二份共享状态。`NodeExecutionQuota.vue` 只展示服务端额度，`ExecutionNodeView.vue` 根据服务端 scope 展示本人/全部统计并跳转按节点筛选的任务中心。未知保持“待核对”，不能填零。隔离夹具只供测试。
 
-后端维护入口：`internal/executionbudget/` 统一堆与预算规则；`internal/store/execution_resource_budget.go` 和迁移 `0024` 负责原子分配与持久占用；`internal/store/node_task_summary.go` 完整授权聚合；`internal/controlplane/node_resource_budget.go`、`task_read_scope.go` 负责安全投影；`internal/agentexec/jvm_heap.go` 对冻结堆进行唯一替换；`cmd/agent/export_execution.go` 负责资源上界与共享日志队列装配。任务中心范围请求具备 AbortController、代次校验和卸载失效，游标不能跨节点或账号范围复用。
+后端维护入口：`internal/executionbudget/` 统一堆与预算规则；`internal/store/execution_resource_budget.go` 和迁移 `0024` 负责原子分配与持久占用；`internal/store/node_task_summary.go` 完整授权聚合；`internal/controlplane/node_resource_budget.go`、`task_read_scope.go` 负责安全投影；`internal/agentexec/jvm_heap.go` 对冻结堆进行唯一替换；`cmd/ldp_agent/export_execution.go` 负责资源上界与共享日志队列装配。任务中心范围请求具备 AbortController、代次校验和卸载失效，游标不能跨节点或账号范围复用。
 
 2026-10-10 列表操作改为编辑/永久删除：前端 `deleteExecutionNode` 使用独立 `POST /execution-nodes/{id}:delete`，旧控制面不支持时 404 阻断，不能退回旧 DELETE 自动归档。后端迁移 `0025` 以仅含 node_id 的不可变历史引用保留任务与执行证据，实际配置物理删除；无运行或待核对执行才允许撤销机器身份并删除。前端不复制节点状态、额度或敏感材料；GiB 随数值，资源仅显示图形，刷新时间统一在页面右下角。
 

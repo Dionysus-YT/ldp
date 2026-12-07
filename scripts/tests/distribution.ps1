@@ -5,7 +5,7 @@ $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
 # 仅载入校验和文件更新函数，不运行管理员检查或系统服务操作。
-foreach ($name in @('Test-ServiceExecutable','Resolve-ServiceAccountSID','Test-ServiceAccount','Initialize-Agent','Update-Launchers','Invoke-InitialAuditAccess')) {
+foreach ($name in @('Test-ServiceExecutable','Resolve-ServiceAccountSID','Test-ServiceAccount','Initialize-Agent','Update-Launchers','Assert-ListenerReleased','Invoke-InitialAuditAccess')) {
     $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     if (-not $definition) { throw "找不到测试所需函数 $name。" }
     . ([scriptblock]::Create($definition.Extent.Text))
@@ -121,6 +121,7 @@ exit /b 0
     $initializationProgram = Join-Path $testRoot 'initialize-fixture.cmd'
     Set-Content -LiteralPath $initializationProgram -Encoding ASCII -Value @"
 @echo off
+if "%~1"=="-migrate-trust" exit /b 0
 if "%~1"=="-register" (
   if not "%~2"=="-initialize" exit /b 99
   echo registered>>"$initializationCalls"
@@ -195,7 +196,7 @@ exit /b 0
     $initializationRejected = $false
     try { . $initializationBlock } catch { $initializationRejected = $true }
     if (-not $initializationRejected) { throw '普通启动未阻断关联失败。' }
-    foreach ($name in @('启动.cmd','manage.ps1','agent-config.json','control-plane-ca.pem')) {
+    foreach ($name in @('启动.cmd','manage.ps1','agent-config.json','ldp_server-ca.pem')) {
         Set-Content -LiteralPath (Join-Path $source $name) -Value 'new-synthetic'
         Set-Content -LiteralPath (Join-Path $target $name) -Value 'original-synthetic'
     }
@@ -203,7 +204,7 @@ exit /b 0
     foreach ($name in @('启动.cmd','manage.ps1')) {
         if ((Get-Content -LiteralPath (Join-Path $target $name)) -ne 'new-synthetic') { throw '入口未更新。' }
     }
-    foreach ($name in @('agent-config.json','control-plane-ca.pem')) {
+    foreach ($name in @('agent-config.json','ldp_server-ca.pem')) {
         if ((Get-Content -LiteralPath (Join-Path $target $name)) -ne 'original-synthetic') { throw '配置或信任被覆盖。' }
     }
     # 执行实际升级分支，用假程序和假停服函数验证停服前校验及完整文件替换。
@@ -231,18 +232,18 @@ exit /b 0
     if ((Get-Content -LiteralPath (Join-Path $target 'agent-config.json')) -ne 'original-synthetic') { throw '升级覆盖了身份配置。' }
     # 控制面升级必须先核对三种新命名资源；缺少任一目标时不能停止原服务。
     $isAgent = $false
-    $required = @('web/index.html','agents/windows-x86_64/agent.exe','agents/linux-x86_64/agent','agents/linux-aarch64/agent')
+    $required = @('web/index.html','agents/windows-x86_64/ldp_agent.exe','agents/linux-x86_64/ldp_agent','agents/linux-aarch64/ldp_agent')
     foreach ($name in $required) {
         $file = Join-Path $source $name
         New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
         Set-Content -LiteralPath $file -Value 'synthetic-platform-resource'
     }
-    Remove-Item -LiteralPath (Join-Path $source 'agents/linux-aarch64/agent')
+    Remove-Item -LiteralPath (Join-Path $source 'agents/linux-aarch64/ldp_agent')
     $script:stopCalled = $false
     $rejected = $false
     try { . $upgradeBlock } catch { $rejected = $true }
     if (-not $rejected -or $script:stopCalled) { throw '缺少新命名平台资源时不应停止旧服务。' }
-    Set-Content -LiteralPath (Join-Path $source 'agents/linux-aarch64/agent') -Value 'synthetic-platform-resource'
+    Set-Content -LiteralPath (Join-Path $source 'agents/linux-aarch64/ldp_agent') -Value 'synthetic-platform-resource'
     . $upgradeBlock
     if (-not $script:stopCalled) { throw '完整新命名资源未进入受控升级。' }
     foreach ($name in $required) {

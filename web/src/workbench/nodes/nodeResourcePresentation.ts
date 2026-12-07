@@ -1,8 +1,4 @@
-import type { ExecutionNodeDataRootUsage, ExecutionNodeSummary } from '@/api/browser'
-
-export function nodeSnapshotKey(node: ExecutionNodeSummary): string {
-  return JSON.stringify([node.id, node.revision, node.agentFacts?.bootId, node.agentFacts?.observedAt])
-}
+import type { ExecutionNodeDiskUsage } from '@/api/browser'
 
 export function resourcePercentage(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value >= 0 && value <= 100 ? value : undefined
@@ -44,7 +40,7 @@ export function resourceCapacityLabel(capacity: NodeResourceCapacity | undefined
 }
 
 // 白名单目录可能落在同一磁盘，不累加容量；使用率与容量均来自使用率最高的同一份磁盘采样。
-export function nodeDiskUsage(roots: readonly ExecutionNodeDataRootUsage[] | undefined): NodeDiskUsage | undefined {
+export function nodeDiskUsage(roots: readonly ExecutionNodeDiskUsage[] | undefined): NodeDiskUsage | undefined {
   if (!roots?.length) return undefined
   let highest: NodeDiskUsage | undefined
   for (const root of roots) {

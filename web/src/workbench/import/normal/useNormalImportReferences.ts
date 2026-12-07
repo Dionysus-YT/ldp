@@ -85,5 +85,3 @@ export function useNormalImportReferences(form: NormalImportForm, api: NormalImp
     eligibleSources, visibleSources, selectedSource, selectedNode, loadSources, loadNodes, resetReferences,
   }
 }
-
-export type NormalImportReferences = ReturnType<typeof useNormalImportReferences>

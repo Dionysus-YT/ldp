@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"ob-data-orch/internal/nodefacts"
 	"ob-data-orch/internal/outputpath"
 	"ob-data-orch/internal/precheckcontract"
+	"ob-data-orch/internal/servicelog"
 
 	_ "modernc.org/sqlite"
 )
@@ -79,7 +81,7 @@ func Open(ctx context.Context, databasePath string) (*Store, error) {
 		return nil, fmt.Errorf("database directory is unavailable: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, errors.New("database parent is not a directory")
+		return nil, servicelog.WithCause(errors.New("database parent is not a directory"), "SQLITE_DIRECTORY_INVALID", "SQLite 数据路径的父级不是目录")
 	}
 
 	db, err := sql.Open("sqlite", sqliteDSN(absPath, ""))
@@ -109,49 +111,16 @@ func (s *Store) ListDataSourceSummaries(ctx context.Context) ([]DataSourceSummar
 	if s == nil || s.db == nil {
 		return nil, errors.New("SQLite store is nil")
 	}
-	rows, err := s.db.QueryContext(ctx, `
-        SELECT data_source_id, display_name, environment, connection_kind,
-               compatibility_mode, host, port, cluster_name, tenant_name, username,
-               COALESCE(default_database, ''), state, revision,
-               current_credential_revision, COALESCE(last_test_status, ''),
-               last_tested_at, COALESCE(last_test_safe_summary_json, ''), COALESCE(last_test_source, ''), updated_at,
-               COALESCE(sys_user, ''), COALESCE(sys_credential_id, ''), COALESCE(sys_credential_revision, 0)
-        FROM data_sources
-        WHERE state != 'ARCHIVED'
-        ORDER BY normalized_name ASC
-    `)
+	rows, err := s.db.QueryContext(ctx, dataSourceSummarySelect()+` ORDER BY normalized_name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list data source summaries: %w", err)
 	}
 	defer rows.Close()
 	var summaries []DataSourceSummary
 	for rows.Next() {
-		var summary DataSourceSummary
-		var lastTestedAt sql.NullString
-		var updatedAt string
-		if err := rows.Scan(
-			&summary.DataSourceID, &summary.DisplayName, &summary.Environment, &summary.ConnectionKind,
-			&summary.CompatibilityMode, &summary.Host, &summary.Port, &summary.ClusterName, &summary.TenantName, &summary.Username,
-			&summary.DefaultDatabase, &summary.State, &summary.Revision, &summary.CredentialRevision,
-			&summary.LastTestStatus, &lastTestedAt, &summary.LastTestSafeSummaryJSON, &summary.LastTestSource, &updatedAt,
-			&summary.SysUser, &summary.SysCredentialID, &summary.SysCredentialRevision,
-		); err != nil {
-			return nil, fmt.Errorf("scan data source summary: %w", err)
-		}
-		parsedUpdatedAt, err := time.Parse(time.RFC3339Nano, updatedAt)
+		summary, err := scanDataSourceSummary(rows)
 		if err != nil {
-			return nil, fmt.Errorf("parse data source update time: %w", err)
-		}
-		summary.UpdatedAt = parsedUpdatedAt.UTC()
-		if lastTestedAt.Valid {
-			parsedLastTestedAt, err := time.Parse(time.RFC3339Nano, lastTestedAt.String)
-			if err != nil {
-				return nil, fmt.Errorf("parse data source test time: %w", err)
-			}
-			summary.LastTestedAt = &parsedLastTestedAt
-		}
-		if err := s.populateDataSourceLifecycleEligibility(ctx, &summary); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan data source summary: %w", err)
 		}
 		summaries = append(summaries, summary)
 	}
@@ -170,30 +139,46 @@ func (s *Store) GetDataSourceSummary(ctx context.Context, dataSourceID string) (
 	if strings.TrimSpace(dataSourceID) == "" {
 		return DataSourceSummary{}, ErrDataSourceNotFound
 	}
-	var summary DataSourceSummary
-	var lastTestedAt sql.NullString
-	var updatedAt string
-	err := s.db.QueryRowContext(ctx, `
-        SELECT data_source_id, display_name, environment, connection_kind,
-               compatibility_mode, host, port, cluster_name, tenant_name, username,
-               COALESCE(default_database, ''), state, revision,
-               current_credential_revision, COALESCE(last_test_status, ''),
-               last_tested_at, COALESCE(last_test_safe_summary_json, ''), COALESCE(last_test_source, ''), updated_at,
-               COALESCE(sys_user, ''), COALESCE(sys_credential_id, ''), COALESCE(sys_credential_revision, 0)
-        FROM data_sources
-        WHERE data_source_id = ? AND state != 'ARCHIVED'
-    `, dataSourceID).Scan(
-		&summary.DataSourceID, &summary.DisplayName, &summary.Environment, &summary.ConnectionKind,
-		&summary.CompatibilityMode, &summary.Host, &summary.Port, &summary.ClusterName, &summary.TenantName, &summary.Username,
-		&summary.DefaultDatabase, &summary.State, &summary.Revision, &summary.CredentialRevision,
-		&summary.LastTestStatus, &lastTestedAt, &summary.LastTestSafeSummaryJSON, &summary.LastTestSource, &updatedAt,
-		&summary.SysUser, &summary.SysCredentialID, &summary.SysCredentialRevision,
-	)
+	summary, err := scanDataSourceSummary(s.db.QueryRowContext(ctx, dataSourceSummarySelect()+` AND ds.data_source_id = ?`, dataSourceID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return DataSourceSummary{}, ErrDataSourceNotFound
 	}
 	if err != nil {
 		return DataSourceSummary{}, fmt.Errorf("get data source summary: %w", err)
+	}
+	return summary, nil
+}
+
+// 数据源事实与操作资格在一条查询内读取，遍历结果时不再从同一连接池申请第二条连接。
+func dataSourceSummarySelect() string {
+	return `
+        SELECT data_source_id, display_name, environment, connection_kind,
+               compatibility_mode, host, port, cluster_name, tenant_name, username,
+               COALESCE(default_database, ''), state, revision,
+               current_credential_revision, COALESCE(last_test_status, ''),
+               last_tested_at, COALESCE(last_test_safe_summary_json, ''), COALESCE(last_test_source, ''), updated_at,
+		       COALESCE(sys_user, ''), COALESCE(sys_credential_id, ''), COALESCE(sys_credential_revision, 0),
+		       ` + dataSourceReferenceExpression("ds.data_source_id") + `,
+		       EXISTS(SELECT 1 ` + dataSourceActiveTasksFrom + ` ds.data_source_id)
+		FROM data_sources ds
+		WHERE ds.state != 'ARCHIVED'`
+}
+
+func scanDataSourceSummary(row interface{ Scan(...any) error }) (DataSourceSummary, error) {
+	var summary DataSourceSummary
+	var lastTestedAt sql.NullString
+	var updatedAt string
+	var references int
+	var active bool
+	if err := row.Scan(
+		&summary.DataSourceID, &summary.DisplayName, &summary.Environment, &summary.ConnectionKind,
+		&summary.CompatibilityMode, &summary.Host, &summary.Port, &summary.ClusterName, &summary.TenantName, &summary.Username,
+		&summary.DefaultDatabase, &summary.State, &summary.Revision, &summary.CredentialRevision,
+		&summary.LastTestStatus, &lastTestedAt, &summary.LastTestSafeSummaryJSON, &summary.LastTestSource, &updatedAt,
+		&summary.SysUser, &summary.SysCredentialID, &summary.SysCredentialRevision,
+		&references, &active,
+	); err != nil {
+		return DataSourceSummary{}, err
 	}
 	parsedUpdatedAt, err := time.Parse(time.RFC3339Nano, updatedAt)
 	if err != nil {
@@ -207,37 +192,21 @@ func (s *Store) GetDataSourceSummary(ctx context.Context, dataSourceID string) (
 		}
 		summary.LastTestedAt = &parsedLastTestedAt
 	}
-	if err := s.populateDataSourceLifecycleEligibility(ctx, &summary); err != nil {
-		return DataSourceSummary{}, err
+	summary.LifecycleEligibility = newDataSourceLifecycleEligibility(summary, references)
+	if active {
+		summary.LifecycleEligibility.Delete = DataSourceLifecycleActionEligibility{ReasonCode: "UNFINISHED_TASKS_EXIST", Reason: "存在未完成任务，请等待任务结束后删除。"}
 	}
 	return summary, nil
 }
 
-// populateDataSourceLifecycleEligibility 读取当前历史引用并生成服务端唯一的生命周期资格。
-// 引用数量只保存于短生命周期内存投影，不能由前端状态或本地计数替代。
-func (s *Store) populateDataSourceLifecycleEligibility(ctx context.Context, summary *DataSourceSummary) error {
-	referenceCount, err := dataSourceReferenceCount(ctx, s.db, summary.DataSourceID)
-	if err != nil {
-		return err
-	}
-	summary.LifecycleEligibility = newDataSourceLifecycleEligibility(*summary, referenceCount)
-	active, err := dataSourceActiveTaskCount(ctx, s.db, summary.DataSourceID)
-	if err != nil {
-		return err
-	}
-	if active > 0 {
-		summary.LifecycleEligibility.Delete = DataSourceLifecycleActionEligibility{ReasonCode: "UNFINISHED_TASKS_EXIST", Reason: "存在未完成任务，请等待任务结束后删除。"}
-	}
-	return nil
-}
+const dataSourceActiveTasksFrom = `FROM tasks t LEFT JOIN task_executions e ON e.task_id = t.task_id
+	WHERE (e.execution_id IS NULL OR e.state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') OR e.reconciliation_required != 0)
+	AND t.data_source_id =`
 
 // dataSourceActiveTaskCount 包含尚未领取、执行中和终态仍待核对的任务；历史终态不阻止删除。
 func dataSourceActiveTaskCount(ctx context.Context, queryer dataSourceReferenceCounter, dataSourceID string) (int, error) {
 	var count int
-	err := queryer.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks t
-        LEFT JOIN task_executions e ON e.task_id = t.task_id
-        WHERE t.data_source_id = ? AND (e.execution_id IS NULL
-        OR e.state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') OR e.reconciliation_required != 0)`, dataSourceID).Scan(&count)
+	err := queryer.QueryRowContext(ctx, `SELECT COUNT(*) `+dataSourceActiveTasksFrom+` ?`, dataSourceID).Scan(&count)
 	return count, err
 }
 
@@ -249,16 +218,18 @@ type dataSourceReferenceCounter interface {
 // 本函数故意不把不存在的模板或其他推测性引用纳入资格判断。
 func dataSourceReferenceCount(ctx context.Context, queryer dataSourceReferenceCounter, dataSourceID string) (int, error) {
 	var referenceCount int
-	if err := queryer.QueryRowContext(ctx, `
-        SELECT
-            (SELECT COUNT(*) FROM export_drafts WHERE data_source_id = ?) +
-            (SELECT COUNT(*) FROM precheck_runs WHERE data_source_id = ?) +
-            (SELECT COUNT(*) FROM data_source_connection_test_runs WHERE data_source_id = ? AND operation_kind = 'CONNECTION_TEST') +
-            (SELECT COUNT(*) FROM tasks WHERE data_source_id = ?)
-    `, dataSourceID, dataSourceID, dataSourceID, dataSourceID).Scan(&referenceCount); err != nil {
+	if err := queryer.QueryRowContext(ctx, `SELECT `+dataSourceReferenceExpression("?1"), dataSourceID).Scan(&referenceCount); err != nil {
 		return 0, fmt.Errorf("count data source references: %w", err)
 	}
 	return referenceCount, nil
+}
+
+// sourceID 只接受调用点的固定列名或绑定占位符，读投影与写入复验共用引用范围。
+func dataSourceReferenceExpression(sourceID string) string {
+	return `(SELECT COUNT(*) FROM export_drafts WHERE data_source_id = ` + sourceID + `) +
+		(SELECT COUNT(*) FROM precheck_runs WHERE data_source_id = ` + sourceID + `) +
+		(SELECT COUNT(*) FROM data_source_connection_test_runs WHERE data_source_id = ` + sourceID + ` AND operation_kind = 'CONNECTION_TEST') +
+		(SELECT COUNT(*) FROM tasks WHERE data_source_id = ` + sourceID + `)`
 }
 
 // newDataSourceLifecycleEligibility 将当前状态、连接测试和历史引用转换为固定动作资格。
@@ -2371,67 +2342,6 @@ func (s *Store) GetPrecheckRun(ctx context.Context, precheckID string) (Precheck
 	return run, nil
 }
 
-// CompletePrecheck 仅兼容已由旧合成协调器校验的 PENDING 预检查完成事实。
-// 正式持久化租约路径必须使用 CompleteAgentPrecheck，避免绕过 Agent、租约和绑定摘要校验。
-func (s *Store) CompletePrecheck(ctx context.Context, input PrecheckCompletion) error {
-	if err := validatePrecheckCompletion(input); err != nil {
-		return err
-	}
-	return s.withWrite(ctx, func(tx *sql.Tx) error {
-		status := "FAILED"
-		if input.Succeeded {
-			status = "SUCCEEDED"
-		}
-		updated, err := tx.ExecContext(ctx, `UPDATE precheck_runs SET status = ?, result_json = ?, integrity_status = ?, completed_at = ? WHERE precheck_id = ? AND status = 'PENDING'`, status, input.ResultJSON, input.IntegrityStatus, utcText(input.CompletedAt), input.PrecheckID)
-		if err != nil {
-			return fmt.Errorf("complete precheck: %w", err)
-		}
-		affected, err := updated.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("read precheck completion result: %w", err)
-		}
-		if affected != 1 {
-			return ErrPrecheckInvalid
-		}
-		return nil
-	})
-}
-
-// ClaimPrecheck 原子领取指定预检查的短租约，并冻结当前 Agent 的环境事实版本。
-// 该方法仅保留给既有受控合成适配；受认证 Agent 必须使用 ClaimNextPrecheck，不能提交预检查标识。
-func (s *Store) ClaimPrecheck(ctx context.Context, input PrecheckClaim) (PrecheckLeaseGrant, error) {
-	if err := validatePrecheckClaim(input); err != nil {
-		return PrecheckLeaseGrant{}, err
-	}
-	var grant PrecheckLeaseGrant
-	var outcomeErr error
-	err := s.withWrite(ctx, func(tx *sql.Tx) error {
-		if _, err := expirePrechecksTx(ctx, tx, input.Now); err != nil {
-			return err
-		}
-		receipt, found, err := readAgentPrecheckReceipt(ctx, tx, input.AgentID, input.RequestID)
-		if err != nil {
-			return err
-		}
-		if found {
-			if receipt.Operation != "CLAIM" || receipt.RequestDigest != input.RequestDigest || receipt.PrecheckID != input.PrecheckID || receipt.LeaseID != input.LeaseID {
-				return ErrIdempotencyConflict
-			}
-			grant, err = replayPrecheckLeaseGrant(ctx, tx, receipt)
-			return err
-		}
-		grant, outcomeErr = claimPrecheckTx(ctx, tx, input)
-		if errors.Is(outcomeErr, ErrPrecheckLeaseExpired) {
-			return nil
-		}
-		return outcomeErr
-	})
-	if err != nil {
-		return grant, err
-	}
-	return grant, outcomeErr
-}
-
 // ClaimNextPrecheck 由控制面在单个短事务内选择并领取当前 Agent 的下一条固定预检查。
 // 请求不接受预检查标识；没有候选时返回 found=false，且不写入回执或租约。
 func (s *Store) ClaimNextPrecheck(ctx context.Context, input PrecheckClaimNext) (PrecheckLeaseGrant, bool, error) {
@@ -3406,8 +3316,7 @@ func (s *Store) readEncryptedPrecheckDatabaseConnection(ctx context.Context, tx 
 		connection.Destroy()
 		return EncryptedPrecheckDatabaseConnection{}, fmt.Errorf("read encrypted precheck database connection: %w", err)
 	}
-	// 直连只供旁路预检查使用；导出与普通导入仍保持各自 ODP 资格，不能借新源类型扩张能力。
-	if !validLocalConnectionKind(connectionKind, clusterName) || connectionKind == "OBSERVER_DIRECT" && checkKind != "DIRECT_LOAD_PREFLIGHT" {
+	if !ValidLocalConnectionKind(connectionKind, clusterName) {
 		connection.Destroy()
 		return EncryptedPrecheckDatabaseConnection{}, ErrPrecheckLeaseRejected
 	}
@@ -4142,17 +4051,23 @@ func (s *Store) initialize(ctx context.Context) error {
 		return errors.New("SQLite store is nil")
 	}
 	if err := s.db.PingContext(ctx); err != nil {
-		return fmt.Errorf("ping SQLite database: %w", err)
+		return withSQLiteCause(fmt.Errorf("ping SQLite database: %w", err))
 	}
 	if err := migrate.Apply(ctx, s.db); err != nil {
-		return fmt.Errorf("initialize SQLite schema: %w", err)
+		if servicelog.ClassifiedCause(err).Code != "" {
+			return err
+		}
+		err = withSQLiteCause(fmt.Errorf("initialize SQLite schema: %w", err))
+		cause := servicelog.Diagnose(err, servicelog.Cause{Code: "SQLITE_MIGRATION_FAILED", Message: "SQLite 迁移或迁移账本校验失败，数据库未完成启动初始化"})
+		cause.Message = "SQLite 迁移未完成，" + cause.Message
+		return cause.Wrap(err)
 	}
 	var foreignKeys int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
 		return fmt.Errorf("read SQLite foreign key setting: %w", err)
 	}
 	if foreignKeys != 1 {
-		return errors.New("SQLite foreign_keys must remain enabled")
+		return servicelog.WithCause(errors.New("SQLite foreign_keys must remain enabled"), "SQLITE_FOREIGN_KEYS_DISABLED", "SQLite 外键校验未启用，已阻止启动")
 	}
 	return nil
 }
@@ -4214,157 +4129,6 @@ func (s *Store) UpdateDraft(ctx context.Context, input DraftUpdate) (int64, erro
 		return nil
 	})
 	return revision, err
-}
-
-func (s *Store) SubmitTask(ctx context.Context, input TaskSubmission) error {
-	if err := validateTaskSubmission(input); err != nil {
-		return err
-	}
-	return s.withWrite(ctx, func(tx *sql.Tx) error { return s.submitTaskTx(ctx, tx, input) })
-}
-
-// SubmitTaskIdempotent 在同一事务中写入不可变任务、审计和幂等结果。
-func (s *Store) SubmitTaskIdempotent(ctx context.Context, input TaskSubmission, idempotencyKey, requestDigest string) (TaskSubmissionResult, error) {
-	if err := validateTaskSubmission(input); err != nil {
-		return TaskSubmissionResult{}, err
-	}
-	if len(idempotencyKey) < 16 || !isSHA256(requestDigest) {
-		return TaskSubmissionResult{}, errors.New("task submission idempotency is invalid")
-	}
-	result := TaskSubmissionResult{TaskID: input.TaskID}
-	operation := taskSubmissionOperation(taskType(input))
-	err := s.withWrite(ctx, func(tx *sql.Tx) error {
-		var digest, existingID string
-		err := tx.QueryRowContext(ctx, `SELECT request_digest, COALESCE(resource_id, '') FROM request_idempotency WHERE subject_id = ? AND operation = ? AND idempotency_key = ?`, input.CreatorSubjectID, operation, idempotencyKey).Scan(&digest, &existingID)
-		if err == nil {
-			if digest != requestDigest {
-				return ErrIdempotencyConflict
-			}
-			if err := authorizeTaskSubmissionReceipt(ctx, tx, existingID, input.CreatorSubjectID); err != nil {
-				return err
-			}
-			result.TaskID, result.Replayed = existingID, true
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("read task submission idempotency: %w", err)
-		}
-		if err := s.submitTaskTx(ctx, tx, input); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO request_idempotency(subject_id, operation, idempotency_key, request_digest, result_status, resource_kind, resource_id, response_json, created_at, expires_at) VALUES (?, ?, ?, ?, 201, 'TASK', ?, '{}', ?, ?)`, input.CreatorSubjectID, operation, idempotencyKey, requestDigest, input.TaskID, utcText(input.SubmittedAt), utcText(input.SubmittedAt.Add(24*time.Hour))); err != nil {
-			return fmt.Errorf("write task submission idempotency: %w", err)
-		}
-		return nil
-	})
-	return result, err
-}
-
-// submitTaskTx 保持原有任务冻结条件，供普通和幂等提交共用。
-func (s *Store) submitTaskTx(ctx context.Context, tx *sql.Tx, input TaskSubmission) error {
-	precheck, err := readStoredPrecheck(ctx, tx, input.PrecheckID)
-	if errors.Is(err, ErrPrecheckLeaseRejected) {
-		return ErrPrecheckInvalid
-	}
-	if err != nil {
-		return err
-	}
-	// 普通导入/导出同一草稿修订只能冻结一次；旁路继续使用其独立证明消费规则。
-	if taskType(input) != directload.TaskType {
-		var consumed bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t JOIN precheck_runs p ON p.precheck_id=t.precheck_id WHERE p.draft_id=? AND p.draft_revision=?)`, precheck.Binding.DraftID, precheck.Binding.DraftRevision).Scan(&consumed); err != nil {
-			return err
-		}
-		if consumed {
-			return ErrTaskSubmissionConflict
-		}
-	}
-	sysReference, validSys := snapshotSysCredential(input.SnapshotJSON)
-	if !validSys || sysReference.CredentialID != precheck.Binding.SysCredentialID || sysReference.Revision != precheck.Binding.SysCredentialRevision {
-		return ErrPrecheckInvalid
-	}
-	if err := validateCurrentPrecheckBinding(ctx, tx, precheck.Binding.BindingAgentID, precheck.Binding); err != nil {
-		if errors.Is(err, ErrPrecheckLeaseRejected) {
-			return ErrPrecheckInvalid
-		}
-		return err
-	}
-	// 历史六项报告仍可读取，但新的提交必须取得当前清单及当前静态额度证据。
-	if err := validateSubmissionPrecheckProof(ctx, tx, precheck.Binding); err != nil {
-		return err
-	}
-	if err := validateTaskPrecheckKind(ctx, tx, input, precheck.Binding); err != nil {
-		return err
-	}
-	permissionRevision, permissionSnapshot, err := taskSubmissionPermissions(ctx, tx, input.CreatorSubjectID, input.DataSourceID, input.NodeID, submissionNeedsExpert(input))
-	if err != nil {
-		return err
-	}
-	result, err := tx.ExecContext(ctx, `
-            INSERT INTO tasks(
-                task_id, creator_subject_id, data_source_id, node_id, precheck_id,
-                credential_id, credential_revision, config_fingerprint, tool_version,
-                metadata_version, capability_version, snapshot_version, snapshot_json, planned_argv_json,
-                planned_command_redacted, storage_credential_id, storage_credential_revision,
-                parent_task_id, derivation_kind, submitted_at, task_type,
-                submitted_permission_revision, submitted_permission_scope_json
-            )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?
-            WHERE EXISTS (
-                SELECT 1
-                FROM precheck_runs
-                WHERE precheck_id = ?
-                  AND status = 'SUCCEEDED'
-                  AND integrity_status = 'COMPLETE'
-                  AND data_source_id = ?
-                  AND node_id = ?
-                  AND credential_id = ?
-                  AND credential_revision = ?
-                  AND config_fingerprint = ?
-                  AND valid_until >= ?
-			  AND node_facts_revision > 0
-			  AND binding_agent_id IS NOT NULL
-			  AND binding_digest IS NOT NULL
-			  AND length(binding_digest) = 64
-			  AND binding_digest NOT GLOB '*[^0-9a-f]*'
-			  AND EXISTS (
-			      SELECT 1
-			      FROM agents AS binding_agent
-			      JOIN execution_nodes AS binding_node ON binding_node.node_id = binding_agent.node_id
-			      WHERE binding_agent.agent_id = precheck_runs.binding_agent_id
-			        AND binding_agent.node_id = precheck_runs.node_id
-			        AND binding_agent.status = 'ACTIVE'
-			        AND binding_agent.facts_revision = precheck_runs.node_facts_revision
-			        AND binding_node.management_state = 'ENABLED'
-			  )
-            )
-        `,
-		input.TaskID, input.CreatorSubjectID, input.DataSourceID, input.NodeID, input.PrecheckID,
-		input.CredentialID, input.CredentialRevision, input.ConfigFingerprint, input.ToolVersion,
-		input.MetadataVersion, input.CapabilityVersion, input.SnapshotVersion, input.SnapshotJSON, input.PlannedArgvJSON,
-		input.PlannedCommandRedacted, nullableString(input.StorageCredentialID), nullableInt64(input.StorageCredentialRevision),
-		input.ParentTaskID, input.DerivationKind, utcText(input.SubmittedAt), taskType(input),
-		permissionRevision, permissionSnapshot,
-		input.PrecheckID, input.DataSourceID, input.NodeID, input.CredentialID,
-		input.CredentialRevision, input.ConfigFingerprint, utcText(input.SubmittedAt),
-	)
-	if err != nil {
-		return fmt.Errorf("insert immutable task: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read task submission result: %w", err)
-	}
-	if affected != 1 {
-		return ErrPrecheckInvalid
-	}
-	if err := insertTaskDisplayFacts(ctx, tx, input.TaskID, input.DataSourceID, input.NodeID, utcText(input.SubmittedAt)); err != nil {
-		return err
-	}
-	if err := insertAudit(ctx, tx, "SUBJECT", input.AuditActorID, "TASK_SUBMITTED", "TASK", input.TaskID, "SUCCEEDED", input.RequestID, input.SubmittedAt); err != nil {
-		return err
-	}
-	return nil
 }
 
 // parseExecutionResultSummary 只把受控结果摘要 JSON 还原为安全投影。
@@ -5058,261 +4822,6 @@ func parseTaskListTime(value string, required bool) (time.Time, error) {
 	return parsed.UTC(), nil
 }
 
-// ClaimTask 为旧领取协议原子建立执行、租约和事件，同时遵守平台并发与新启动期限。
-// 写意图先于策略读取，重复领取仍由数据库唯一性约束判定，不覆盖既有执行。
-func (s *Store) ClaimTask(ctx context.Context, input Claim) error {
-	if err := validateClaim(input); err != nil {
-		return err
-	}
-	return s.withWrite(ctx, func(tx *sql.Tx) error {
-		// 先取得 SQLite 写意图，再读取启动策略；跨连接竞争时不得从旧读快照升级写锁。
-		// 同值写入不改变策略或版本，仍保留原有“一次领取、一次已领取”的数据库判定。
-		if _, err := tx.ExecContext(ctx, `UPDATE platform_scheduling_timing_policy SET revision=revision WHERE policy_id='execution-timing'`); err != nil {
-			return err
-		}
-		timing, err := readSchedulingTiming(ctx, tx)
-		if err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, `
-            INSERT INTO task_executions(
-                execution_id, task_id, node_id, agent_id, state, revision,
-                reconciliation_required, process_evidence_json, result_summary_json,
-                created_at, started_at, finished_at, updated_at, startup_deadline
-            )
-            SELECT ?, task_id, node_id, ?, 'STARTING', 1, 0, NULL, NULL, ?, NULL, NULL, ?, ?
-            FROM tasks
-            WHERE task_id = ?
-              AND task_type = 'OBDUMPER_EXPORT'
-              AND node_id = ?
-              AND EXISTS (
-                SELECT 1 FROM agents
-                WHERE agent_id = ? AND node_id = tasks.node_id AND status = 'ACTIVE'
-              )
-			  AND `+taskPermissionEligibility("tasks")+`
-        `, input.ExecutionID, input.AgentID, utcText(input.IssuedAt), utcText(input.IssuedAt), schedulingStartupDeadline(timing, input.IssuedAt), input.TaskID, input.NodeID, input.AgentID)
-		if err != nil {
-			if isTaskExecutionUnique(err) {
-				return ErrAlreadyClaimed
-			}
-			return fmt.Errorf("create task execution: %w", err)
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("read task claim result: %w", err)
-		}
-		if affected != 1 {
-			return ErrClaimIneligible
-		}
-		// 新插入还未提交；超出平台上限时整次回滚，不改变重复领取的既有语义。
-		if err := enforceInsertedSchedulingCapacity(ctx, tx); err != nil {
-			return err
-		}
-
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO execution_leases(
-                lease_id, execution_id, lease_epoch, agent_id, status, issued_at,
-                acknowledged_at, expires_at, released_at
-            ) VALUES (?, ?, ?, ?, 'ISSUED', ?, NULL, ?, NULL)
-        `, input.LeaseID, input.ExecutionID, input.LeaseEpoch, input.AgentID, utcText(input.IssuedAt), utcText(input.ExpiresAt)); err != nil {
-			return fmt.Errorf("create execution lease: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO execution_events(
-                event_id, execution_id, lease_id, lease_epoch, event_seq, event_type,
-                payload_json, received_at, accepted, rejection_code
-            ) VALUES (?, ?, ?, ?, 1, 'SCHEDULED', '{}', ?, 1, NULL)
-        `, input.EventID, input.ExecutionID, input.LeaseID, input.LeaseEpoch, utcText(input.IssuedAt)); err != nil {
-			return fmt.Errorf("append initial execution event: %w", err)
-		}
-		return insertAudit(ctx, tx, "AGENT", input.AgentID, "TASK_CLAIMED", "TASK_EXECUTION", input.ExecutionID, "SUCCEEDED", input.RequestID, input.IssuedAt)
-	})
-}
-
-// ClaimNextExecution 在单个 SQLite 短事务内选择当前 Agent 唯一可领取的已提交任务并创建租约。
-// 任务、节点、数据源、凭据、预检查、环境事实和容量均由服务端重新核验；Agent 无法指定任务或参数。
-func (s *Store) ClaimNextExecution(ctx context.Context, input ExecutionClaimNext) (ExecutionLeaseGrant, bool, error) {
-	if err := validateExecutionClaimNext(input); err != nil {
-		return ExecutionLeaseGrant{}, false, err
-	}
-	var grant ExecutionLeaseGrant
-	kind := input.TaskType
-	if kind == "" {
-		kind = "OBDUMPER_EXPORT"
-	}
-	if kind == directload.TaskType && !s.directLoadExecutionEnabled.Load() {
-		return ExecutionLeaseGrant{}, false, ErrClaimIneligible
-	}
-	var found bool
-	err := s.withWrite(ctx, func(tx *sql.Tx) error {
-		var receiptDigest, receiptGrant string
-		receiptErr := tx.QueryRowContext(ctx, `SELECT r.request_digest, r.grant_json FROM execution_claim_receipts r
-			JOIN agents a ON a.agent_id = r.agent_id AND a.node_id = ? AND a.status = 'ACTIVE' WHERE r.agent_id = ? AND r.request_id = ?`, input.NodeID, input.AgentID, input.RequestID).Scan(&receiptDigest, &receiptGrant)
-		if receiptErr == nil {
-			if receiptDigest != input.RequestDigest {
-				return ErrIdempotencyConflict
-			}
-			if err := json.Unmarshal([]byte(receiptGrant), &grant); err != nil {
-				return err
-			}
-			if grant.TaskType != kind || kind == directload.TaskType && (grant.DirectLoad == nil || grant.NormalImport != nil) {
-				return ErrClaimIneligible
-			}
-			found = true
-			return nil
-		}
-		if !errors.Is(receiptErr, sql.ErrNoRows) {
-			return receiptErr
-		}
-		if err := expireExecutionLeasesTx(ctx, tx, input.Now); err != nil {
-			return err
-		}
-		timing, checked, err := schedulingTimingForClaim(ctx, tx, &input, kind)
-		if err != nil {
-			return err
-		}
-		if !checked {
-			return nil
-		}
-		// 机器回执已在前方重放；这里只约束尚未准入的新执行，不撤销已有租约。
-		available, err := schedulingAvailable(ctx, tx, false)
-		if err != nil {
-			return err
-		}
-		if !available {
-			return nil
-		}
-
-		if err := ensureExecutionChecksIdle(ctx, tx, input.AgentID); err != nil {
-			if errors.Is(err, ErrPrecheckLeaseRejected) {
-				return nil
-			}
-			return err
-		}
-		var plannedArgvJSON, snapshotJSON, compatibilityMode string
-		err = tx.QueryRowContext(ctx, `
-            SELECT t.task_id, t.planned_argv_json, t.config_fingerprint, t.tool_version,
-                   t.metadata_version, t.capability_version, t.task_type, t.snapshot_json, ds.compatibility_mode
-            FROM tasks AS t
-            JOIN precheck_runs AS p ON p.precheck_id = t.precheck_id
-            JOIN data_sources AS ds ON ds.data_source_id = t.data_source_id
-            JOIN credential_revisions AS cr
-              ON cr.credential_id = t.credential_id AND cr.revision = t.credential_revision
-            JOIN auth_subjects AS owner ON owner.subject_id = t.creator_subject_id
-            JOIN execution_nodes AS n ON n.node_id = t.node_id
-            JOIN agents AS a ON a.agent_id = ? AND a.node_id = t.node_id AND a.status = 'ACTIVE'
-            WHERE t.node_id = ? AND t.task_type = ?
-			  AND NOT EXISTS (SELECT 1 FROM task_executions AS existing WHERE existing.task_id = t.task_id)
-			  AND n.management_state = 'ENABLED'
-			  AND n.environment_check_status = 'PASSED' AND n.environment_check_code = 'TOOL_RUNTIME_READY'
-			  AND n.environment_check_facts_revision = a.facts_revision AND a.environment_inspection_authorized=1
-			  AND a.last_heartbeat_at IS NOT NULL AND a.last_heartbeat_at >= ?
-              AND a.execution_worker_limit > 0 AND MAX(a.execution_workers_active,a.capacity_used) < a.execution_worker_limit
-              AND p.status = 'SUCCEEDED' AND p.integrity_status = 'COMPLETE'
-              AND (p.valid_until > ? OR t.derivation_kind = 'CHECKPOINT_RESUME')
-              AND p.binding_agent_id = a.agent_id AND p.node_facts_revision = a.facts_revision
-              AND ds.state = 'ENABLED' AND ds.last_test_status = 'SUCCEEDED' AND ds.last_test_source = 'AGENT_JDBC'
-              AND cr.status = 'ACTIVE' AND owner.account_status = 'ACTIVE'
-			  AND `+taskPermissionEligibility("t")+`
-            ORDER BY t.submitted_at ASC
-            LIMIT 1
-        `, input.AgentID, input.NodeID, kind, utcText(input.HeartbeatFreshAfter), utcText(input.Now)).Scan(
-			&grant.TaskID, &plannedArgvJSON, &grant.ConfigFingerprint, &grant.ToolVersion,
-			&grant.MetadataVersion, &grant.CapabilityVersion, &grant.TaskType, &snapshotJSON, &compatibilityMode,
-		)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read next execution task: %w", err)
-		}
-		if err := json.Unmarshal([]byte(plannedArgvJSON), &grant.PlannedArgv); err != nil || !validExecutionArgv(grant.PlannedArgv) {
-			return ErrClaimIneligible
-		}
-		if kind == importdomain.TaskType {
-			var valid bool
-			grant.NormalImport, valid = normalImportExecutionInput(kind, snapshotJSON, grant.ToolVersion, grant.MetadataVersion, grant.CapabilityVersion, grant.PlannedArgv)
-			if !valid {
-				return ErrClaimIneligible
-			}
-		}
-		if kind == directload.TaskType {
-			var valid bool
-			grant.DirectLoad, valid = directLoadExecutionInput(kind, snapshotJSON, grant.ToolVersion, grant.MetadataVersion, grant.CapabilityVersion, compatibilityMode, grant.PlannedArgv)
-			if !valid || validateDirectLoadExecutionTx(ctx, tx, grant.TaskID) != nil {
-				return ErrClaimIneligible
-			}
-		}
-		heap, cost, eligible, err := reserveExecutionBudgetTx(ctx, tx, input.NodeID, input.AgentID, grant.PlannedArgv)
-		if err != nil {
-			return err
-		}
-		if !eligible {
-			return nil
-		}
-		digest, err := executionTaskEnvelopeDigest(ctx, tx, grant.TaskID, input.NodeID, grant.ConfigFingerprint, grant.ToolVersion, grant.MetadataVersion, grant.CapabilityVersion, grant.PlannedArgv)
-		if err != nil {
-			return err
-		}
-		grant.EnvelopeDigest = digest
-		grant.ExecutionID = input.ExecutionID
-		grant.LeaseID = input.LeaseID
-		grant.LeaseEpoch = 1
-		grant.ExpiresAt = input.Now.Add(input.LeaseTTL).UTC()
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO task_executions(
-                execution_id, task_id, node_id, agent_id, state, revision,
-                reconciliation_required, process_evidence_json, result_summary_json,
-                created_at, started_at, finished_at, updated_at, startup_deadline
-            ) VALUES (?, ?, ?, ?, 'STARTING', 1, 0, NULL, NULL, ?, NULL, NULL, ?, ?)
-        `, grant.ExecutionID, grant.TaskID, input.NodeID, input.AgentID, utcText(input.Now), utcText(input.Now), schedulingStartupDeadline(timing, input.Now)); err != nil {
-			if isTaskExecutionUnique(err) {
-				return nil
-			}
-			return fmt.Errorf("create next task execution: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_resource_allocations(execution_id,heap_bytes,budget_bytes,allocated_at) VALUES (?,?,?,?)`, grant.ExecutionID, heap, cost, utcText(input.Now)); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO execution_leases(
-                lease_id, execution_id, lease_epoch, agent_id, status, issued_at,
-                acknowledged_at, expires_at, released_at
-            ) VALUES (?, ?, 1, ?, 'ISSUED', ?, NULL, ?, NULL)
-        `, grant.LeaseID, grant.ExecutionID, input.AgentID, utcText(input.Now), utcText(grant.ExpiresAt)); err != nil {
-			return fmt.Errorf("create next execution lease: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO execution_events(
-                event_id, execution_id, lease_id, lease_epoch, event_seq, event_type,
-                payload_json, received_at, accepted, rejection_code
-            ) VALUES (?, ?, ?, 1, 1, 'SCHEDULED', '{}', ?, 1, NULL)
-        `, input.ScheduledEventID, grant.ExecutionID, grant.LeaseID, utcText(input.Now)); err != nil {
-			return fmt.Errorf("append initial execution event: %w", err)
-		}
-		if err := insertAudit(ctx, tx, "AGENT", input.AgentID, "TASK_CLAIMED", "TASK_EXECUTION", grant.ExecutionID, "SUCCEEDED", input.RequestID, input.Now); err != nil {
-			return err
-		}
-		encodedGrant, err := json.Marshal(grant)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_claim_receipts(agent_id,request_id,request_digest,grant_json) VALUES (?,?,?,?)`, input.AgentID, input.RequestID, input.RequestDigest, string(encodedGrant)); err != nil {
-			return err
-		}
-		found = true
-		return nil
-	})
-	if err != nil {
-		return ExecutionLeaseGrant{}, false, err
-	}
-	if !found {
-		return ExecutionLeaseGrant{}, false, nil
-	}
-	grant.PlannedArgv = append([]string(nil), grant.PlannedArgv...)
-	return grant, true, nil
-}
-
 // ResolveExecutionDatabaseConnection 只在当前 execution 的有效租约内返回加密数据库材料。
 // 明文解密不在 SQLite 事务内发生；调用方必须在写出 HTTPS 响应前调用 FinishExecutionSecretResolution。
 func (s *Store) ResolveExecutionDatabaseConnection(ctx context.Context, input ExecutionSecretResolutionRequest) (EncryptedExecutionDatabaseConnection, error) {
@@ -5614,34 +5123,15 @@ func (s *Store) RenewExecutionLease(ctx context.Context, input LeaseRenewal) err
 	})
 }
 
-func (s *Store) AppendExecutionEvent(ctx context.Context, input ExecutionEvent) error {
-	if err := validateExecutionEvent(input); err != nil {
-		return err
-	}
-	return s.withWrite(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO execution_events(
-                event_id, execution_id, lease_id, lease_epoch, event_seq, event_type,
-                payload_json, received_at, accepted, rejection_code
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
-        `, input.EventID, input.ExecutionID, input.LeaseID, input.LeaseEpoch, input.EventSeq,
-			input.EventType, input.PayloadJSON, utcText(input.ReceivedAt)); err != nil {
-			if isExecutionEventConstraint(err) {
-				return ErrEventRejected
-			}
-			return fmt.Errorf("append execution event: %w", err)
-		}
-		return nil
-	})
-}
-
 // AppendAuthenticatedExecutionEvent 以当前机器租约、连续序号和固定事实类型持久化正式执行事件。
 // Agent 只能上报进程和结果事实；SQLite 根据证据组合投影任务状态，不能接受任意状态写入。
 func (s *Store) AppendAuthenticatedExecutionEvent(ctx context.Context, agentID string, input ExecutionEvent) (string, error) {
 	if strings.TrimSpace(agentID) == "" || validateExecutionEvent(input) != nil || !validProjectedExecutionEvent(input) {
 		return "", ErrEventRejected
 	}
-	state := ""
+	var state, previousState, taskID string
+	var replayed, reconcile bool
+	var reconcileCause servicelog.Cause
 	err := s.withWrite(ctx, func(tx *sql.Tx) error {
 		var existing ExecutionEvent
 		err := tx.QueryRowContext(ctx, `
@@ -5650,6 +5140,7 @@ func (s *Store) AppendAuthenticatedExecutionEvent(ctx context.Context, agentID s
         `, input.EventID).Scan(&existing.EventID, &existing.ExecutionID, &existing.LeaseID, &existing.LeaseEpoch, &existing.EventSeq, &existing.EventType, &existing.PayloadJSON, new(string))
 		if err == nil {
 			if existing.ExecutionID == input.ExecutionID && existing.LeaseID == input.LeaseID && existing.LeaseEpoch == input.LeaseEpoch && existing.EventSeq == input.EventSeq && existing.EventType == input.EventType && existing.PayloadJSON == input.PayloadJSON {
+				replayed = true
 				return tx.QueryRowContext(ctx, `SELECT state FROM task_executions WHERE execution_id = ?`, input.ExecutionID).Scan(&state)
 			}
 			return ErrEventRejected
@@ -5685,7 +5176,7 @@ func (s *Store) AppendAuthenticatedExecutionEvent(ctx context.Context, agentID s
 			return ErrEventRejected
 		}
 		var taskKind string
-		if tx.QueryRowContext(ctx, `SELECT t.task_type FROM tasks t JOIN task_executions e ON e.task_id=t.task_id WHERE e.execution_id=?`, input.ExecutionID).Scan(&taskKind) != nil || taskKind == directload.TaskType && input.EventType == "PROCESS_CANCELLED" {
+		if tx.QueryRowContext(ctx, `SELECT t.task_type,t.task_id FROM tasks t JOIN task_executions e ON e.task_id=t.task_id WHERE e.execution_id=?`, input.ExecutionID).Scan(&taskKind, &taskID) != nil || taskKind == directload.TaskType && input.EventType == "PROCESS_CANCELLED" {
 			return ErrEventRejected
 		}
 		if input.EventType == "RESULT_FACTS_OBSERVED" {
@@ -5705,7 +5196,7 @@ func (s *Store) AppendAuthenticatedExecutionEvent(ctx context.Context, agentID s
         `, input.EventID, input.ExecutionID, input.LeaseID, input.LeaseEpoch, input.EventSeq, input.EventType, input.PayloadJSON, utcText(input.ReceivedAt)); err != nil {
 			return fmt.Errorf("append authenticated execution event: %w", err)
 		}
-		state = currentState
+		state, previousState = currentState, currentState
 		plannedActualMismatch := false
 		needsReconciliation := false
 		if input.EventType != "LEASE_ACKNOWLEDGED" {
@@ -5789,6 +5280,15 @@ func (s *Store) AppendAuthenticatedExecutionEvent(ctx context.Context, agentID s
 			needsReconciliation = true
 		}
 		if state != currentState || plannedActualMismatch || needsReconciliation {
+			reconcile = plannedActualMismatch || needsReconciliation
+			switch {
+			case plannedActualMismatch && input.EventType == "PROCESS_CANCELLED":
+				reconcileCause = servicelog.Cause{Code: "EXECUTION_CANCEL_UNVERIFIED", Message: "进程树终止未确认，执行待核对"}
+			case plannedActualMismatch:
+				reconcileCause = servicelog.Cause{Code: "EXECUTION_ARGUMENT_DIGEST_MISMATCH", Message: "启动参数摘要与计划不符，执行待核对"}
+			case needsReconciliation:
+				reconcileCause = servicelog.Cause{Code: "DIRECT_LOAD_RESULT_REQUIRES_REVIEW", Message: "旁路执行失败，提交状态待核对"}
+			}
 			finishedAt := any(nil)
 			if state == "SUCCEEDED" || state == "FAILED" || state == "CANCELLED" {
 				finishedAt = utcText(input.ReceivedAt)
@@ -5814,434 +5314,55 @@ func (s *Store) AppendAuthenticatedExecutionEvent(ctx context.Context, agentID s
 	if err != nil {
 		return "", err
 	}
+	fields := []slog.Attr{
+		slog.String("task_id", taskID), slog.String("execution_id", input.ExecutionID), slog.String("agent_id", agentID),
+		slog.Int64("lease_epoch", input.LeaseEpoch), slog.Int64("event_seq", input.EventSeq), slog.String("event_type", input.EventType),
+		slog.String("state", state),
+	}
+	switch {
+	case replayed:
+		servicelog.Event(ctx, slog.LevelDebug, "execution", "execution.event_replayed", "已确认重复执行事件", fields...)
+	case state != previousState:
+		message := "执行状态已更新"
+		if state == "FAILED" {
+			cause := committedExecutionFailure(input, reconcileCause)
+			message = "执行状态更新为失败，" + cause.Message
+			fields = append(fields, slog.String("error_code", cause.Code))
+		}
+		servicelog.Event(ctx, slog.LevelInfo, "execution", "execution.state_changed", message,
+			append(fields, slog.String("previous_state", previousState))...)
+	default:
+		servicelog.Event(ctx, slog.LevelDebug, "execution", "execution.event_committed", "执行事件已持久化", fields...)
+	}
+	if reconcile {
+		servicelog.Event(ctx, slog.LevelWarn, "execution", "execution.reconciliation_required", reconcileCause.Message,
+			append(fields, slog.String("error_code", reconcileCause.Code), slog.Bool("reconciliation_required", true))...)
+	}
 	return state, nil
 }
 
-// AuthorizeExecutionLogAppend 只为已密封日志批次或无正文缺口复验原执行租约。
-// 正常运行要求活动且未过期的租约；终态后仅允许同一 Agent、同一已释放租约和同一冻结信封补传，
-// 补传不会恢复执行、延长租约或改变任务终态。过期、撤销、错配或非终态已释放的租约一律拒绝。
-func (s *Store) AuthorizeExecutionLogAppend(ctx context.Context, agentID, executionID, leaseID string, leaseEpoch int64, envelopeDigest string, now time.Time) (string, error) {
-	if s == nil || s.db == nil || agentID == "" || executionID == "" || leaseID == "" || leaseEpoch < 1 || !isSHA256(envelopeDigest) || now.IsZero() {
-		return "", ErrEventRejected
+func committedExecutionFailure(input ExecutionEvent, reconciliation servicelog.Cause) servicelog.Cause {
+	if input.EventType == "START_REJECTED" {
+		return servicelog.Cause{Code: ExecutionErrorStartRejected, Message: "工具启动被拒绝"}
 	}
-	var taskID, nodeID, configFingerprint, toolVersion, metadataVersion, capabilityVersion, argvJSON string
-	err := s.db.QueryRowContext(ctx, `
-        SELECT t.task_id, e.node_id, t.config_fingerprint, t.tool_version, t.metadata_version,
-               t.capability_version, t.planned_argv_json
-        FROM task_executions AS e
-        JOIN tasks AS t ON t.task_id = e.task_id
-        JOIN execution_leases AS l
-          ON l.execution_id = e.execution_id AND l.lease_id = ? AND l.lease_epoch = ?
-        WHERE e.execution_id = ? AND e.agent_id = ? AND l.agent_id = ?
-          AND (
-              (l.status IN ('ISSUED', 'ACKNOWLEDGED', 'ACTIVE') AND l.expires_at > ?)
-              OR (l.status = 'RELEASED' AND e.state IN ('SUCCEEDED', 'FAILED'))
-          )
-    `, leaseID, leaseEpoch, executionID, agentID, agentID, utcText(now)).Scan(
-		&taskID, &nodeID, &configFingerprint, &toolVersion, &metadataVersion, &capabilityVersion, &argvJSON,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrEventRejected
+	var payload struct {
+		ErrorCode string `json:"errorCode"`
 	}
-	if err != nil {
-		return "", fmt.Errorf("read execution log append authorization: %w", err)
+	_ = json.Unmarshal([]byte(input.PayloadJSON), &payload)
+	switch payload.ErrorCode {
+	case ExecutionErrorProcessExitNonZero:
+		return servicelog.Cause{Code: payload.ErrorCode, Message: "工具进程退出码非零"}
+	case ExecutionErrorProcessWaitFailed:
+		return servicelog.Cause{Code: payload.ErrorCode, Message: "工具退出或脱敏输出未确认"}
+	case ExecutionErrorEvidenceUnavailable, normalImportResultEvidenceUnavailable:
+		return servicelog.Cause{Code: ExecutionErrorEvidenceUnavailable, Message: "执行证据不完整"}
+	case ExecutionErrorResultVerification:
+		return servicelog.Cause{Code: payload.ErrorCode, Message: "执行结果核验失败"}
 	}
-	var argv []string
-	if err := json.Unmarshal([]byte(argvJSON), &argv); err != nil || !validExecutionArgv(argv) {
-		return "", ErrEventRejected
+	if reconciliation.Code != "" {
+		return reconciliation
 	}
-	expectedDigest, err := executionTaskEnvelopeDigest(ctx, s.db, taskID, nodeID, configFingerprint, toolVersion, metadataVersion, capabilityVersion, argv)
-	if err != nil || subtle.ConstantTimeCompare([]byte(expectedDigest), []byte(envelopeDigest)) != 1 {
-		return "", ErrEventRejected
-	}
-	return taskID, nil
-}
-
-// PrepareLogAppend 在文件追加前核对批次序号并确保存在一个空的活动段索引。
-// 它不登记任何正文或批次；调用方必须先 fsync JSONL，再通过 CommitLogAppend 写入短事务。
-func (s *Store) PrepareLogAppend(ctx context.Context, input logstream.IndexedBatch) (logstream.AppendPlan, error) {
-	if s == nil || s.db == nil || !validLogBatchIndex(input) {
-		return logstream.AppendPlan{}, logstream.ErrInvalidInput
-	}
-	plan := logstream.AppendPlan{}
-	err := s.withWrite(ctx, func(tx *sql.Tx) error {
-		var expected int64
-		var sourceKind, sourceRef string
-		var cleaned int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM log_segment_cleanup c JOIN task_executions e ON e.task_id = c.task_id WHERE e.execution_id = ?`, input.ExecutionID).Scan(&cleaned); err != nil {
-			return err
-		}
-		if cleaned > 0 {
-			return logstream.ErrRetentionExpired
-		}
-		err := tx.QueryRowContext(ctx, `SELECT expected_sequence, source_kind, source_ref FROM log_streams WHERE stream_id = ?`, input.StreamID).Scan(&expected, &sourceKind, &sourceRef)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if _, err := tx.ExecContext(ctx, `
-                INSERT INTO log_streams(
-                    stream_id, execution_id, source_kind, source_ref, stream_epoch,
-                    expected_sequence, collection_status, integrity_status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 1, 'OPEN', 'COMPLETE', ?, ?)
-            `, input.StreamID, input.ExecutionID, input.SourceKind, input.SourceRef, input.SourceEpoch, utcText(input.ReceivedAt), utcText(input.ReceivedAt)); err != nil {
-				return fmt.Errorf("create log stream: %w", err)
-			}
-			expected = 1
-		case err != nil:
-			return fmt.Errorf("read log stream: %w", err)
-		case sourceKind != input.SourceKind || sourceRef != input.SourceRef:
-			return logstream.ErrStorageCorrupt
-		}
-
-		lastDigest, err := logStreamLastDigest(ctx, tx, input.StreamID)
-		if err != nil {
-			return err
-		}
-		var existingDigest string
-		var existingLast int64
-		err = tx.QueryRowContext(ctx, `
-            SELECT batch_digest, last_sequence FROM log_batches
-            WHERE stream_id = ? AND stream_epoch = ? AND first_sequence = ?
-        `, input.StreamID, input.SourceEpoch, input.FirstSequence).Scan(&existingDigest, &existingLast)
-		if err == nil {
-			if existingDigest != input.Digest || existingLast != input.LastSequence {
-				return logstream.ErrBatchConflict
-			}
-			plan = logstream.AppendPlan{Decision: logstream.BatchDuplicate, ExpectedSequence: expected, LastDigest: lastDigest}
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("read indexed log batch: %w", err)
-		}
-		if input.FirstSequence != expected || (input.GapReasonCode == "" && input.PreviousDigest != lastDigest) {
-			plan = logstream.AppendPlan{Decision: logstream.BatchNeedGap, ExpectedSequence: expected, LastDigest: lastDigest}
-			return nil
-		}
-
-		var segmentID string
-		var segmentOrdinal, byteLength int64
-		err = tx.QueryRowContext(ctx, `
-            SELECT segment_id, segment_ordinal, byte_length
-            FROM log_segments WHERE stream_id = ? AND state = 'OPEN'
-            ORDER BY segment_ordinal DESC LIMIT 1
-        `, input.StreamID).Scan(&segmentID, &segmentOrdinal, &byteLength)
-		if errors.Is(err, sql.ErrNoRows) {
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(segment_ordinal), -1) + 1 FROM log_segments WHERE stream_id = ?`, input.StreamID).Scan(&segmentOrdinal); err != nil {
-				return fmt.Errorf("read next log segment ordinal: %w", err)
-			}
-			segmentID = logSegmentID(input.StreamID, segmentOrdinal)
-			if _, err := tx.ExecContext(ctx, `
-                INSERT INTO log_segments(
-                    segment_id, stream_id, segment_ordinal, storage_key, first_sequence,
-                    last_sequence, byte_length, record_count, content_digest, state, retain_until,
-                    created_at, sealed_at
-			) VALUES (?, ?, ?, ?, ?, NULL, 0, 0, NULL, 'OPEN', ?, ?, NULL)
-			`, segmentID, input.StreamID, segmentOrdinal, segmentID+".open", input.FirstSequence, utcText(input.ReceivedAt.Add(f3LogIndexPlaceholderRetention)), utcText(input.ReceivedAt)); err != nil {
-				return fmt.Errorf("create log segment: %w", err)
-			}
-			byteLength = 0
-		} else if err != nil {
-			return fmt.Errorf("read active log segment: %w", err)
-		}
-		plan = logstream.AppendPlan{Decision: logstream.BatchAccepted, ExpectedSequence: expected, LastDigest: lastDigest, SegmentID: segmentID, SegmentOrdinal: segmentOrdinal, SegmentByteLength: byteLength}
-		return nil
-	})
-	if err != nil {
-		return logstream.AppendPlan{}, err
-	}
-	return plan, nil
-}
-
-// CommitLogAppend 在段文件已经 fsync 后登记范围、摘要和偏移。
-// 写入事务重新核对当前水位，避免任何未登记的文件尾部被确认或读出。
-func (s *Store) CommitLogAppend(ctx context.Context, input logstream.IndexedBatch) (logstream.BatchResult, error) {
-	if s == nil || s.db == nil || !validLogBatchIndex(input) || input.SegmentID == "" || input.SegmentOffsetEnd <= input.SegmentOffsetStart {
-		return logstream.BatchResult{}, logstream.ErrInvalidInput
-	}
-	gapSummary, err := logBatchGapSummary(input.GapReasonCode)
-	if err != nil {
-		return logstream.BatchResult{}, logstream.ErrInvalidInput
-	}
-	result := logstream.BatchResult{}
-	err = s.withWrite(ctx, func(tx *sql.Tx) error {
-		var existingDigest string
-		var existingLast int64
-		err := tx.QueryRowContext(ctx, `
-            SELECT batch_digest, last_sequence FROM log_batches
-            WHERE stream_id = ? AND stream_epoch = ? AND first_sequence = ?
-        `, input.StreamID, input.SourceEpoch, input.FirstSequence).Scan(&existingDigest, &existingLast)
-		if err == nil {
-			if existingDigest != input.Digest || existingLast != input.LastSequence {
-				return logstream.ErrBatchConflict
-			}
-			expected, lastDigest, err := logStreamWatermark(ctx, tx, input.StreamID)
-			if err != nil {
-				return err
-			}
-			result = logstream.BatchResult{Decision: logstream.BatchDuplicate, ExpectedSeq: expected, LastDigest: lastDigest}
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("read committed log batch: %w", err)
-		}
-		expected, lastDigest, err := logStreamWatermark(ctx, tx, input.StreamID)
-		if err != nil {
-			return err
-		}
-		if input.FirstSequence != expected || (input.GapReasonCode == "" && input.PreviousDigest != lastDigest) {
-			return logstream.ErrBatchGap
-		}
-		var byteLength int64
-		err = tx.QueryRowContext(ctx, `SELECT byte_length FROM log_segments WHERE segment_id = ? AND stream_id = ? AND state = 'OPEN'`, input.SegmentID, input.StreamID).Scan(&byteLength)
-		if errors.Is(err, sql.ErrNoRows) || byteLength != input.SegmentOffsetStart {
-			return logstream.ErrStorageCorrupt
-		}
-		if err != nil {
-			return fmt.Errorf("read log segment offset: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-            INSERT INTO log_batches(
-                batch_id, stream_id, stream_epoch, first_sequence, last_sequence, batch_digest,
-                segment_id, segment_offset_start, segment_offset_end, gap_summary_json, received_at,
-                policy_version, parser_version, record_count
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, input.BatchID, input.StreamID, input.SourceEpoch, input.FirstSequence, input.LastSequence, input.Digest,
-			input.SegmentID, input.SegmentOffsetStart, input.SegmentOffsetEnd, gapSummary, utcText(input.ReceivedAt), input.PolicyVersion, input.ParserVersion, input.RecordCount); err != nil {
-			return fmt.Errorf("index log batch: %w", err)
-		}
-		// 水位与批次登记同事务提交，晚到或相同接收时间的批次也不能插入旧查询快照。
-		if _, err := tx.ExecContext(ctx, `INSERT INTO log_query_positions(batch_id) VALUES(?)`, input.BatchID); err != nil {
-			return fmt.Errorf("index log query position: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-            UPDATE log_segments SET last_sequence = ?, byte_length = ?, record_count = record_count + ? WHERE segment_id = ?
-        `, input.LastSequence, input.SegmentOffsetEnd, input.RecordCount, input.SegmentID); err != nil {
-			return fmt.Errorf("advance log segment: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE log_streams
-			SET expected_sequence = ?, integrity_status = CASE WHEN ? <> '' THEN 'GAPPED' ELSE integrity_status END, updated_at = ?
-			WHERE stream_id = ?
-		`, input.LastSequence+1, input.GapReasonCode, utcText(input.ReceivedAt), input.StreamID); err != nil {
-			return fmt.Errorf("advance log stream: %w", err)
-		}
-		resultDigest := input.Digest
-		if err := commitExecutionProgress(ctx, tx, input); err != nil {
-			return err
-		}
-		if input.GapReasonCode != "" {
-			resultDigest = lastDigest
-		}
-		result = logstream.BatchResult{Decision: logstream.BatchAccepted, ExpectedSeq: input.LastSequence + 1, LastDigest: resultDigest}
-		return nil
-	})
-	if err != nil {
-		return logstream.BatchResult{}, err
-	}
-	return result, nil
-}
-
-// LatestTaskLogPosition 返回当前任务最后已确认批次的内部排序位置，不读取日志正文。
-func (s *Store) LatestTaskLogPosition(ctx context.Context, taskID string) (logstream.BatchPosition, bool, error) {
-	if s == nil || s.db == nil || strings.TrimSpace(taskID) == "" {
-		return logstream.BatchPosition{}, false, logstream.ErrInvalidInput
-	}
-	var batchID, receivedAt string
-	err := s.db.QueryRowContext(ctx, `
-        SELECT b.batch_id, b.received_at
-        FROM task_executions AS execution
-        JOIN log_streams AS stream ON stream.execution_id = execution.execution_id
-        JOIN log_batches AS b ON b.stream_id = stream.stream_id
-        WHERE execution.task_id = ?
-        ORDER BY b.received_at DESC, b.batch_id DESC LIMIT 1
-    `, taskID).Scan(&batchID, &receivedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return logstream.BatchPosition{}, false, nil
-	}
-	if err != nil {
-		return logstream.BatchPosition{}, false, fmt.Errorf("read task log watermark: %w", err)
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, receivedAt)
-	if err != nil {
-		return logstream.BatchPosition{}, false, logstream.ErrStorageCorrupt
-	}
-	return logstream.BatchPosition{BatchID: batchID, ReceivedAt: parsed.UTC()}, true, nil
-}
-
-// NextTaskLogBatch 只返回固定水位内下一批的索引，正文仍由分段文件读取。
-func (s *Store) NextTaskLogBatch(ctx context.Context, taskID string, snapshot, after logstream.BatchPosition, includeAfter bool) (logstream.IndexedBatch, bool, error) {
-	if s == nil || s.db == nil || strings.TrimSpace(taskID) == "" || snapshot.BatchID == "" || snapshot.ReceivedAt.IsZero() {
-		return logstream.IndexedBatch{}, false, logstream.ErrInvalidInput
-	}
-	query := `
-		SELECT b.batch_id, stream.execution_id, stream.stream_id, stream.source_kind, stream.source_ref,
-		       b.stream_epoch, b.first_sequence, b.last_sequence, b.batch_digest,
-		       COALESCE((
-				SELECT prior.batch_digest FROM log_batches AS prior
-				WHERE prior.stream_id = b.stream_id AND prior.gap_summary_json IS NULL AND prior.last_sequence < b.first_sequence
-				ORDER BY prior.last_sequence DESC LIMIT 1
-			), ''), COALESCE(b.gap_summary_json, ''),
-               b.policy_version, b.parser_version, b.segment_id, segment.segment_ordinal,
-		       segment.storage_key, segment.state, segment.byte_length, b.segment_offset_start, b.segment_offset_end, b.record_count, b.received_at
-        FROM task_executions AS execution
-        JOIN log_streams AS stream ON stream.execution_id = execution.execution_id
-        JOIN log_batches AS b ON b.stream_id = stream.stream_id
-        JOIN log_segments AS segment ON segment.segment_id = b.segment_id
-        WHERE execution.task_id = ?
-          AND (b.received_at < ? OR (b.received_at = ? AND b.batch_id <= ?))
-		  AND (? = '' OR b.received_at > ? OR (b.received_at = ? AND b.batch_id ` + logBatchPositionOperator(includeAfter) + ` ?))
-        ORDER BY b.received_at ASC, b.batch_id ASC LIMIT 1
-	`
-	var batch logstream.IndexedBatch
-	var receivedAt, gapSummary string
-	err := s.db.QueryRowContext(ctx, query, taskID, utcText(snapshot.ReceivedAt), utcText(snapshot.ReceivedAt), snapshot.BatchID,
-		after.BatchID, utcText(after.ReceivedAt), utcText(after.ReceivedAt), after.BatchID).Scan(
-		&batch.BatchID, &batch.ExecutionID, &batch.StreamID, &batch.SourceKind, &batch.SourceRef,
-		&batch.SourceEpoch, &batch.FirstSequence, &batch.LastSequence, &batch.Digest,
-		&batch.PreviousDigest, &gapSummary,
-		&batch.PolicyVersion, &batch.ParserVersion, &batch.SegmentID, &batch.SegmentOrdinal,
-		&batch.SegmentStorageKey, &batch.SegmentState, &batch.SegmentByteLength, &batch.SegmentOffsetStart, &batch.SegmentOffsetEnd, &batch.RecordCount, &receivedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return logstream.IndexedBatch{}, false, nil
-	}
-	if err != nil {
-		return logstream.IndexedBatch{}, false, fmt.Errorf("read indexed task log batch: %w", err)
-	}
-	if batch.GapReasonCode, err = parseLogGapSummary(gapSummary); err != nil {
-		return logstream.IndexedBatch{}, false, err
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, receivedAt)
-	if err != nil {
-		return logstream.IndexedBatch{}, false, logstream.ErrStorageCorrupt
-	}
-	batch.ReceivedAt = parsed.UTC()
-	return batch, true, nil
-}
-
-// ListLogSegmentBatches 返回恢复时复核已登记正文摘要所需的批次索引。
-// 它只面向内部段 ID，不能按浏览器或 Agent 提供的路径、任务标识读取。
-func (s *Store) ListLogSegmentBatches(ctx context.Context, segmentID string) ([]logstream.IndexedBatch, error) {
-	if s == nil || s.db == nil || !sha256Pattern.MatchString(segmentID) {
-		return nil, logstream.ErrInvalidInput
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT b.batch_id, stream.execution_id, stream.stream_id, stream.source_kind, stream.source_ref,
-		       b.stream_epoch, b.first_sequence, b.last_sequence, b.batch_digest,
-		       COALESCE((
-				SELECT prior.batch_digest FROM log_batches AS prior
-				WHERE prior.stream_id = b.stream_id AND prior.gap_summary_json IS NULL AND prior.last_sequence < b.first_sequence
-				ORDER BY prior.last_sequence DESC LIMIT 1
-			), ''), COALESCE(b.gap_summary_json, ''),
-		       b.policy_version, b.parser_version, b.segment_id, segment.segment_ordinal,
-		       segment.storage_key, segment.state, segment.byte_length, b.segment_offset_start, b.segment_offset_end, b.record_count, b.received_at
-		FROM log_batches AS b
-		JOIN log_streams AS stream ON stream.stream_id = b.stream_id
-		JOIN log_segments AS segment ON segment.segment_id = b.segment_id
-		WHERE b.segment_id = ?
-		ORDER BY b.segment_offset_start ASC, b.batch_id ASC
-	`, segmentID)
-	if err != nil {
-		return nil, fmt.Errorf("list indexed log segment batches: %w", err)
-	}
-	defer rows.Close()
-	batches := make([]logstream.IndexedBatch, 0)
-	for rows.Next() {
-		var batch logstream.IndexedBatch
-		var receivedAt, gapSummary string
-		if err := rows.Scan(
-			&batch.BatchID, &batch.ExecutionID, &batch.StreamID, &batch.SourceKind, &batch.SourceRef,
-			&batch.SourceEpoch, &batch.FirstSequence, &batch.LastSequence, &batch.Digest,
-			&batch.PreviousDigest, &gapSummary,
-			&batch.PolicyVersion, &batch.ParserVersion, &batch.SegmentID, &batch.SegmentOrdinal,
-			&batch.SegmentStorageKey, &batch.SegmentState, &batch.SegmentByteLength, &batch.SegmentOffsetStart, &batch.SegmentOffsetEnd, &batch.RecordCount, &receivedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan indexed log segment batch: %w", err)
-		}
-		if batch.GapReasonCode, err = parseLogGapSummary(gapSummary); err != nil {
-			return nil, err
-		}
-		parsed, err := time.Parse(time.RFC3339Nano, receivedAt)
-		if err != nil {
-			return nil, logstream.ErrStorageCorrupt
-		}
-		batch.ReceivedAt = parsed.UTC()
-		batches = append(batches, batch)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate indexed log segment batches: %w", err)
-	}
-	return batches, nil
-}
-
-// ListOpenLogSegments 返回启动恢复所需的活动段元数据，不返回日志正文或本机绝对路径。
-func (s *Store) ListOpenLogSegments(ctx context.Context) ([]logstream.IndexedSegment, error) {
-	if s == nil || s.db == nil {
-		return nil, logstream.ErrInvalidInput
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT segment_id, storage_key, byte_length, state
-		FROM log_segments
-		WHERE state = 'OPEN'
-		ORDER BY stream_id ASC, segment_ordinal ASC
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("list open log segments: %w", err)
-	}
-	defer rows.Close()
-	segments := make([]logstream.IndexedSegment, 0)
-	for rows.Next() {
-		var segment logstream.IndexedSegment
-		if err := rows.Scan(&segment.SegmentID, &segment.StorageKey, &segment.ByteLength, &segment.State); err != nil {
-			return nil, fmt.Errorf("scan open log segment: %w", err)
-		}
-		if !validOpenLogSegment(segment) {
-			return nil, logstream.ErrStorageCorrupt
-		}
-		segments = append(segments, segment)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate open log segments: %w", err)
-	}
-	return segments, nil
-}
-
-// SealLogSegment 将已完成原子改名的活动段登记为不可变段。
-// 文件长度和摘要必须与 SQLite 当前水位一致，避免把未索引尾部或错误段标记为可读。
-func (s *Store) SealLogSegment(ctx context.Context, segment logstream.IndexedSegment, digest string, sealedAt time.Time) error {
-	if s == nil || s.db == nil || !validOpenLogSegment(segment) || !sha256Pattern.MatchString(digest) || sealedAt.IsZero() {
-		return logstream.ErrInvalidInput
-	}
-	return s.withWrite(ctx, func(tx *sql.Tx) error {
-		var storageKey, state, existingDigest string
-		var byteLength int64
-		err := tx.QueryRowContext(ctx, `
-			SELECT storage_key, byte_length, state, COALESCE(content_digest, '')
-			FROM log_segments WHERE segment_id = ?
-		`, segment.SegmentID).Scan(&storageKey, &byteLength, &state, &existingDigest)
-		if errors.Is(err, sql.ErrNoRows) {
-			return logstream.ErrStorageCorrupt
-		}
-		if err != nil {
-			return fmt.Errorf("read log segment for sealing: %w", err)
-		}
-		if state == "SEALED" {
-			if storageKey != segment.SegmentID+".jsonl" || byteLength != segment.ByteLength || existingDigest != digest {
-				return logstream.ErrStorageCorrupt
-			}
-			return nil
-		}
-		if state != "OPEN" || storageKey != segment.StorageKey || byteLength != segment.ByteLength {
-			return logstream.ErrStorageCorrupt
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE log_segments
-			SET storage_key = ?, content_digest = ?, state = 'SEALED', sealed_at = ?
-			WHERE segment_id = ? AND state = 'OPEN'
-		`, segment.SegmentID+".jsonl", digest, utcText(sealedAt), segment.SegmentID); err != nil {
-			return fmt.Errorf("seal log segment index: %w", err)
-		}
-		return nil
-	})
+	return servicelog.Cause{Code: ExecutionErrorToolFailed, Message: "工具终态未满足成功条件"}
 }
 
 func logBatchPositionOperator(includeAfter bool) string {
@@ -6382,7 +5503,9 @@ func validProjectedExecutionEvent(input ExecutionEvent) bool {
 		}
 		if payload["normalImport"] == true {
 			result := payload["result"]
-			return payload["checkpointPresent"] == false && ((result == "VERIFIED" && len(payload) == 3) || (result == "FAILED" && len(payload) == 4 && validExecutionErrorCode(payload["errorCode"])))
+			// 普通导入结果保留已公布的专用枚举，其他执行类型仍按通用枚举校验。
+			return payload["checkpointPresent"] == false && ((result == "VERIFIED" && len(payload) == 3) ||
+				(result == "FAILED" && len(payload) == 4 && (validExecutionErrorCode(payload["errorCode"]) || payload["errorCode"] == normalImportResultEvidenceUnavailable)))
 		}
 		_, checkpointPresent := payload["checkpointPresent"].(bool)
 		result, resultOK := payload["result"].(string)
@@ -6446,6 +5569,9 @@ func validExecutionTime(value any) bool {
 	return err == nil
 }
 func validExecutionDigest(value any) bool { text, ok := value.(string); return ok && isSHA256(text) }
+
+const normalImportResultEvidenceUnavailable = "EVIDENCE_UNAVAILABLE"
+
 func validExecutionErrorCode(value any) bool {
 	text, ok := value.(string)
 	if !ok {
@@ -6598,14 +5724,18 @@ func mergeExecutionProcessEvidenceTx(ctx context.Context, tx *sql.Tx, executionI
 		}
 	case "RESULT_FACTS_OBSERVED":
 		var payload struct {
-			Result    string `json:"result"`
-			ErrorCode string `json:"errorCode"`
+			Result       string `json:"result"`
+			ErrorCode    string `json:"errorCode"`
+			NormalImport bool   `json:"normalImport"`
 		}
 		if err := json.Unmarshal([]byte(input.PayloadJSON), &payload); err != nil {
 			return false, fmt.Errorf("decode result evidence: %w", err)
 		}
 		if payload.Result == "FAILED" {
 			evidence.ErrorCode = payload.ErrorCode
+			if payload.NormalImport && evidence.ErrorCode == normalImportResultEvidenceUnavailable {
+				evidence.ErrorCode = ExecutionErrorEvidenceUnavailable
+			}
 			if evidence.ErrorCode == "" {
 				evidence.ErrorCode = ExecutionErrorResultVerification
 			}
@@ -6774,14 +5904,14 @@ func (s *Store) withWrite(ctx context.Context, operation func(*sql.Tx) error) er
 	defer s.writeMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin SQLite write transaction: %w", err)
+		return withSQLiteCause(fmt.Errorf("begin SQLite write transaction: %w", err))
 	}
 	defer tx.Rollback()
 	if err := operation(tx); err != nil {
-		return err
+		return withSQLiteCause(err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit SQLite write transaction: %w", err)
+		return withSQLiteCause(fmt.Errorf("commit SQLite write transaction: %w", err))
 	}
 	return nil
 }
@@ -6862,7 +5992,7 @@ func validateDataSourceCreate(input DataSourceCreate) error {
 	if !isSHA256(input.RequestDigest) || len(input.Nonce) == 0 || len(input.Ciphertext) == 0 {
 		return errors.New("data source create security material is invalid")
 	}
-	if !oneOf(input.Environment, "DEVELOPMENT", "TEST", "STAGING", "PRODUCTION") || !validLocalConnectionKind(input.ConnectionKind, input.ClusterName) || !oneOf(input.CompatibilityMode, "MYSQL", "ORACLE") || (input.CompatibilityMode == "ORACLE" && input.DefaultDatabase != "") {
+	if !oneOf(input.Environment, "DEVELOPMENT", "TEST", "STAGING", "PRODUCTION") || !ValidLocalConnectionKind(input.ConnectionKind, input.ClusterName) || !oneOf(input.CompatibilityMode, "MYSQL", "ORACLE") || (input.CompatibilityMode == "ORACLE" && input.DefaultDatabase != "") {
 		return errors.New("data source create enum is invalid")
 	}
 	// 可选的 sys 凭据必须成对：账号与密码信封要么同时提供，要么同时为空（参考 ODC 数据源高级设置）。
@@ -7131,7 +6261,7 @@ func validateDataSourceUpdate(input DataSourceUpdate) error {
 	if input.DataSourceID == "" || input.ActorSubjectID == "" || input.ExpectedRevision < 1 || input.DisplayName == "" || input.NormalizedName == "" || input.Host == "" || input.TenantName == "" || input.Username == "" || input.RequestID == "" || input.UpdatedAt.IsZero() || input.Port < 1 || input.Port > 65535 {
 		return errors.New("data source update identity is invalid")
 	}
-	if !oneOf(input.Environment, "DEVELOPMENT", "TEST", "STAGING", "PRODUCTION") || !validLocalConnectionKind(input.ConnectionKind, input.ClusterName) || !oneOf(input.CompatibilityMode, "MYSQL", "ORACLE") || (input.CompatibilityMode == "ORACLE" && input.DefaultDatabase != "") {
+	if !oneOf(input.Environment, "DEVELOPMENT", "TEST", "STAGING", "PRODUCTION") || !ValidLocalConnectionKind(input.ConnectionKind, input.ClusterName) || !oneOf(input.CompatibilityMode, "MYSQL", "ORACLE") || (input.CompatibilityMode == "ORACLE" && input.DefaultDatabase != "") {
 		return errors.New("data source update enum is invalid")
 	}
 	if input.Password != nil && (input.Password.CredentialID == "" || input.Password.Revision < 2 || input.Password.KeyID == "" || len(input.Password.Nonce) == 0 || len(input.Password.Ciphertext) == 0) {
@@ -7235,17 +6365,6 @@ func validatePrecheckBinding(binding PrecheckBinding) error {
 	return nil
 }
 
-// validatePrecheckClaim 确保领取时间和租约期限只能由控制面调用方明确提供。
-func validatePrecheckClaim(input PrecheckClaim) error {
-	if !validAgentOpaqueValue(input.AgentID, 256) || !validAgentOpaqueValue(input.NodeID, 256) ||
-		!validAgentOpaqueValue(input.PrecheckID, 256) || !validAgentOpaqueValue(input.LeaseID, 256) ||
-		!validAgentOpaqueValue(input.RequestID, 256) || !isSHA256(input.RequestDigest) ||
-		input.LeaseTTL <= 0 || input.Now.IsZero() {
-		return errors.New("precheck claim is invalid")
-	}
-	return nil
-}
-
 // validatePrecheckClaimNext 只校验服务端已经生成的租约与 Agent 信封字段。
 // 预检查标识必须由事务内查询得出，不能被调用方带入此入口。
 func validatePrecheckClaimNext(input PrecheckClaimNext) error {
@@ -7288,23 +6407,6 @@ func validatePrecheckSecretResolutionOutcome(input PrecheckSecretResolutionOutco
 		LeaseEpoch: input.LeaseEpoch, BindingDigest: input.BindingDigest, RequestID: input.RequestID,
 		RequestDigest: input.RequestDigest, Now: input.Now,
 	})
-}
-
-// validatePrecheckCompletion 只允许保存安全对象形式的检查摘要。
-func validatePrecheckCompletion(input PrecheckCompletion) error {
-	if input.PrecheckID == "" || input.CompletedAt.IsZero() || !oneOf(input.IntegrityStatus, "COMPLETE", "INCOMPLETE") {
-		return errors.New("precheck completion identity is invalid")
-	}
-	if !input.Succeeded && input.IntegrityStatus != "COMPLETE" {
-		return errors.New("failed precheck completion must be complete")
-	}
-	if input.Succeeded && input.IntegrityStatus != "COMPLETE" {
-		return errors.New("successful precheck completion must be complete")
-	}
-	if err := validateSafeObjectJSON(input.ResultJSON); err != nil {
-		return fmt.Errorf("precheck completion result is invalid: %w", err)
-	}
-	return nil
 }
 
 // validateAgentPrecheckCompletion 拒绝不完整、可携带自由文本或缺少租约绑定的正式完成请求。
@@ -7381,13 +6483,6 @@ func validateTaskSubmission(input TaskSubmission) error {
 	}
 	if strings.TrimSpace(input.PlannedCommandRedacted) == "" || strings.Contains(input.PlannedCommandRedacted, "--password") {
 		return errors.New("planned command must be redacted")
-	}
-	return nil
-}
-
-func validateClaim(input Claim) error {
-	if input.ExecutionID == "" || input.TaskID == "" || input.NodeID == "" || input.AgentID == "" || input.LeaseID == "" || input.EventID == "" || input.RequestID == "" || input.LeaseEpoch < 1 || input.IssuedAt.IsZero() || input.ExpiresAt.IsZero() || !input.ExpiresAt.After(input.IssuedAt) {
-		return errors.New("task claim identity is invalid")
 	}
 	return nil
 }

@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+func Test数据源列表只占用一条SQLite连接(t *testing.T) {
+	s, _ := openTestStore(t)
+	seedBaseFixture(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for range s.db.Stats().MaxOpenConnections - 1 {
+		connection, err := s.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer connection.Close()
+	}
+	list, err := s.ListDataSourceSummaries(ctx)
+	if err != nil || len(list) != 1 || !list[0].LifecycleEligibility.Delete.Allowed || list[0].LifecycleEligibility.Archive.ReferenceCount != 2 {
+		t.Fatalf("连接紧张时无法读取数据源资格，条数=%d err=%v", len(list), err)
+	}
+}
+
 func Test数据源删除复验任务并保留历史(t *testing.T) {
 	for _, state := range []string{"WAITING_SCHEDULE", "STARTING", "RUNNING", "CANCELLING", "SUCCEEDED", "FAILED", "CANCELLED", "RECONCILING"} {
 		t.Run(state, func(t *testing.T) {

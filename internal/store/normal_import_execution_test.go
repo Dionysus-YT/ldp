@@ -1,11 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +16,30 @@ import (
 	"ob-data-orch/internal/importdomain"
 	"ob-data-orch/internal/importfiles"
 	"ob-data-orch/internal/precheckcontract"
+	"ob-data-orch/internal/servicelog"
 )
 
 func Test普通导入显式领取租约秘密与独立结果闭环(t *testing.T) {
+	t.Run("ODP", func(t *testing.T) { testNormalImportExecutionResult(t, true, false) })
+	t.Run("OBServer", func(t *testing.T) { testNormalImportExecutionResult(t, true, true) })
+}
+
+func Test普通导入日志证据不完整仍可持久化失败结果(t *testing.T) {
+	testNormalImportExecutionResult(t, false, false)
+}
+
+func testNormalImportExecutionResult(t *testing.T, verified, direct bool) {
 	s, w, c := normalImportFixture(t)
+	username := "synthetic_user@synthetic-tenant#synthetic-cluster"
+	if direct {
+		if _, err := s.db.Exec("UPDATE data_sources SET connection_kind='OBSERVER_DIRECT', cluster_name='' WHERE data_source_id='source-1'"); err != nil {
+			t.Fatal(err)
+		}
+		username = "synthetic_user@synthetic-tenant"
+	}
 	setTestSchedulingLimit(t, s, 1)
-	ctx := context.Background()
+	var output bytes.Buffer
+	ctx := servicelog.Context(context.Background(), servicelog.New(&output, "ldp_server", slog.LevelInfo))
 	node, err := s.GetExecutionNode(ctx, c.NodeID)
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +69,14 @@ func Test普通导入显式领取租约秘密与独立结果闭环(t *testing.T)
 	if _, err = s.AcknowledgePrecheck(ctx, PrecheckAcknowledgement{AgentID: "agent-1", PrecheckID: create.PrecheckID, LeaseID: pre.LeaseID, LeaseEpoch: pre.LeaseEpoch, BindingDigest: pre.Binding.BindingDigest, RequestID: "check-ack", RequestDigest: strings.Repeat("d", 64), Now: testTime}); err != nil {
 		t.Fatal(err)
 	}
+	connection, err := s.ResolvePrecheckDatabaseConnection(ctx, PrecheckSecretResolutionRequest{AgentID: "agent-1", PrecheckID: create.PrecheckID, LeaseID: pre.LeaseID, LeaseEpoch: pre.LeaseEpoch, BindingDigest: pre.Binding.BindingDigest, RequestID: "check-secret", RequestDigest: strings.Repeat("a", 64), Now: testTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Destroy()
+	if string(connection.Username) != username {
+		t.Fatal("普通导入预检查未使用对应的连接身份")
+	}
 	files := []importfiles.File{{Path: "synthetic.csv", Kind: "DATA", Object: "synthetic", Size: 2, Modified: testTime.UnixNano(), SHA256: strings.Repeat("a", 64)}}
 	raw, _ := json.Marshal(files)
 	hash := sha256.Sum256(raw)
@@ -61,7 +89,7 @@ func Test普通导入显式领取租约秘密与独立结果闭环(t *testing.T)
 		t.Fatal(err)
 	}
 	snapshot, _ := json.Marshal(NormalImportSnapshot{ConfigVersion: importdomain.ConfigVersion, TaskType: importdomain.TaskType, Config: c, InputManifest: manifest})
-	argv := []string{"--host", "127.0.0.1", "--port", "2883", "--user", "synthetic_user", "--database", c.Database, "--no-sys", "--file-path", c.FilePath, "--csv", "--all"}
+	argv := []string{"--host", "127.0.0.1", "--port", "2883", "--user", username, "--database", c.Database, "--no-sys", "--file-path", c.FilePath, "--csv", "--all"}
 	args, _ := json.Marshal(argv)
 	submission := validTaskSubmission("normal-task")
 	submission.TaskType = importdomain.TaskType
@@ -107,12 +135,23 @@ func Test普通导入显式领取租约秘密与独立结果闭环(t *testing.T)
 	if err != nil {
 		t.Fatal("普通导入不能解析业务槽位", err)
 	}
-	secret.Destroy()
+	defer secret.Destroy()
+	if string(secret.Username) != username {
+		t.Fatal("普通导入执行未使用对应的连接身份")
+	}
 	digest, _ := executionArgvDigest(argv)
+	terminal := map[string]any{"terminal": "SUCCEEDED"}
+	result := map[string]any{"result": "VERIFIED", "normalImport": true, "checkpointPresent": false}
+	expectedState := "SUCCEEDED"
+	if !verified {
+		terminal["terminal"], terminal["errorCode"] = "FAILED", ExecutionErrorEvidenceUnavailable
+		result["result"], result["errorCode"] = "FAILED", "EVIDENCE_UNAVAILABLE"
+		expectedState = "FAILED"
+	}
 	for _, e := range []struct {
 		kind    string
 		payload any
-	}{{"PROCESS_STARTED", map[string]any{"pid": 1, "startedAt": utcText(claim.Now), "executableDigest": strings.Repeat("a", 64), "bootId": "boot-normal", "argvDigest": digest}}, {"PROCESS_EXITED", map[string]any{"exitCode": 0}}, {"TOOL_TERMINAL_OBSERVED", map[string]any{"terminal": "SUCCEEDED"}}} {
+	}{{"PROCESS_STARTED", map[string]any{"pid": 1, "startedAt": utcText(claim.Now), "executableDigest": strings.Repeat("a", 64), "bootId": "boot-normal", "argvDigest": digest}}, {"PROCESS_EXITED", map[string]any{"exitCode": 0}}, {"TOOL_TERMINAL_OBSERVED", terminal}} {
 		if err = appendEvent(e.kind, e.payload); err != nil {
 			t.Fatal(e.kind, err)
 		}
@@ -120,11 +159,19 @@ func Test普通导入显式领取租约秘密与独立结果闭环(t *testing.T)
 	if err = appendEvent("RESULT_FACTS_OBSERVED", map[string]any{"result": "VERIFIED", "fileCount": 1, "totalBytes": 2, "files": []any{}, "checkpointPresent": false}); !errors.Is(err, ErrEventRejected) {
 		t.Fatal("导入接受导出文件结果", err)
 	}
-	if err = appendEvent("RESULT_FACTS_OBSERVED", map[string]any{"result": "VERIFIED", "normalImport": true, "checkpointPresent": false}); err != nil {
+	if err = appendEvent("RESULT_FACTS_OBSERVED", result); err != nil {
 		t.Fatal(err)
 	}
-	summary, err := s.GetTaskSummary(ctx, submission.TaskID)
-	if err != nil || summary.State != "SUCCEEDED" || summary.ResultSummary != nil {
+	summary, err := s.GetAuthorizedTaskSummary(ctx, submission.TaskID, submission.CreatorSubjectID)
+	if err != nil || summary.State != expectedState || summary.ResultSummary != nil {
 		t.Fatal("结果投影伪造导出计数", err, summary.State)
+	}
+	if !verified {
+		if summary.ProcessEvidence == nil || summary.ProcessEvidence.ErrorCode != ExecutionErrorEvidenceUnavailable {
+			t.Fatal("普通导入兼容码未投影为统一的证据不足原因")
+		}
+		if line := output.String(); !strings.Contains(line, "执行状态更新为失败，执行证据不完整 |") || !strings.Contains(line, "error_code=EXECUTION_EVIDENCE_UNAVAILABLE") {
+			t.Fatal("控制面未记录已提交的失败原因")
+		}
 	}
 }

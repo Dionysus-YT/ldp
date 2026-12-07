@@ -24,7 +24,10 @@ import java.util.Properties;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * ConnectionProbe 是固定用途的 OceanBase JDBC 连接探针。
@@ -33,6 +36,9 @@ import java.util.List;
 public final class ConnectionProbe {
     /** 目录无对象条数上限，字节预算超限必须失败，不能输出部分成功。 */
     private static final int MAX_CATALOG_BYTES = 16 * 1024 * 1024 - 4096;
+    private static final int CATALOG_GROUP_OVERHEAD = 256;
+    private static final String[] TABLE_VIEW_TYPES = { "TABLE", "VIEW" };
+    private static final String[] ORACLE_ALL_OBJECTS_TYPES = { "FUNCTION", "PROCEDURE", "PACKAGE", "TYPE" };
 
     private static final int CONNECTION_PROTOCOL_VERSION = 1;
     private static final int PREFLIGHT_PROTOCOL_VERSION = 3;
@@ -204,46 +210,40 @@ public final class ConnectionProbe {
         String[] types = input.isOracle()
                 ? new String[] { "TABLE", "VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "TRIGGER", "SYNONYM", "PUBLIC_SYNONYM", "TYPE", "SEQUENCE" }
                 : new String[] { "TABLE", "VIEW", "FUNCTION", "PROCEDURE", "SEQUENCE" };
-        int responseBytes = 256;
+        int responseBytes = CATALOG_GROUP_OVERHEAD;
+        Map<String, CatalogRows> sharedRows = new HashMap<String, CatalogRows>();
         StringBuilder output = new StringBuilder("{\"status\":\"SUCCESS\",\"objects\":[],\"truncated\":false,\"groups\":[");
         for (int index = 0; index < types.length; index++) {
             if (index > 0) output.append(',');
             String type = types[index];
-            CatalogRows rows = new CatalogRows();
-            boolean unavailable = false;
-            try {
-                if ("SEQUENCE".equals(type)) {
-                    rows = sequenceRows(connection, input);
-                } else if (OracleObjectMetadata.supports(type)
-                        || input.isOracle() && OracleObjectMetadata.supportsRoutine(type)) {
-                    CatalogRows oracleRows = rows;
-                    OracleObjectMetadata.readNames(connection, type, input.databaseText(), name -> oracleRows.add(name, ""));
-                } else {
-                    String escape = metadata.getSearchStringEscape();
-                    String schema = metadataPattern(input.databaseText(), escape);
-                    if (schema == null) throw new SQLException();
-                    String catalog = input.isMySQL() ? input.databaseText() : null;
-                    String owner = input.isOracle() ? schema : null;
-                    ResultSet result = "FUNCTION".equals(type) ? metadata.getFunctions(catalog, owner, "%")
-                            : "PROCEDURE".equals(type) ? metadata.getProcedures(catalog, owner, "%")
-                            : metadata.getTables(catalog, owner, "%", new String[] { type });
-                    try (ResultSet objects = result) {
-                        while (objects.next()) {
-                            String namespace = objects.getString(("FUNCTION".equals(type) || "PROCEDURE".equals(type))
-                                    ? type + (input.isMySQL() ? "_CAT" : "_SCHEM")
-                                    : (input.isMySQL() ? "TABLE_CAT" : "TABLE_SCHEM"));
-                            if (!input.databaseText().equals(namespace) ||
-                                    (("TABLE".equals(type) || "VIEW".equals(type)) && !type.equals(objects.getString("TABLE_TYPE")))) throw new SQLException();
-                            String name = objects.getString(("FUNCTION".equals(type) || "PROCEDURE".equals(type)) ? type + "_NAME" : "TABLE_NAME");
-                            rows.add(name, "");
-                                }
+            if ("TABLE".equals(type) || input.isOracle() && "FUNCTION".equals(type)) {
+                try {
+                    CatalogGroupRows batch = new CatalogGroupRows(
+                            "TABLE".equals(type) ? TABLE_VIEW_TYPES : ORACLE_ALL_OBJECTS_TYPES,
+                            MAX_CATALOG_BYTES - responseBytes);
+                    if ("TABLE".equals(type)) {
+                        readStandardCatalogRows(metadata, input, TABLE_VIEW_TYPES, batch::add);
+                    } else {
+                        OracleObjectMetadata.readAllObjectsGroups(connection, input.databaseText(), batch::add);
                     }
+                    sharedRows.putAll(batch.rows);
+                } catch (CatalogBudgetExceeded exception) {
+                    throw new IllegalStateException();
+                } catch (SQLException | RuntimeException exception) {
+                    // 合并查询失败时逐类核验，区分个别分类不可用与确实为空。
                 }
-            } catch (CatalogBudgetExceeded exception) {
-                throw new IllegalStateException();
-            } catch (SQLException | RuntimeException exception) {
-                unavailable = true;
-                rows = new CatalogRows();
+            }
+            CatalogRows rows = sharedRows.remove(type);
+            boolean unavailable = false;
+            if (rows == null) {
+                try {
+                    rows = readCatalogGroup(connection, metadata, input, type);
+                } catch (CatalogBudgetExceeded exception) {
+                    throw new IllegalStateException();
+                } catch (SQLException | RuntimeException exception) {
+                    unavailable = true;
+                    rows = new CatalogRows();
+                }
             }
             responseBytes += rows.responseBytes;
             if (responseBytes > MAX_CATALOG_BYTES) throw new IllegalStateException();
@@ -256,13 +256,69 @@ public final class ConnectionProbe {
         System.out.println(output.toString());
     }
 
+    private static CatalogRows readCatalogGroup(Connection connection, DatabaseMetaData metadata, ProbeInput input, String type) throws SQLException {
+        if ("SEQUENCE".equals(type)) return sequenceRows(connection, input);
+        CatalogRows rows = new CatalogRows();
+        if (OracleObjectMetadata.supports(type) || input.isOracle() && OracleObjectMetadata.supportsRoutine(type)) {
+            OracleObjectMetadata.readNames(connection, type, input.databaseText(), name -> rows.add(name, ""));
+        } else {
+            readStandardCatalogRows(metadata, input, new String[] { type }, (objectType, name) -> rows.add(name, ""));
+        }
+        return rows;
+    }
+
+    private static void readStandardCatalogRows(DatabaseMetaData metadata, ProbeInput input, String[] types,
+            OracleObjectMetadata.TypedNameConsumer consume) throws SQLException {
+        String catalog = input.isMySQL() ? input.databaseText() : null;
+        String owner = input.isOracle() ? metadataPattern(input.databaseText(), metadata.getSearchStringEscape()) : null;
+        if (input.isOracle() && owner == null) throw new SQLException();
+        String type = types[0];
+        boolean routine = "FUNCTION".equals(type) || "PROCEDURE".equals(type);
+        String namespaceColumn = (routine ? type : "TABLE") + (input.isMySQL() ? "_CAT" : "_SCHEM");
+        String nameColumn = (routine ? type : "TABLE") + "_NAME";
+        List<String> acceptedTypes = Arrays.asList(types);
+        try (ResultSet objects = "FUNCTION".equals(type) ? metadata.getFunctions(catalog, owner, "%")
+                : "PROCEDURE".equals(type) ? metadata.getProcedures(catalog, owner, "%")
+                : metadata.getTables(catalog, owner, "%", types)) {
+            while (objects.next()) {
+                String returnedType = routine ? type : objects.getString("TABLE_TYPE");
+                if (!input.databaseText().equals(objects.getString(namespaceColumn)) || !acceptedTypes.contains(returnedType)) {
+                    throw new SQLException();
+                }
+                consume.accept(returnedType, objects.getString(nameColumn));
+            }
+        }
+    }
+
+    /** 合并读取按整个响应的剩余字节预算收集，超限时拒绝部分结果。 */
+    private static final class CatalogGroupRows {
+        final Map<String, CatalogRows> rows = new HashMap<String, CatalogRows>();
+        final int maximumBytes;
+        int responseBytes;
+
+        CatalogGroupRows(String[] types, int maximumBytes) {
+            this.maximumBytes = maximumBytes;
+            for (String type : types) rows.put(type, new CatalogRows());
+            responseBytes = types.length * CATALOG_GROUP_OVERHEAD;
+        }
+
+        void add(String type, String name) throws SQLException {
+            CatalogRows group = rows.get(type);
+            if (group == null) throw new SQLException();
+            int before = group.responseBytes;
+            group.add(name, "");
+            responseBytes += group.responseBytes - before;
+            if (responseBytes > maximumBytes) throw new CatalogBudgetExceeded();
+        }
+    }
+
     /** 字节预算不足与目录不可用分开处理，批量查询不得把预算溢出投影为部分成功。 */
     private static final class CatalogBudgetExceeded extends SQLException {
         private static final long serialVersionUID = 1L;
     }
 
     private static final class CatalogRows {
-        int responseBytes = 256;
+        int responseBytes = CATALOG_GROUP_OVERHEAD;
         final List<String> names = new ArrayList<String>();
         final Set<String> seen = new HashSet<String>();
         boolean truncated;

@@ -19,7 +19,7 @@ func (s *Server) replayTaskSubmission(w http.ResponseWriter, r *http.Request, in
 		case errors.Is(err, store.ErrTaskSubmissionConflict):
 			writeError(w, http.StatusConflict, "SUBMISSION_CONFLICT", "当前草稿版本已提交，请查看已提交任务", false)
 		default:
-			writeError(w, http.StatusServiceUnavailable, "TASK_SUBMISSION_UNAVAILABLE", "提交结果暂时无法核对，请使用原请求重试", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "TASK_SUBMISSION_UNAVAILABLE", "提交结果暂时无法核对，请使用原请求重试", true, err)
 		}
 		return true
 	}

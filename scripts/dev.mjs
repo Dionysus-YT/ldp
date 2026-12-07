@@ -3,9 +3,11 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, readFile, writeFile, copyFile, readdir, stat, rm, rename } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
+import buildTargets from './build-targets.json' with { type: 'json' }
 import { developmentSettings, shouldReload } from './dev-settings.mjs'
 import { buildDevelopmentAgentPackages } from './dev-agent-packages.mjs'
 import { waitForDevelopmentHealth } from './dev-readiness.mjs'
+import { developmentPaths, assertDevelopmentDirectory } from './dev-paths.mjs'
 import https from 'node:https'
 import net from 'node:net'
 import path from 'node:path'
@@ -17,13 +19,13 @@ const mode = process.argv[2] ?? 'control-plane'
 if (!['control-plane', 'agent'].includes(mode) || process.argv.slice(3).some(value => !['--real-execution', '--normal-import'].includes(value))) throw new Error('用法：dev.ps1 [-Agent] [-RealExecution] [-NormalImport]')
 const enableRealExecution = process.argv.includes('--real-execution')
 const enableNormalImport = process.argv.includes('--normal-import')
-if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('当前开发入口仅验证 Windows AMD64')
-const base = path.join(repository, 'var', 'dev', mode)
-const executable = path.join(base, `${mode}.exe`)
-const controlBase = path.join(repository, 'var', 'dev', 'control-plane')
+if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('当前开发入口仅验证 Windows x86_64')
+const paths = developmentPaths(repository, mode)
+const { base, component, controlBase } = paths
+const localTarget = buildTargets.find(target => target.id === 'windows-x86_64')
+const executable = path.join(base, `${component}${localTarget.extension}`)
 const publicURL = 'https://127.0.0.1:18443'
 const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OB_DATA_ORCH_')))
-Object.assign(environment, { CGO_ENABLED: '0', GOOS: 'windows', GOARCH: 'amd64' })
 let child, vite, closing = false, lock, input, realExecutionEnabled = false, reloadRequested = false
 
 async function configure(file) {
@@ -54,14 +56,17 @@ async function command(program, args, options) {
   if (result !== 0) throw new Error(`${path.basename(program)} 执行失败 (${result})`)
 }
 async function exists(file) { try { await stat(file); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } }
+function buildGo(output, componentName, target) {
+  const env = { ...environment, CGO_ENABLED: '0', GOOS: target.goos, GOARCH: target.goarch }
+  return command('go', ['build', '-trimpath', '-o', output, `./cmd/${componentName}`], { env })
+}
 async function build() {
   // 固定开发目录中的旧程序已停止；删除后重建，不覆盖运行中的二进制。
   await rm(executable, { force: true })
-  await command('go', ['build', '-trimpath', '-o', executable, `./cmd/${mode}`])
+  await buildGo(executable, component, localTarget)
   if (mode === 'control-plane') {
     // 下载处理器读取控制面目录中的素材；启动和重建均生成三平台 Agent，不依赖历史交付目录。
-    await buildDevelopmentAgentPackages(repository, controlBase, (output, goOS, goArch) =>
-      command('go', ['build', '-trimpath', '-o', output, './cmd/agent'], { env: { ...environment, GOOS: goOS, GOARCH: goArch } }))
+    await buildDevelopmentAgentPackages(repository, controlBase, (output, target) => buildGo(output, 'ldp_agent', target))
   }
 }
 async function snapshot() {
@@ -73,9 +78,9 @@ async function snapshot() {
       else if (/\.(go|sql|json|cmd|ps1|sh)$/.test(entry.name)) { hash.update(file); hash.update(await readFile(file)) }
     }
   }
-  const directories = [`cmd/${mode}`, 'internal', 'contracts', 'migrations']
+  const directories = [`cmd/${component}`, 'internal', 'contracts', 'migrations']
   // 控制面下载的 Agent 与自身源码同步，分发入口修改也沿用既有重建授权策略。
-  if (mode === 'control-plane') directories.push('cmd/agent', 'scripts/distribution')
+  if (mode === 'control-plane') directories.push('cmd/ldp_agent', 'scripts/distribution')
   for (const directory of directories) await visit(path.join(repository, directory))
   for (const file of ['go.mod', 'go.sum']) hash.update(await readFile(path.join(repository, file)))
   return hash.digest('hex')
@@ -94,7 +99,7 @@ async function checkPort(port) {
   await new Promise(resolve => server.close(resolve))
 }
 async function health(timeoutMs = 2000) {
-  const ca = await readFile(path.join(controlBase, 'data', 'control-plane-ca.pem'))
+  const ca = await readFile(path.join(controlBase, 'data', 'ldp_server-ca.pem'))
   return new Promise((resolve, reject) => {
     const request = https.get(`${publicURL}/healthz`, { ca }, response => {
       response.resume()
@@ -137,10 +142,11 @@ async function initialize() {
     await health()
     const configPath = path.join(base, 'agent-config.json')
     if (!await exists(configPath)) {
-      await copyFile(path.join(controlBase, 'data', 'control-plane-ca.pem'), path.join(base, 'control-plane-ca.pem'))
-      await writeFile(configPath, JSON.stringify({ formatVersion: 'agent-bundle-config-v1', controlPlaneUrl: publicURL, controlPlaneCaFile: 'control-plane-ca.pem', stateDirectory: 'data/agent-security', realExecutionEnabled: false }))
+      await copyFile(path.join(controlBase, 'data', 'ldp_server-ca.pem'), path.join(base, 'ldp_server-ca.pem'))
+      await writeFile(configPath, JSON.stringify({ formatVersion: 'agent-bundle-config-v1', controlPlaneUrl: publicURL, controlPlaneCaFile: 'ldp_server-ca.pem', stateDirectory: 'data/agent-security', realExecutionEnabled: false }))
     }
     await configure(configPath)
+    await command(executable, ['-migrate-trust', '-trust-source', path.join(controlBase, 'data')])
     await command(executable, ['-initialize'])
   }
 }
@@ -151,6 +157,7 @@ async function cleanup() {
 process.on('SIGINT', () => { closing = true })
 process.on('SIGTERM', () => { closing = true })
 try {
+  await assertDevelopmentDirectory(paths)
   await mkdir(base, { recursive: true })
   // 用本机独占端口防止重复监视器；进程退出后系统释放，不遗留锁文件。
   lock = net.createServer()

@@ -1,5 +1,7 @@
 # 普通导入技术契约
 
+> 2026-11-18 普通导入接受 ODP 和 OBServer 直连数据源。草稿、预览、复用和完整预检查都按已登记连接方式核验。直连使用原 SQL 端口和 `username@tenant`，沿用 `import-odp-local-v1` 作为持久化能力标识。文件发现仍只访问经授权的本地输入目录。
+
 > 2026-11-02 模板中心统一接入普通导入自身的候选与独立向导，使用抽屉只重选数据源和节点；列表 availableActions 只表示模板职责，不能替代引用资格和预检查。保存/创建按精确名称/绑定计算幂等摘要，现役页面保留原键并区分结果未知与已创建后的导航失败；本轮没有修改普通导入配置模型、机器信封、参数、load.ckpt 或真实执行门禁。实现与本地检查见[模板中心证据](evidence/template-center-2026-11-02.md)。
 
 > 2026-10-28 提交恢复：同一草稿修订只冻结一个新任务，换键/新预检查返回 `409 SUBMISSION_CONFLICT`。原键、原请求在当前授权复验后可返回原 taskId（HTTP 200、replayed=true），不要求已消费证明仍在有效期；未受理请求仍遵守完整预检查门禁。草稿与检查可选 submittedTaskId 仅用于恢复唯一已受理结果；响应未知时保留原提交意图，导航失败后只恢复导航。
@@ -82,11 +84,13 @@
 
 **当前实现状态（2026-10-16 执行切片）**：用户明确授权启用普通导入，并指定非生产目标进行小型结构和数据验证。草稿、预检查、冻结提交与固定 OBLOADER 执行已接通；默认关闭的独立开关只有显式配置才开启，不能继承导出资格。真实安装及取证以[本轮执行证据](evidence/normal-import-execution-2026-10-16.md)为准。`load.ckpt` 资格与继续仍未实现。普通导入使用自身配置的派生和模板链已于 2026-10-19 接入，见末节；不展示导出的恢复操作。
 
-控制面持久配置为 `normalImportExecutionEnabled`，同时要求 `realExecutionEnabled=true`。Agent 安装配置同名；非安装入口使用 `OB_DATA_ORCH_ENABLE_NORMAL_IMPORT_EXECUTION=true`，同时要求 `OB_DATA_ORCH_ENABLE_REAL_EXECUTION=true`。开发入口 `scripts/dev.ps1 -RealExecution -NormalImport`（Agent 加 `-Agent`）显式持久化并保留后续启动；关闭任一侧不能继续领取普通导入。当前执行装配仅 Windows AMD64，不扩大正式平台验证结论。
+控制面持久配置为 `normalImportExecutionEnabled`，同时要求 `realExecutionEnabled=true`。Agent 安装配置同名；非安装入口使用 `OB_DATA_ORCH_ENABLE_NORMAL_IMPORT_EXECUTION=true`，同时要求 `OB_DATA_ORCH_ENABLE_REAL_EXECUTION=true`。开发入口 `scripts/dev.ps1 -RealExecution -NormalImport`（Agent 加 `-Agent`）显式持久化并保留后续启动；关闭任一侧不能继续领取普通导入。2026-11-04 按用户要求，Windows AMD64、Linux AMD64/ARM64 均装配真实执行；新安装默认开启，旧配置和开发入口保留显式选择。Linux 使用对应官方脚本参数与冒号类路径，不能将合成或交叉构建结果当作目标机真实工具验证，见[三平台记录](evidence/three-platform-execution-2026-11-04.md)。
 
-`/agent/v1/executions:claim-next` 新增显式 `OBLOADER_NORMAL_IMPORT_CLAIM_NEXT / capability=OBLOADER_NORMAL_IMPORT`；省略能力的历史调用仍只领取导出。响应包含 `taskType` 与 `normalImport:{config,manifest}`，固定工具/元数据/能力版本必须匹配。配置、完整输入清单与可选官方 `.MANIFEST.bin` / `.MANIFEST` 辅助摘要均进入租约摘要；辅助清单只做有界摘要，不反序列化 Kryo。确认、续租、槽位、取消、日志和事件复用平台生命周期，保留其历史协议标签，不据标签推断业务类型。旧的按任务 ID 合成领取入口仍只限导出；旧 Agent 拒绝新导入信封。
+`/agent/v1/executions:claim-next` 新增显式 `OBLOADER_NORMAL_IMPORT_CLAIM_NEXT / capability=OBLOADER_NORMAL_IMPORT`；省略能力的历史调用仍只领取导出。响应包含 `taskType` 与 `normalImport:{config,manifest}`，固定工具/元数据/能力版本必须匹配。配置、完整输入清单与可选官方 `.MANIFEST.bin` / `.MANIFEST` 辅助摘要均进入租约摘要；辅助清单只做有界摘要，不反序列化 Kryo。确认、续租、槽位、取消、日志和事件复用平台生命周期，保留其历史协议标签，不据标签推断业务类型。导出与两类导入都通过持久领取入口获取任务。旧 Agent 拒绝新导入信封。
 
 Agent 在解析秘密前及启动前重新扫描，输入变化、越界、链接、过期或参数与冻结配置不符均拒绝启动；普通导入路径原样传入，不套用导出结果目录语义。唯一生成器派生清理所需 `--yes`，实际提交仍要求当前指纹的风险确认，Agent 不自行追加业务参数。普通导入不接受 sys 或存储凭据槽位。
+
+每轮扫描完整读取匹配文件并计算 SHA-256。多文件总量至少 32 MiB 时最多并行读取两个文件，文件间复用固定读取缓冲。检查打开的文件和路径仍对应枚举时的同一文件，并验证大小、修改时间与完整读取量。最终仍按相对路径排序并比较冻结清单摘要。
 
 直接 Java 启动固定为 `com.oceanbase.tools.loaddump.cmd.Obloader`，独立复刻本机 4.3.5 `bin/windows/obloader.bat` 的属性；共享的仅 JVM、安全材料、进程与平台基础，不混入导出属性或旁路能力。密码只通过 execution 私有加密配置，原始工具日志仍为短时私有材料。
 

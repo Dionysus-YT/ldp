@@ -1,13 +1,15 @@
 // 在已登录的应用源页面运行普通 API；会话和 CSRF 永远不离开当前浏览器。
-export async function browserBatch(input) {
+export async function browserBatch(input, runtime) {
   const state = { records: [], active: '', done: false, startedAt: new Date().toISOString(), aborted: false }
-  window.__odoMysqlE2E = state
+  if (runtime) runtime.state = state
+  else window.__odoMysqlE2E = state
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
   const fact = (condition, code) => { if (!condition) throw new Error(code) }
   const safe = error => /^[A-Z_0-9]+$/.test(error.message) ? error.message : 'BROWSER_TEST_UNAVAILABLE'
   const errorCode = response => response.body.code ?? response.body.error?.code ?? 'API_REQUEST_REJECTED'
   async function request(route, method = 'GET', body, revision, key = crypto.randomUUID()) {
     fact(route.startsWith('/api/v1/'), 'REQUEST_SCOPE_INVALID')
+    if (runtime?.request) return runtime.request(route, method, body, revision, key)
     const headers = { Accept: 'application/json' }
     if (method !== 'GET') {
       headers['Content-Type'] = 'application/json'
@@ -48,7 +50,7 @@ export async function browserBatch(input) {
           record.draftId = created.body.id
           const draft = await get(`/api/v1/export-drafts/${record.draftId}`)
           const preview = await write(`/api/v1/export-drafts/${draft.id}:preview-command`, {}, draft.revision)
-          fact(preview.configFingerprint === draft.configFingerprint && /-p\s+\*{6}/.test(preview.command), 'COMMAND_PREVIEW_INVALID')
+          fact(preview.configFingerprint === draft.configFingerprint && /-p\s+(?:\*{6}|'\*{6}')(?:\s|$)/.test(preview.command), 'COMMAND_PREVIEW_INVALID')
           fact((test.expectedFlags ?? []).every(flag => preview.command.includes(flag)), 'PARAMETER_NOT_EMITTED')
           record.parameterFlags = test.expectedFlags ?? []
           record.commandHash = await digest(preview.command)
@@ -107,6 +109,8 @@ export async function browserBatch(input) {
     }
     record.elapsedMs = Date.now() - started
     state.records.push(record)
+    await runtime?.publish?.(state)
   }
   state.active = ''; state.done = true; state.finishedAt = new Date().toISOString()
+  await runtime?.publish?.(state)
 }

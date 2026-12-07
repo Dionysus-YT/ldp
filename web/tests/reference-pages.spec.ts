@@ -71,7 +71,7 @@ async function mockExportCatalog(page: Page, names: Partial<Record<'TABLE' | 'VI
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     await route.fulfill({ json: { item: {
       id: 'synthetic-catalog', status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
-      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : [],
+      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : input.objectType === 'TABLE' ? names.TABLE ?? [] : [],
       groups: input.objectType === 'ALL' ? catalogGroups(names) : [],
       truncated: false, validUntil: '2099-01-01T00:00:00Z',
     } } })
@@ -211,11 +211,12 @@ test('部分导出从节点元数据加载对象并清除跨库旧选择', async
   await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { database: string; nodeId: string; objectType: string; keyword: string }
     observed.push({ database: input.database, nodeId: input.nodeId, objectType: input.objectType })
+    const tables = input.database === 'finance_reporting' ? ['orders', 'users'] : ['fresh_table']
     await route.fulfill({ json: { item: {
       id: `catalog-${observed.length}`, status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
       nodeId: input.nodeId, database: input.database, objectType: input.objectType, keyword: input.keyword,
-      objects: input.objectType === 'DATABASE' ? ['finance_reporting', 'other_db'] : [],
-      groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: input.database === 'finance_reporting' ? ['orders', 'users'] : ['fresh_table'] }) : [],
+      objects: input.objectType === 'DATABASE' ? ['finance_reporting', 'other_db'] : input.objectType === 'TABLE' ? tables : [],
+      groups: [],
       truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
@@ -240,7 +241,7 @@ test('部分导出从节点元数据加载对象并清除跨库旧选择', async
   await expect(candidates.getByRole('checkbox', { name: 'fresh_table' })).toBeVisible()
   await expect(candidates.getByRole('checkbox', { name: 'orders' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '已选 0 项' })).toBeVisible()
-  expect(observed.filter(({ objectType }) => objectType === 'ALL').map(({ database }) => database)).toEqual(['finance_reporting', 'other_db'])
+  expect(observed.filter(({ objectType }) => objectType !== 'DATABASE').map(({ database, objectType }) => [database, objectType])).toEqual([['finance_reporting', 'TABLE'], ['other_db', 'TABLE']])
   await candidates.getByRole('checkbox', { name: 'fresh_table' }).check()
   await page.getByRole('button', { name: '下一步：选择数据格式' }).click()
   await page.getByRole('button', { name: '下一步：执行与输出' }).click()
@@ -274,8 +275,8 @@ test('步骤 2 刷新恢复同会话选择并重新读取目录，数据源修�
     catalogRequests.push(input.objectType)
     await route.fulfill({ json: { item: {
       id: `catalog-${catalogRequests.length}`, status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
-      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : [],
-      groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: ['synthetic_table'] }) : [],
+      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : input.objectType === 'TABLE' ? ['synthetic_table'] : [],
+      groups: [],
       truncated: false, validUntil: '2099-01-01T00:00:00Z',
     } } })
   })
@@ -293,7 +294,8 @@ test('步骤 2 刷新恢复同会话选择并重新读取目录，数据源修�
   await expect(page.getByRole('heading', { name: '已选 1 项' })).toBeVisible()
   await expect(candidates.getByRole('button', { name: '表（1）' })).toBeVisible()
   await expect.poll(() => catalogRequests.filter((type) => type === 'DATABASE').length).toBeGreaterThanOrEqual(2)
-  await expect.poll(() => catalogRequests.filter((type) => type === 'ALL').length).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => catalogRequests.filter((type) => type === 'TABLE').length).toBeGreaterThanOrEqual(2)
+  expect(catalogRequests).not.toContain('ALL')
 
   await page.getByRole('button', { name: '下一步：选择数据格式' }).click()
   await page.reload()
@@ -446,7 +448,7 @@ test('旧控制面拒绝数据库目录时提示版本不匹配且下拉保留�
     await route.fulfill({ json: { item: {
       id: 'catalog-objects', status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
       nodeId: input.nodeId, database: input.database, objectType: input.objectType, keyword: input.keyword,
-      objects: [], groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: ['orders'] }) : [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
+      objects: input.objectType === 'TABLE' ? ['orders'] : [], groups: [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
   await page.goto('/exports/new')
@@ -676,7 +678,7 @@ test('五类对象从固定元数据目录加载并可同时勾选', async ({ pa
   await page.getByRole('button', { name: '下一步：导出内容与对象' }).click()
   await chooseDatabase(page)
   const candidates = page.getByRole('region', { name: '选择导出对象' })
-  await expect.poll(() => requested.filter((type) => type !== 'DATABASE').length).toBe(1)
+  await expect.poll(() => requested.filter((type) => type !== 'DATABASE')).toEqual(['TABLE'])
   await expect(page.getByRole('heading', { name: '选择对象(1)' })).toBeVisible()
   await expect(candidates.getByRole('button', { name: '视图（1）' })).toHaveCount(0)
   await page.getByText('导出结构和数据', { exact: true }).click()
@@ -700,7 +702,7 @@ test('五类对象从固定元数据目录加载并可同时勾选', async ({ pa
   await expect(candidates.getByRole('button', { name: '展开序列分类' })).toHaveCount(0)
   await page.getByText('仅导出结构', { exact: true }).click()
   await expect(page.getByRole('heading', { name: '已选 5 项' })).toBeVisible()
-  expect(requested.filter((type) => type !== 'DATABASE')).toEqual(['ALL'])
+  expect(requested.filter((type) => type !== 'DATABASE')).toEqual(['TABLE', 'ALL'])
   await candidates.getByRole('button', { name: '展开序列分类' }).click()
   await page.getByRole('textbox', { name: '搜索候选对象' }).fill('seq_fixture')
   await page.getByRole('button', { name: '搜索或刷新对象' }).click()
@@ -761,7 +763,7 @@ test('对象查询未被节点领取后停止轮询并提示重试', async ({ pa
   await page.route('**/api/v1/export-object-catalog-queries/catalog-pending', async (route) => {
     await route.fulfill({ json: { item: {
       id: 'catalog-pending', status: 'EXPIRED', dataSourceId: 'ui-fixture-production-finance-reporting',
-      nodeId: 'synthetic-node', database: 'finance_reporting', objectType: 'ALL', keyword: '',
+      nodeId: 'synthetic-node', database: 'finance_reporting', objectType: 'TABLE', keyword: '',
       objects: [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
@@ -771,7 +773,7 @@ test('对象查询未被节点领取后停止轮询并提示重试', async ({ pa
   await page.locator('.export-field-body .ant-select').first().click()
   await page.getByText('合成执行节点 · Windows · x86_64').last().click()
   await chooseDatabase(page)
-  await expect(page.getByRole('alert').filter({ hasText: '执行节点未及时完成对象查询' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: '执行节点未及时领取或完成对象查询' })).toBeVisible()
   await expect(page.getByText('手动添加候选对象', { exact: true })).toHaveCount(0)
   await expect.poll(() => requests).toBe(1)
 })

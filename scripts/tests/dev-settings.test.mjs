@@ -7,7 +7,7 @@ test('显式开启真实能力，并在后续无参数启动时保持开启及�
     const original = {
       publicUrl: 'https://127.0.0.1:18443', controlPlaneUrl: 'https://127.0.0.1:18443',
       stateDirectory: 'data/agent-security', realExecutionEnabled: false,
-      controlPlaneCaFile: 'control-plane-ca.pem', retainedField: 'synthetic-value',
+      controlPlaneCaFile: 'ldp_server-ca.pem', retainedField: 'synthetic-value',
     }
     const enabled = developmentSettings(original, mode, true)
     assert.deepEqual(enabled, { ...original, realExecutionEnabled: true })

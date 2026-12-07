@@ -438,7 +438,7 @@ func (s *Service) Download(ctx context.Context, subject, token, request string, 
 		mode = "FULL_RETAINED_TASK"
 	}
 	keyword := sha256.Sum256([]byte(c.Filter.Keyword))
-	fmt.Fprintf(&out, "# OB Data Orch · 已脱敏任务日志\n# generatedAt=%s timezone=UTC snapshotAt=%s\n# mode=%s taskId=%s from=%s to=%s source=%s keywordSHA256=%s\n# expiredContentExcluded=%t\n# 仅包含固定水位前已登记的保留日志；来源时间及级别未取得；不承诺采集完整。\n", s.now().UTC().Format(time.RFC3339Nano), c.SnapshotAt.Format(time.RFC3339Nano), mode, c.Filter.TaskID, c.Filter.From.Format(time.RFC3339Nano), c.Filter.To.Format(time.RFC3339Nano), c.Filter.Source, hex.EncodeToString(keyword[:]), scope.Expired)
+	fmt.Fprintf(&out, "# LDP · 已脱敏任务日志\n# generatedAt=%s timezone=UTC snapshotAt=%s\n# mode=%s taskId=%s from=%s to=%s source=%s keywordSHA256=%s\n# expiredContentExcluded=%t\n# 仅包含固定水位前已登记的保留日志；来源时间及级别未取得；不承诺采集完整。\n", s.now().UTC().Format(time.RFC3339Nano), c.SnapshotAt.Format(time.RFC3339Nano), mode, c.Filter.TaskID, c.Filter.From.Format(time.RFC3339Nano), c.Filter.To.Format(time.RFC3339Nano), c.Filter.Source, hex.EncodeToString(keyword[:]), scope.Expired)
 	incomplete := false
 	sources := map[string]bool{}
 	for {

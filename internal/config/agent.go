@@ -7,12 +7,6 @@ import (
 	"strings"
 )
 
-const (
-	AgentJavaPathEnvironmentVariable      = "OB_DATA_ORCH_AGENT_JAVA_PATH"
-	AgentToolHomeEnvironmentVariable      = "OB_DATA_ORCH_AGENT_TOOL_HOME"
-	AgentWorkspaceRootEnvironmentVariable = "OB_DATA_ORCH_AGENT_WORKSPACE_ROOT"
-)
-
 var ErrAgentRuntimeConfiguration = errors.New("Agent 运行时配置无效")
 
 // AgentRuntime 保存 Agent 启动时由本机管理员提供的受控安装路径。
@@ -24,40 +18,8 @@ type AgentRuntime struct {
 	Environment   []string
 }
 
-// LoadAgentRuntime 读取固定 JDBC 探针和 OBDUMPER 启动所需的本机路径配置。
-// 路径必须为绝对路径；文件存在性和摘要由 Agent 启动后的运行时发现阶段复验。
-func LoadAgentRuntime(lookupEnv func(string) (string, bool)) (AgentRuntime, error) {
-	if lookupEnv == nil {
-		return AgentRuntime{}, ErrAgentRuntimeConfiguration
-	}
-	javaPath, ok := requiredAbsolutePath(lookupEnv, AgentJavaPathEnvironmentVariable)
-	if !ok {
-		return AgentRuntime{}, ErrAgentRuntimeConfiguration
-	}
-	toolHome, ok := requiredAbsolutePath(lookupEnv, AgentToolHomeEnvironmentVariable)
-	if !ok {
-		return AgentRuntime{}, ErrAgentRuntimeConfiguration
-	}
-	workspaceRoot, ok := optionalAbsolutePath(lookupEnv, AgentWorkspaceRootEnvironmentVariable)
-	if !ok {
-		return AgentRuntime{}, ErrAgentRuntimeConfiguration
-	}
-	if workspaceRoot == "" {
-		var err error
-		workspaceRoot, err = defaultAgentWorkspaceRoot(lookupEnv)
-		if err != nil {
-			return AgentRuntime{}, ErrAgentRuntimeConfiguration
-		}
-	}
-	environment, err := agentJavaEnvironment(lookupEnv, javaPath)
-	if err != nil {
-		return AgentRuntime{}, ErrAgentRuntimeConfiguration
-	}
-	return AgentRuntime{JavaPath: javaPath, ToolHome: toolHome, WorkspaceRoot: workspaceRoot, Environment: environment}, nil
-}
-
 // LoadAgentRuntimeFromLocalConfiguration 使用 Agent 首次关联后加密保存的本机路径构造运行时。
-// 它只从环境读取操作系统必要的 SystemRoot、ProgramData 或 HOME，不读取 Java、工具或数据目录配置。
+// 环境只用于构造工作区及固定子进程环境，不能覆盖已保存的 Java 和工具路径。
 func LoadAgentRuntimeFromLocalConfiguration(javaPath, toolHome string, lookupEnv func(string) (string, bool)) (AgentRuntime, error) {
 	if lookupEnv == nil {
 		return AgentRuntime{}, ErrAgentRuntimeConfiguration

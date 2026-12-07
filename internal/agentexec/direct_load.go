@@ -25,6 +25,11 @@ func windowsDirectLoadReplicaArguments(workspace credential.Workspace, toolHome,
 	if err != nil {
 		return nil, err
 	}
+	return isolateDirectLoadProfile(workspace, toolHome, profile, ";")
+}
+
+// isolateDirectLoadProfile 保留各平台自己的官方属性，统一绑定已核验主包和私有日志出口。
+func isolateDirectLoadProfile(workspace credential.Workspace, toolHome string, profile []string, separator string) ([]string, error) {
 	configuration, err := directLoadLogConfiguration(workspace)
 	if err != nil {
 		return nil, err
@@ -32,11 +37,19 @@ func windowsDirectLoadReplicaArguments(workspace credential.Workspace, toolHome,
 	found := false
 	for i, option := range profile {
 		if strings.HasPrefix(option, "-Dlog4j.configurationFile=") {
-			profile[i] = "-Dlog4j.configurationFile=file:///" + strings.TrimPrefix(filepath.ToSlash(configuration), "/")
+			profile[i] = "-Dlog4j.configurationFile=" + configurationURL(configuration)
 		}
 		if option == "-classpath" && i+1 < len(profile) {
 			// SOFA 只接受类路径资源名；最后加入受控 runtime 以读取固定 XML，不提供工作目录。
-			profile[i+1] = filepath.Join(toolHome, "lib", "ob-loader-dumper-4.3.5-RELEASE.jar") + ";" + filepath.Join(toolHome, "lib", "*") + ";" + workspace.RuntimeDirectory()
+			mainJar := filepath.Join(toolHome, "lib", "ob-loader-dumper-4.3.5-RELEASE.jar")
+			classpath := []string{mainJar}
+			for _, path := range strings.Split(profile[i+1], separator) {
+				if path != "." && path != "" && path != mainJar {
+					classpath = append(classpath, path)
+				}
+			}
+			classpath = append(classpath, workspace.RuntimeDirectory())
+			profile[i+1] = strings.Join(classpath, separator)
 			found = true
 		}
 	}

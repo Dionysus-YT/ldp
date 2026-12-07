@@ -307,19 +307,6 @@ type TaskListFilterOptions struct {
 	Environments []string
 }
 
-type Claim struct {
-	ExecutionID string
-	TaskID      string
-	NodeID      string
-	AgentID     string
-	LeaseID     string
-	LeaseEpoch  int64
-	IssuedAt    time.Time
-	ExpiresAt   time.Time
-	EventID     string
-	RequestID   string
-}
-
 // LeaseRenewal 是已认证 Agent 对现有领取租约的续期请求。
 // 它不允许变更执行、节点、Agent 或 epoch，只能延长当前租约。
 type LeaseRenewal struct {
@@ -1552,16 +1539,6 @@ type PrecheckAcknowledgement struct {
 	Now           time.Time
 }
 
-// PrecheckCompletion 是旧的合成协调器兼容完成事实。
-// 正式持久化租约路径必须使用 AgentPrecheckCompletion，以免绕过租约校验。
-type PrecheckCompletion struct {
-	PrecheckID      string
-	Succeeded       bool
-	IntegrityStatus string
-	ResultJSON      string
-	CompletedAt     time.Time
-}
-
 // PrecheckCheckResult 是固定预检查清单中的单项非敏感结果。
 // EvidenceCode 只能是稳定错误码，不能承载路径、SQL、命令、日志或秘密原文。
 type PrecheckCheckResult struct {
@@ -1745,6 +1722,7 @@ type EncryptedDataSourceConnectionTestDatabaseConnection struct {
 	DataSourceID   string
 	OwnerSubjectID string
 	NodeID         string
+	OperationKind  string
 	CredentialID   string
 	Revision       int64
 	KeyID          string
@@ -1767,6 +1745,7 @@ func (c *EncryptedDataSourceConnectionTestDatabaseConnection) Destroy() {
 	c.Ciphertext = nil
 	c.OwnerSubjectID = ""
 	c.NodeID = ""
+	c.OperationKind = ""
 }
 
 // DataSourceConnectionTestSecretResolutionOutcome 记录短时解密结束时的无秘密结果。

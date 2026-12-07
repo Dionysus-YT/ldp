@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ob-data-orch/internal/agentwire"
+	"ob-data-orch/internal/servicelog"
 )
 
 func Test领取失败分类不泄漏原始错误并保留兼容判定(t *testing.T) {
@@ -17,18 +18,20 @@ func Test领取失败分类不泄漏原始错误并保留兼容判定(t *testing
 		reason string
 	}{
 		{agentwire.ErrControlPlaneUnavailable, "CONTROL_PLANE_UNAVAILABLE"},
-		{agentwire.ErrAgentAuthenticationDenied, "AUTHENTICATION_DENIED"},
-		{agentwire.ErrProtocolRejected, "PROTOCOL_REJECTED"},
-		{agentwire.ErrEnrollmentPending, "ENROLLMENT_PENDING"},
-		{agentwire.ErrIdentityUnavailable, "IDENTITY_UNAVAILABLE"},
-		{context.Canceled, "CANCELED"},
-		{context.DeadlineExceeded, "TIMEOUT"},
-		{errors.New("synthetic-private-marker"), "UNKNOWN"},
+		{agentwire.ErrAgentAuthenticationDenied, "AGENT_AUTHENTICATION_DENIED"},
+		{agentwire.ErrProtocolRejected, "AGENT_PROTOCOL_REJECTED"},
+		{agentwire.ErrEnrollmentPending, "AGENT_ENROLLMENT_PENDING"},
+		{agentwire.ErrIdentityUnavailable, "AGENT_IDENTITY_UNAVAILABLE"},
+		{context.Canceled, "OPERATION_CANCELLED"},
+		{context.DeadlineExceeded, "OPERATION_TIMEOUT"},
+		{errors.New("synthetic-private-marker"), servicelog.UnclassifiedCauseCode},
 	} {
 		protocol := &protocolStub{claimErr: fmt.Errorf("synthetic-private-marker: %w", test.cause)}
 		worker := testWorker(protocol, fixedClock(time.Now()))
 		_, found, err := worker.RunNext(context.Background())
-		if found || !errors.Is(err, ErrGrantRejected) || !strings.Contains(err.Error(), test.reason) || strings.Contains(err.Error(), "synthetic-private-marker") {
+		reason := agentwire.DescribeFailure(err)
+		if found || !errors.Is(err, ErrGrantRejected) || reason.Code != "CONNECTION_TEST_CLAIM_UNCONFIRMED" ||
+			reason.CauseCode != test.reason || !strings.Contains(reason.Message, "连接测试领取未获确认") || strings.Contains(err.Error(), "synthetic-private-marker") {
 			t.Fatalf("错误分类不符合边界：%s", test.reason)
 		}
 		if calls := protocol.callNames(); len(calls) != 1 || calls[0] != "claim" {
@@ -49,7 +52,7 @@ func Test租约和结果校验失败明确区分阶段(t *testing.T) {
 	grant := testGrant(now, agentwire.DataSourceConnectionTestAgentJDBC)
 	protocol := &protocolStub{grant: grant}
 	worker := testWorker(protocol, fixedClock(now))
-	if _, found, err := worker.RunNext(context.Background()); !found || !errors.Is(err, ErrGrantRejected) || !strings.Contains(err.Error(), "GRANT_VALIDATION_FAILED") {
+	if _, found, err := worker.RunNext(context.Background()); !found || !errors.Is(err, ErrGrantRejected) || agentwire.DiagnosticCode(err) != "CONNECTION_TEST_GRANT_VALIDATION_FAILED" {
 		t.Fatal("未配置运行器的错误阶段不明确")
 	}
 	if len(protocol.callNames()) != 1 {
@@ -58,7 +61,7 @@ func Test租约和结果校验失败明确区分阶段(t *testing.T) {
 	protocol = &protocolStub{grant: grant}
 	worker = testWorker(protocol, fixedClock(now))
 	worker.JDBCRunner = invalidOutcomeRunner{}
-	if _, found, err := worker.RunNext(context.Background()); !found || !errors.Is(err, ErrGrantRejected) || !strings.Contains(err.Error(), "RESULT_VALIDATION_FAILED") || strings.Contains(err.Error(), "synthetic-private-marker") {
+	if _, found, err := worker.RunNext(context.Background()); !found || !errors.Is(err, ErrGrantRejected) || agentwire.DiagnosticCode(err) != "CONNECTION_TEST_RESULT_VALIDATION_FAILED" || strings.Contains(err.Error(), "synthetic-private-marker") {
 		t.Fatal("非法结果的错误阶段或日志边界不正确")
 	}
 	if calls := protocol.callNames(); len(calls) != 2 || calls[1] != "acknowledge" {

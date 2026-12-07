@@ -19,7 +19,7 @@ def load(name):
 state = load('oracle-api.json')
 before, after, cleanup = load('fixture-before.json'), load('fixture-after.json'), load('fixture-cleanup.json')
 original = load('original-source-before.json')
-db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
 current = db.execute('SELECT revision,connection_kind,compatibility_mode,state,current_credential_revision,port FROM data_sources WHERE data_source_id=?', (original['id'],)).fetchone()
 original_expected = tuple(original[key] for key in ['revision', 'connectionKind', 'compatibilityMode', 'state', 'credentialRevision', 'port'])
 checks = {row['check']: row['status'] for row in state['fullPrecheck']['results']}

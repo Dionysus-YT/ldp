@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -141,9 +142,9 @@ func Test持久任务日志使用分段文件和稳定游标分页(t *testing.T)
 	if err != nil || len(second) != 1 || second[0].SourceSeq != 201 || next != nil || last == nil {
 		t.Fatalf("ReadPage(second) records=%#v next=%#v last=%#v err=%v", second, next, last, err)
 	}
-	streamRecord, streamCursor, found, err := persistent.ReadNextSince(ctx, "task-log-1", firstNext)
-	if err != nil || !found || streamCursor == nil || streamRecord.SourceSeq != 201 {
-		t.Fatalf("ReadNextSince() record=%#v cursor=%#v found=%v err=%v", streamRecord, streamCursor, found, err)
+	streamPage, more, err := persistent.ReadStreamPage(ctx, "task-log-1", firstNext)
+	if err != nil || more || len(streamPage) != 1 || streamPage[0].Cursor.RecordOffset != 200 || streamPage[0].Record.SourceSeq != 201 {
+		t.Fatalf("ReadStreamPage() records=%#v more=%v err=%v", streamPage, more, err)
 	}
 	var indexedRecords int
 	if err := database.db.QueryRowContext(ctx, `SELECT record_count FROM log_batches`).Scan(&indexedRecords); err != nil || indexedRecords != 201 {
@@ -290,6 +291,14 @@ func Test持久日志达到段阈值后封存并新建活动段(t *testing.T) {
 	records, _, _, err := persistent.ReadPage(ctx, "task-log-seal-1", nil)
 	if err != nil || len(records) != 181 || records[0].Message != message || records[len(records)-1].Message != "safe open segment" {
 		t.Fatalf("ReadPage() records=%d err=%v", len(records), err)
+	}
+	stream, more, err := persistent.ReadStreamPage(ctx, "task-log-seal-1", nil)
+	if err != nil || !more || len(stream) != 21 || stream[20].Record.SourceSeq != 21 {
+		t.Fatalf("SSE 页未在正文上限处切分，记录数=%d more=%v err=%v", len(stream), more, err)
+	}
+	remaining, more, err := persistent.ReadStreamPage(ctx, "task-log-seal-1", &stream[20].Cursor)
+	if err != nil || !more || len(remaining) != 21 || remaining[0].Record.SourceSeq != 22 {
+		t.Fatalf("SSE 正文上限切分后无法从批内位置续读，记录数=%d more=%v err=%v", len(remaining), more, err)
 	}
 }
 
@@ -3526,4 +3535,162 @@ func TestExportConfigTemplateLifecycle(t *testing.T) {
 	if err != nil || len(left) != 0 {
 		t.Fatalf("list after delete = %#v, %v", left, err)
 	}
+}
+
+// Claim 保存仓储测试准备执行租约时的固定绑定。
+type Claim struct {
+	ExecutionID string
+	TaskID      string
+	NodeID      string
+	AgentID     string
+	LeaseID     string
+	LeaseEpoch  int64
+	IssuedAt    time.Time
+	ExpiresAt   time.Time
+	EventID     string
+	RequestID   string
+}
+
+// ClaimPrecheck 为仓储测试领取指定预检查，复用持久化冻结与租约校验。
+func (s *Store) ClaimPrecheck(ctx context.Context, input PrecheckClaim) (PrecheckLeaseGrant, error) {
+	if err := validatePrecheckClaim(input); err != nil {
+		return PrecheckLeaseGrant{}, err
+	}
+	var grant PrecheckLeaseGrant
+	var outcomeErr error
+	err := s.withWrite(ctx, func(tx *sql.Tx) error {
+		if _, err := expirePrechecksTx(ctx, tx, input.Now); err != nil {
+			return err
+		}
+		receipt, found, err := readAgentPrecheckReceipt(ctx, tx, input.AgentID, input.RequestID)
+		if err != nil {
+			return err
+		}
+		if found {
+			if receipt.Operation != "CLAIM" || receipt.RequestDigest != input.RequestDigest || receipt.PrecheckID != input.PrecheckID || receipt.LeaseID != input.LeaseID {
+				return ErrIdempotencyConflict
+			}
+			grant, err = replayPrecheckLeaseGrant(ctx, tx, receipt)
+			return err
+		}
+		grant, outcomeErr = claimPrecheckTx(ctx, tx, input)
+		if errors.Is(outcomeErr, ErrPrecheckLeaseExpired) {
+			return nil
+		}
+		return outcomeErr
+	})
+	if err != nil {
+		return grant, err
+	}
+	return grant, outcomeErr
+}
+
+// ClaimTask 为仓储测试准备持久任务执行和租约。
+func (s *Store) ClaimTask(ctx context.Context, input Claim) error {
+	if err := validateClaim(input); err != nil {
+		return err
+	}
+	return s.withWrite(ctx, func(tx *sql.Tx) error {
+		// 先取得 SQLite 写意图，再读取启动策略；跨连接竞争时不得从旧读快照升级写锁。
+		// 同值写入不改变策略或版本，仍保留原有“一次领取、一次已领取”的数据库判定。
+		if _, err := tx.ExecContext(ctx, `UPDATE platform_scheduling_timing_policy SET revision=revision WHERE policy_id='execution-timing'`); err != nil {
+			return err
+		}
+		timing, err := readSchedulingTiming(ctx, tx)
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `
+            INSERT INTO task_executions(
+                execution_id, task_id, node_id, agent_id, state, revision,
+                reconciliation_required, process_evidence_json, result_summary_json,
+                created_at, started_at, finished_at, updated_at, startup_deadline
+            )
+            SELECT ?, task_id, node_id, ?, 'STARTING', 1, 0, NULL, NULL, ?, NULL, NULL, ?, ?
+            FROM tasks
+            WHERE task_id = ?
+              AND task_type = 'OBDUMPER_EXPORT'
+              AND node_id = ?
+              AND EXISTS (
+                SELECT 1 FROM agents
+                WHERE agent_id = ? AND node_id = tasks.node_id AND status = 'ACTIVE'
+              )
+			  AND `+taskPermissionEligibility("tasks")+`
+        `, input.ExecutionID, input.AgentID, utcText(input.IssuedAt), utcText(input.IssuedAt), schedulingStartupDeadline(timing, input.IssuedAt), input.TaskID, input.NodeID, input.AgentID)
+		if err != nil {
+			if isTaskExecutionUnique(err) {
+				return ErrAlreadyClaimed
+			}
+			return fmt.Errorf("create task execution: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read task claim result: %w", err)
+		}
+		if affected != 1 {
+			return ErrClaimIneligible
+		}
+		// 新插入还未提交；超出平台上限时整次回滚，不改变重复领取的既有语义。
+		if err := enforceInsertedSchedulingCapacity(ctx, tx); err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(ctx, `
+            INSERT INTO execution_leases(
+                lease_id, execution_id, lease_epoch, agent_id, status, issued_at,
+                acknowledged_at, expires_at, released_at
+            ) VALUES (?, ?, ?, ?, 'ISSUED', ?, NULL, ?, NULL)
+        `, input.LeaseID, input.ExecutionID, input.LeaseEpoch, input.AgentID, utcText(input.IssuedAt), utcText(input.ExpiresAt)); err != nil {
+			return fmt.Errorf("create execution lease: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+            INSERT INTO execution_events(
+                event_id, execution_id, lease_id, lease_epoch, event_seq, event_type,
+                payload_json, received_at, accepted, rejection_code
+            ) VALUES (?, ?, ?, ?, 1, 'SCHEDULED', '{}', ?, 1, NULL)
+        `, input.EventID, input.ExecutionID, input.LeaseID, input.LeaseEpoch, utcText(input.IssuedAt)); err != nil {
+			return fmt.Errorf("append initial execution event: %w", err)
+		}
+		return insertAudit(ctx, tx, "AGENT", input.AgentID, "TASK_CLAIMED", "TASK_EXECUTION", input.ExecutionID, "SUCCEEDED", input.RequestID, input.IssuedAt)
+	})
+}
+
+// AppendExecutionEvent 为仓储测试直接提交安全事件，复用持久状态投影。
+func (s *Store) AppendExecutionEvent(ctx context.Context, input ExecutionEvent) error {
+	if err := validateExecutionEvent(input); err != nil {
+		return err
+	}
+	return s.withWrite(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+            INSERT INTO execution_events(
+                event_id, execution_id, lease_id, lease_epoch, event_seq, event_type,
+                payload_json, received_at, accepted, rejection_code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+        `, input.EventID, input.ExecutionID, input.LeaseID, input.LeaseEpoch, input.EventSeq,
+			input.EventType, input.PayloadJSON, utcText(input.ReceivedAt)); err != nil {
+			if isExecutionEventConstraint(err) {
+				return ErrEventRejected
+			}
+			return fmt.Errorf("append execution event: %w", err)
+		}
+		return nil
+	})
+}
+
+func validateClaim(input Claim) error {
+	if input.ExecutionID == "" || input.TaskID == "" || input.NodeID == "" || input.AgentID == "" || input.LeaseID == "" || input.EventID == "" || input.RequestID == "" || input.LeaseEpoch < 1 || input.IssuedAt.IsZero() || input.ExpiresAt.IsZero() || !input.ExpiresAt.After(input.IssuedAt) {
+		return errors.New("task claim identity is invalid")
+	}
+	return nil
+}
+
+// validatePrecheckClaim 确保领取时间和租约期限只能由控制面调用方明确提供。
+func validatePrecheckClaim(input PrecheckClaim) error {
+	if !validAgentOpaqueValue(input.AgentID, 256) || !validAgentOpaqueValue(input.NodeID, 256) ||
+		!validAgentOpaqueValue(input.PrecheckID, 256) || !validAgentOpaqueValue(input.LeaseID, 256) ||
+		!validAgentOpaqueValue(input.RequestID, 256) || !isSHA256(input.RequestDigest) ||
+		input.LeaseTTL <= 0 || input.Now.IsZero() {
+		return errors.New("precheck claim is invalid")
+	}
+	return nil
 }

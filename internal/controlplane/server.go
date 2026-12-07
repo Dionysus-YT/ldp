@@ -11,16 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-	"unicode/utf8"
 
 	"ob-data-orch/internal/agentpreflight"
-	"ob-data-orch/internal/agentstate"
 	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/auditquery"
 	"ob-data-orch/internal/buildinfo"
@@ -36,8 +33,8 @@ import (
 	"ob-data-orch/internal/logretention"
 	"ob-data-orch/internal/logstream"
 	"ob-data-orch/internal/nodefacts"
-	"ob-data-orch/internal/outputpath"
 	"ob-data-orch/internal/precheckcontract"
+	"ob-data-orch/internal/servicelog"
 	"ob-data-orch/internal/store"
 )
 
@@ -68,8 +65,8 @@ type Server struct {
 	logQuery                       *logquery.Service
 	auditQuery                     *auditquery.Service
 	cancellations                  TaskCancellationStore
-	executions                     AgentExecutionStore
-	logs                           *syntheticLogStore
+	executions                     AuthenticatedAgentExecutionStore
+	logs                           *logstream.PersistentStore
 	nodes                          ExecutionNodeReader
 	nodeManagement                 ExecutionNodeManagementStore
 	nodeEnvironment                ExecutionNodeEnvironmentStore
@@ -98,7 +95,6 @@ type Server struct {
 	connectionTestTTL            time.Duration
 	enrollmentTTL                time.Duration
 	heartbeatTTL                 time.Duration
-	coordinator                  *agentstate.Coordinator
 	encryptor                    CredentialEncryptor
 	decryptor                    CredentialDecryptor
 	storageCredentials           StorageCredentialStore
@@ -110,7 +106,36 @@ type Server struct {
 
 type requestIDResponseWriter struct {
 	http.ResponseWriter
-	value string
+	value     string
+	status    int
+	code      string
+	message   safeErrorMessage
+	retryable bool
+	cause     error
+	writeErr  error
+}
+
+// WriteHeader 保留最终 HTTP 状态，同时将原有写入交给底层响应。
+func (w *requestIDResponseWriter) WriteHeader(status int) {
+	if w.status == 0 && (status >= 200 || status == http.StatusSwitchingProtocols) {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// Write 记录隐式的 200，保持底层的内容类型推断和写入语义。
+func (w *requestIDResponseWriter) Write(content []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(content)
+	if w.writeErr == nil {
+		w.writeErr = err
+		if err == nil && n != len(content) {
+			w.writeErr = io.ErrShortWrite
+		}
+	}
+	return n, err
 }
 
 // RequestID 返回入口已经生成的请求标识，使同一 HTTP 请求的响应、审计和幂等记录可以稳定关联。
@@ -288,7 +313,6 @@ type ExportCommandGenerator interface {
 type ExportPrecheckStore interface {
 	CreatePrecheck(context.Context, store.PrecheckCreate) (store.PrecheckCreateResult, error)
 	GetPrecheckRun(context.Context, string) (store.PrecheckRun, error)
-	CompletePrecheck(context.Context, store.PrecheckCompletion) error
 }
 
 // ExportTaskStore 只暴露任务冻结、预检查读取和安全详情投影。
@@ -309,14 +333,6 @@ type ExportTaskStore interface {
 // TaskCancellationStore 是任务取消的事务边界；浏览器不能直接修改执行状态。
 type TaskCancellationStore interface {
 	RequestTaskCancellation(context.Context, store.TaskCancellationRequest) (store.TaskCancellationResult, error)
-}
-
-// AgentExecutionStore 持久化已由内存协调器接受的领取和事件事实。
-// 适配器不得让 Agent 直接写入任务状态或任意事件负载。
-type AgentExecutionStore interface {
-	ClaimTask(context.Context, store.Claim) error
-	RenewExecutionLease(context.Context, store.LeaseRenewal) error
-	AppendExecutionEvent(context.Context, store.ExecutionEvent) error
 }
 
 // AuthenticatedAgentExecutionStore 是正式机器凭据路径的受控任务领取、秘密槽位和事实投影边界。
@@ -442,7 +458,7 @@ func (s *Server) listStorageCredentials(w http.ResponseWriter, r *http.Request, 
 	}
 	credentials, err := s.storageCredentials.ListStorageCredentials(r.Context(), principal.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true)
+		writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true, err)
 		return
 	}
 	items := make([]storageCredentialResponse, 0, len(credentials))
@@ -479,7 +495,7 @@ func (s *Server) createStorageCredential(w http.ResponseWriter, r *http.Request,
 	storageCredentialID := newOpaqueID()
 	accessKey, secretKey, err := s.encryptStorageSecrets(storageCredentialID, 1, request)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据加密暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据加密暂时不可用", true, err)
 		return
 	}
 	now := time.Now().UTC()
@@ -493,12 +509,12 @@ func (s *Server) createStorageCredential(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", false)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_CREATE_FAILED", "对象存储凭据创建失败", true)
+		writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_CREATE_FAILED", "对象存储凭据创建失败", true, err)
 		return
 	}
 	reference, err := s.storageCredentials.GetStorageCredentialReference(r.Context(), result.StorageCredentialID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true)
+		writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -529,7 +545,7 @@ func (s *Server) rotateStorageCredential(w http.ResponseWriter, r *http.Request,
 			notFound(w, r)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true)
+		writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true, err)
 		return
 	}
 	if reference.OwnerSubjectID != principal.ID {
@@ -552,7 +568,7 @@ func (s *Server) rotateStorageCredential(w http.ResponseWriter, r *http.Request,
 	newRevision := reference.Revision + 1
 	accessKey, secretKey, err := s.encryptStorageSecrets(storageCredentialID, newRevision, request)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据加密暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据加密暂时不可用", true, err)
 		return
 	}
 	now := time.Now().UTC()
@@ -576,7 +592,7 @@ func (s *Server) rotateStorageCredential(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusPreconditionFailed, "REVISION_CONFLICT", "凭据版本已变化，请刷新后重试", false)
 			return
 		default:
-			writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_ROTATE_FAILED", "对象存储凭据轮换失败", true)
+			writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_ROTATE_FAILED", "对象存储凭据轮换失败", true, err)
 			return
 		}
 	}
@@ -600,7 +616,7 @@ func (s *Server) deleteStorageCredential(w http.ResponseWriter, r *http.Request,
 			notFound(w, r)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true)
+		writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true, err)
 		return
 	}
 	if reference.OwnerSubjectID != principal.ID {
@@ -624,7 +640,7 @@ func (s *Server) deleteStorageCredential(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusPreconditionFailed, "REVISION_CONFLICT", "凭据版本已变化，请刷新后重试", false)
 			return
 		default:
-			writeError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_DELETE_FAILED", "对象存储凭据删除失败", true)
+			writeDependencyError(w, http.StatusInternalServerError, "STORAGE_CREDENTIAL_DELETE_FAILED", "对象存储凭据删除失败", true, err)
 			return
 		}
 	}
@@ -653,6 +669,8 @@ type CSRFValidator interface {
 
 // Dependencies 向 HTTP 装配注入认证、授权及领域端口，不提供运行时认证绕过；关键依赖缺失时失败关闭。
 type Dependencies struct {
+	// Logger 由运行入口提供，仅记录当前请求的安全诊断。
+	Logger          *slog.Logger
 	Identity        identity.Provider
 	Authorizer      identity.Authorizer
 	Roles           identity.RoleAuthorizer
@@ -687,10 +705,8 @@ type Dependencies struct {
 	// AuditQuery 只提供显式审计能力下的结构化安全投影。
 	AuditQuery    *auditquery.Service
 	Cancellations TaskCancellationStore
-	Executions    AgentExecutionStore
-	LogLedger     *logstream.BatchLedger
-	// PersistentLogs 仅保存已二次脱敏且已 fsync 的当前任务日志段；为空时保持既有合成内存投影。
-	// 不能用内存投影冒充跨重启日志或 SSE 证据。
+	Executions    AuthenticatedAgentExecutionStore
+	// PersistentLogs 保存已二次脱敏并 fsync 的任务日志段。
 	PersistentLogs         *logstream.PersistentStore
 	Nodes                  ExecutionNodeReader
 	NodeManagement         ExecutionNodeManagementStore
@@ -727,12 +743,11 @@ type Dependencies struct {
 	// AgentJDBCConnectionTestEnabled 仅在已授权的本机 G3 连接测试中签发 AGENT_JDBC 租约。
 	// 默认 false 保持 G2 合成结果，且不影响真实工具执行门禁。
 	AgentJDBCConnectionTestEnabled bool
-	// RealExecutionEnabled 仅供已经满足 Windows 本机 MVP G3 运行时条件的组合根启用。
+	// RealExecutionEnabled 由部署装配提供；每次提交和机器操作仍复验自身资格。
 	// 它不会绕过任务、租约、槽位、脱敏或 Agent 认证校验。
 	RealExecutionEnabled bool
 	EnrollmentTTL        time.Duration
 	HeartbeatTTL         time.Duration
-	Coordinator          *agentstate.Coordinator
 	Encryptor            CredentialEncryptor
 	Decryptor            CredentialDecryptor
 	CSRF                 CSRFValidator
@@ -758,7 +773,7 @@ func NewHandlerWithDependencies(build buildinfo.Info, dependencies Dependencies)
 	if requestIDGenerator == nil {
 		requestIDGenerator = identifier.NewUUIDV4
 	}
-	server := &Server{build: build, provider: dependencies.Identity, authorizer: dependencies.Authorizer, roles: dependencies.Roles, dataSource: dependencies.DataSources, creator: dependencies.Creator, stateChanger: dependencies.StateChanger, deleter: dependencies.Deleter, connectionTests: dependencies.ConnectionTests, updater: dependencies.Updater, credentials: dependencies.CredentialRefs, drafts: dependencies.Drafts, prechecks: dependencies.Prechecks, tasks: dependencies.Tasks, cancellations: dependencies.Cancellations, executions: dependencies.Executions, logs: newSyntheticLogStore(dependencies.LogLedger, dependencies.PersistentLogs), nodes: dependencies.Nodes, nodeManagement: dependencies.NodeManagement, nodeEnvironment: dependencies.NodeEnvironment, nodeDeleter: dependencies.NodeDeleter, nodeCandidates: dependencies.NodeCandidates, agentProtocol: dependencies.AgentProtocol, agentEnvironmentChecks: dependencies.AgentEnvironmentChecks, agentPrechecks: dependencies.AgentPrechecks, precheckSecrets: dependencies.PrecheckSecrets, agentConnectionTests: dependencies.AgentConnectionTests, connectionTestSecrets: dependencies.ConnectionTestSecrets, agentJDBCConnectionTestEnabled: dependencies.AgentJDBCConnectionTestEnabled, realExecutionEnabled: dependencies.RealExecutionEnabled, generator: dependencies.Generator, generalGenerator: dependencies.GeneralizedGenerator, precheckTTL: dependencies.PrecheckTTL, connectionTestTTL: dependencies.ConnectionTestTTL, enrollmentTTL: dependencies.EnrollmentTTL, heartbeatTTL: dependencies.HeartbeatTTL, coordinator: dependencies.Coordinator, encryptor: dependencies.Encryptor, decryptor: dependencies.Decryptor, storageCredentials: dependencies.StorageCredentials, templates: dependencies.Templates, csrf: dependencies.CSRF, keyID: dependencies.CredentialKeyID, requestIDGenerator: requestIDGenerator}
+	server := &Server{build: build, provider: dependencies.Identity, authorizer: dependencies.Authorizer, roles: dependencies.Roles, dataSource: dependencies.DataSources, creator: dependencies.Creator, stateChanger: dependencies.StateChanger, deleter: dependencies.Deleter, connectionTests: dependencies.ConnectionTests, updater: dependencies.Updater, credentials: dependencies.CredentialRefs, drafts: dependencies.Drafts, prechecks: dependencies.Prechecks, tasks: dependencies.Tasks, cancellations: dependencies.Cancellations, executions: dependencies.Executions, logs: dependencies.PersistentLogs, nodes: dependencies.Nodes, nodeManagement: dependencies.NodeManagement, nodeEnvironment: dependencies.NodeEnvironment, nodeDeleter: dependencies.NodeDeleter, nodeCandidates: dependencies.NodeCandidates, agentProtocol: dependencies.AgentProtocol, agentEnvironmentChecks: dependencies.AgentEnvironmentChecks, agentPrechecks: dependencies.AgentPrechecks, precheckSecrets: dependencies.PrecheckSecrets, agentConnectionTests: dependencies.AgentConnectionTests, connectionTestSecrets: dependencies.ConnectionTestSecrets, agentJDBCConnectionTestEnabled: dependencies.AgentJDBCConnectionTestEnabled, realExecutionEnabled: dependencies.RealExecutionEnabled, generator: dependencies.Generator, generalGenerator: dependencies.GeneralizedGenerator, precheckTTL: dependencies.PrecheckTTL, connectionTestTTL: dependencies.ConnectionTestTTL, enrollmentTTL: dependencies.EnrollmentTTL, heartbeatTTL: dependencies.HeartbeatTTL, encryptor: dependencies.Encryptor, decryptor: dependencies.Decryptor, storageCredentials: dependencies.StorageCredentials, templates: dependencies.Templates, csrf: dependencies.CSRF, keyID: dependencies.CredentialKeyID, requestIDGenerator: requestIDGenerator}
 	if server.cancellations == nil {
 		if cancellationStore, ok := dependencies.Tasks.(TaskCancellationStore); ok {
 			server.cancellations = cancellationStore
@@ -797,322 +812,7 @@ func NewHandlerWithDependencies(build buildinfo.Info, dependencies Dependencies)
 		mux.HandleFunc("/agent/", server.agentUnavailable)
 	}
 	mux.HandleFunc("/", notFound)
-	return securityHeaders(withRequestID(server.requestIDGenerator, mux))
-}
-
-func (s *Server) browserAuthenticated(w http.ResponseWriter, r *http.Request) {
-	principal, err := s.provider.AuthenticateBrowser(r)
-	if err != nil || identity.Validate(principal, identity.BrowserPrincipal) != nil {
-		writeError(w, http.StatusUnauthorized, "AUTHENTICATION_FAILED", "身份认证失败", false)
-		return
-	}
-	r = r.WithContext(context.WithValue(r.Context(), browserActorContextKey{}, principal))
-	if s.auditQueryEntry(w, r, principal) || s.logQueryEntry(w, r, principal) {
-		return
-	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/overview" {
-		s.getOverview(w, r, principal)
-		return
-	}
-	if s.logRetentionEntry(w, r, principal) {
-		return
-	}
-	if s.schedulingPolicyEntry(w, r, principal) {
-		return
-	}
-	if s.schedulingTimingEntry(w, r, principal) {
-		return
-	}
-	if s.schedulingCandidateEntry(w, r, principal) {
-		return
-	}
-	if s.securityPolicyEntry(w, r, principal) {
-		return
-	}
-	if s.toolCompatibilityEntry(w, r, principal) {
-		return
-	}
-	if s.permissionEntry(w, r, principal) {
-		return
-	}
-	if s.directLoadEntry(w, r, principal) {
-		return
-	}
-	if s.normalImportEntry(w, r, principal) {
-		return
-	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/data-sources" {
-		s.listDataSources(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/execution-nodes" {
-		if r.URL.Query().Get("eligibleFor") != "" {
-			s.listExecutionNodeCandidates(w, r, principal)
-		} else {
-			s.listExecutionNodes(w, r, principal)
-		}
-		return
-	}
-	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/execution-nodes" {
-		s.createExecutionNode(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodPost {
-		if nodeID, ok := parseExecutionNodeEnrollmentAction(r.URL.Path); ok {
-			s.issueAgentEnrollment(w, r, principal, nodeID)
-			return
-		}
-		if nodeID, action, ok := parseExecutionNodeEnvironmentAction(r.URL.Path); ok {
-			switch action {
-			case "environment-check":
-				s.requestExecutionNodeEnvironmentCheck(w, r, principal, nodeID)
-				return
-			case "enable":
-				s.enableExecutionNode(w, r, principal, nodeID)
-				return
-			}
-		}
-	}
-	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/data-sources" {
-		s.createDataSource(w, r, principal)
-		return
-	}
-	// 对象存储凭据（EX-I6 存储凭据槽位）：access-key/secret-key 只接受加密信封输入，绝不进响应或日志。
-	if r.URL.Path == "/api/v1/storage-credentials" {
-		switch r.Method {
-		case http.MethodGet:
-			s.listStorageCredentials(w, r, principal)
-			return
-		case http.MethodPost:
-			s.createStorageCredential(w, r, principal)
-			return
-		}
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/v1/storage-credentials/") {
-		suffix := strings.TrimPrefix(r.URL.Path, "/api/v1/storage-credentials/")
-		if credentialID, action, ok := parseStorageCredentialAction(suffix); ok {
-			switch {
-			case r.Method == http.MethodPost && action == "rotate":
-				s.rotateStorageCredential(w, r, principal, credentialID)
-				return
-			case r.Method == http.MethodDelete && action == "":
-				s.deleteStorageCredential(w, r, principal, credentialID)
-				return
-			}
-		}
-	}
-	// 导出配置模板（EX-I8 模板复用）：列表/改名/删除、由模板创建草稿与从成功任务保存模板。
-	// 手工新建模板（POST）保持契约声明但未实现（404），模板只从成功任务保存。
-	if (r.URL.Path == "/api/v1/export-config-templates" || r.URL.Path == "/api/v1/config-templates") && r.Method == http.MethodGet {
-		s.listExportConfigTemplates(w, r, principal)
-		return
-	}
-	templateBase := "/api/v1/export-config-templates/"
-	if strings.HasPrefix(r.URL.Path, "/api/v1/config-templates/") {
-		templateBase = "/api/v1/config-templates/"
-	}
-	if strings.HasPrefix(r.URL.Path, templateBase) {
-		suffix := strings.TrimPrefix(r.URL.Path, templateBase)
-		if strings.HasSuffix(suffix, ":create-draft") {
-			templateID := strings.TrimSuffix(suffix, ":create-draft")
-			if r.Method == http.MethodPost && validTaskPathID(templateID) {
-				s.createDraftFromTemplate(w, r, principal, templateID)
-				return
-			}
-		} else if validTaskPathID(suffix) {
-			switch r.Method {
-			case http.MethodPatch:
-				s.updateExportConfigTemplate(w, r, principal, suffix)
-				return
-			case http.MethodDelete:
-				s.deleteExportConfigTemplate(w, r, principal, suffix)
-				return
-			}
-		}
-	}
-	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/export-drafts" {
-		s.createExportDraft(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodGet && (r.URL.Path == "/api/v1/export-drafts" || r.URL.Path == "/api/v1/task-drafts") {
-		s.listExportDrafts(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/tasks/filter-options" {
-		s.listTaskFilterOptions(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/tasks" {
-		s.listTasks(w, r, principal)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/v1/execution-nodes/") {
-		nodeID := strings.TrimPrefix(r.URL.Path, "/api/v1/execution-nodes/")
-		// 独立动作避免新前端误调用旧控制面的自动归档语义；旧版本对此路径返回 404。
-		if r.Method == http.MethodPost && strings.HasSuffix(nodeID, ":delete") {
-			id := strings.TrimSuffix(nodeID, ":delete")
-			if id != "" && !strings.ContainsAny(id, "/:") {
-				s.deleteExecutionNode(w, r, principal, id)
-				return
-			}
-		}
-		if nodeID != "" && !strings.Contains(nodeID, "/") && !strings.Contains(nodeID, ":") {
-			switch r.Method {
-			case http.MethodGet:
-				s.getExecutionNode(w, r, principal, nodeID)
-				return
-			case http.MethodPatch:
-				s.updateExecutionNode(w, r, principal, nodeID)
-				return
-			case http.MethodDelete:
-				s.deleteExecutionNode(w, r, principal, nodeID)
-				return
-			}
-		}
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/v1/export-drafts/") {
-		if draftID, action, ok := parseExportDraftAction(r.URL.Path); ok {
-			switch {
-			case r.Method == http.MethodPost && action == "precheck":
-				s.createExportPrecheck(w, r, principal, draftID)
-				return
-			case r.Method == http.MethodPost && action == "preview-command":
-				s.previewExportDraft(w, r, principal, draftID)
-				return
-			case r.Method == http.MethodPost && action == "submit":
-				s.submitExportDraft(w, r, principal, draftID)
-				return
-			case r.Method == http.MethodPatch && action == "":
-				s.updateExportDraft(w, r, principal, draftID)
-				return
-			case r.Method == http.MethodGet && action == "":
-				s.getExportDraft(w, r, principal, draftID)
-				return
-			case r.Method == http.MethodDelete && action == "":
-				s.deleteExportDraft(w, r, principal, draftID)
-				return
-			}
-		}
-	}
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/tasks/") {
-		if taskID, projection, ok := parseTaskReadPath(r.URL.Path); ok {
-			switch projection {
-			case "overview":
-				s.getTask(w, r, principal, taskID)
-				return
-			case "snapshot":
-				s.getTaskSnapshot(w, r, principal, taskID)
-				return
-			case "command-evidence":
-				s.getTaskCommandEvidence(w, r, principal, taskID)
-				return
-			case "execution":
-				s.getTaskExecution(w, r, principal, taskID)
-				return
-			case "logs":
-				s.listSyntheticLogs(w, r, principal, taskID)
-				return
-			case "operations":
-				s.listTaskOperations(w, r, principal, taskID)
-				return
-			case "logs-stream":
-				s.streamTaskLogs(w, r, principal, taskID)
-				return
-			}
-		}
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/tasks/") {
-		suffix := strings.TrimPrefix(r.URL.Path, "/api/v1/tasks/")
-		if strings.HasSuffix(suffix, ":cancel") {
-			taskID := strings.TrimSuffix(suffix, ":cancel")
-			if validTaskPathID(taskID) {
-				s.cancelTask(w, r, principal, taskID)
-				return
-			}
-		}
-		if strings.HasSuffix(suffix, ":rebuild-draft") {
-			taskID := strings.TrimSuffix(suffix, ":rebuild-draft")
-			if validTaskPathID(taskID) {
-				s.rebuildTaskDraft(w, r, principal, taskID)
-				return
-			}
-		}
-		if strings.HasSuffix(suffix, ":resume-checkpoint") {
-			taskID := strings.TrimSuffix(suffix, ":resume-checkpoint")
-			if validTaskPathID(taskID) {
-				s.resumeTaskFromCheckpoint(w, r, principal, taskID)
-				return
-			}
-		}
-		if strings.HasSuffix(suffix, ":save-template") {
-			taskID := strings.TrimSuffix(suffix, ":save-template")
-			if validTaskPathID(taskID) {
-				s.saveTaskTemplate(w, r, principal, taskID)
-				return
-			}
-		}
-	}
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/prechecks/") {
-		precheckID := strings.TrimPrefix(r.URL.Path, "/api/v1/prechecks/")
-		if precheckID != "" && !strings.Contains(precheckID, "/") {
-			s.getExportPrecheck(w, r, principal, precheckID)
-			return
-		}
-	}
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/data-source-connection-tests/") {
-		connectionTestID := strings.TrimPrefix(r.URL.Path, "/api/v1/data-source-connection-tests/")
-		if validDataSourceConnectionTestPathID(connectionTestID) {
-			s.getDataSourceConnectionTest(w, r, principal, connectionTestID)
-			return
-		}
-	}
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/export-object-catalog-queries/") {
-		queryID := strings.TrimPrefix(r.URL.Path, "/api/v1/export-object-catalog-queries/")
-		if validDataSourceConnectionTestPathID(queryID) {
-			s.getExportObjectCatalogQuery(w, r, principal, queryID)
-			return
-		}
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/data-sources/") {
-		if dataSourceID, ok := parseExportObjectCatalogAction(r.URL.Path); ok {
-			s.startExportObjectCatalogQuery(w, r, principal, dataSourceID)
-			return
-		}
-		if dataSourceID, ok := parseDataSourceConnectionTestAction(r.URL.Path); ok {
-			s.testDataSourceConnection(w, r, principal, dataSourceID)
-			return
-		}
-		if dataSourceID, targetState, ok := parseDataSourceStateAction(r.URL.Path); ok {
-			s.changeDataSourceState(w, r, principal, dataSourceID, targetState)
-			return
-		}
-		if dataSourceID, ok := parseDataSourceArchiveAction(r.URL.Path); ok {
-			s.archiveDataSource(w, r, principal, dataSourceID)
-			return
-		}
-	}
-	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/data-sources/") {
-		dataSourceID := strings.TrimPrefix(r.URL.Path, "/api/v1/data-sources/")
-		if dataSourceID != "" && !strings.Contains(dataSourceID, "/") {
-			s.deleteDataSource(w, r, principal, dataSourceID)
-			return
-		}
-	}
-	if r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/data-sources/") {
-		dataSourceID := strings.TrimPrefix(r.URL.Path, "/api/v1/data-sources/")
-		if dataSourceID != "" && !strings.Contains(dataSourceID, "/") {
-			s.updateDataSource(w, r, principal, dataSourceID)
-			return
-		}
-	}
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/data-sources/") {
-		dataSourceID := strings.TrimPrefix(r.URL.Path, "/api/v1/data-sources/")
-		if dataSourceID != "" && !strings.Contains(dataSourceID, "/") {
-			s.getDataSource(w, r, principal, dataSourceID)
-			return
-		}
-	}
-	notFound(w, r)
+	return securityHeaders(withRequestID(server.requestIDGenerator, dependencies.Logger, mux))
 }
 
 func parseDataSourceConnectionTestAction(path string) (string, bool) {
@@ -1363,650 +1063,6 @@ type executionNodeWriteRequest struct {
 	JavaPath     string                  `json:"javaPath"`
 }
 
-// exportDraftWriteRequest 接受浏览器导出草稿写入，支持 v5 扁平结构与 v6 泛化配置两种版本。
-// v5 继续固定首条切片的单表 CSV 输入；v6 只接受嵌套 config 对象，两者字段不得混用。
-type exportDraftWriteRequest struct {
-	ConfigVersion string              `json:"configVersion,omitempty"`
-	DraftState    string              `json:"draftState,omitempty"`
-	DataSourceID  string              `json:"dataSourceId"`
-	NodeID        string              `json:"nodeId"`
-	Database      string              `json:"database"`
-	Table         string              `json:"table"`
-	Format        string              `json:"format"`
-	FilePath      string              `json:"filePath"`
-	LogPath       string              `json:"logPath"`
-	SkipCheckDir  bool                `json:"skipCheckDir"`
-	Config        *store.ExportConfig `json:"config,omitempty"`
-}
-
-// exportDraftV5Config 是 v5 草稿持久化的扁平结构，必须与首条切片保持字节级一致，
-// 以兼容存量草稿、预检查上下文解析与幂等摘要。
-type exportDraftV5Config struct {
-	DataSourceID string `json:"dataSourceId"`
-	NodeID       string `json:"nodeId"`
-	Database     string `json:"database"`
-	Table        string `json:"table"`
-	Format       string `json:"format"`
-	FilePath     string `json:"filePath"`
-	LogPath      string `json:"logPath"`
-	SkipCheckDir bool   `json:"skipCheckDir"`
-}
-
-// storedDraftConfigV6 是 v6 草稿持久化的标准文档：同时内嵌扁平投影键与泛化配置。
-// 扁平键供预检查上下文与任务投影使用，不能作为额外命令输入来源。
-// Table 存逗号连接的对象清单（ALL 为空），Format 按内容与数据格式投影。
-type storedDraftConfigV6 struct {
-	ConfigVersion string              `json:"configVersion"`
-	DraftState    string              `json:"draftState,omitempty"`
-	DataSourceID  string              `json:"dataSourceId"`
-	NodeID        string              `json:"nodeId"`
-	Database      string              `json:"database"`
-	ScopeKind     string              `json:"scopeKind"`
-	Table         string              `json:"table"`
-	ContentKind   string              `json:"contentKind"`
-	Format        string              `json:"format"`
-	FilePath      string              `json:"filePath"`
-	LogPath       string              `json:"logPath"`
-	SkipCheckDir  bool                `json:"skipCheckDir"`
-	Config        *store.ExportConfig `json:"config"`
-}
-
-// normalizedExportDraft 保留控制面旧名称，实际模型归属 exportdomain，避免 HTTP 适配层重新定义领域事实。
-type normalizedExportDraft = exportdomain.Draft
-
-// maxExportOptionEntries 限制高级筛选参数的条目数；导出对象选择不受此上限约束。
-const maxExportOptionEntries = 100
-
-// draftCapability 按归一结果推导泛化能力版本。
-// DATA_ONLY 按数据格式选择能力；结构与数据组合按 CSV/CUT/SQL 选择独立能力。
-func draftCapability(n normalizedExportDraft) string {
-	return exportdomain.CapabilityFor(n.ContentKind, n.Format)
-}
-
-// draftDisplayFormat 返回快照与摘要投影使用的格式标识。
-// DDL_ONLY 无数据格式；DDL_AND_DATA 与 DATA_ONLY 按实际数据格式投影。
-func draftDisplayFormat(contentKind, format string) string {
-	return exportdomain.DisplayFormat(contentKind, format)
-}
-
-// validateExportObjectName 校验单个对象名称：非空、长度受限、无通配符与分隔符、无控制字符且无首尾空白。
-func validateExportObjectName(name string) error {
-	if name == "" || len(name) > 256 || name != strings.TrimSpace(name) {
-		return errors.New("export object name is invalid")
-	}
-	if strings.ContainsAny(name, "*,\x00\r\n") {
-		return errors.New("export object name contains forbidden characters")
-	}
-	return nil
-}
-
-// draftStructuredColumns 是 v6 草稿七个结构化子配置列的序列化结果。
-type draftStructuredColumns struct {
-	ObjectScopeJSON       string
-	ContentSelectionJSON  string
-	DataFormatJSON        string
-	OutputConfigJSON      string
-	PerformanceConfigJSON string
-	FilterConfigJSON      string
-	DDLBehaviorJSON       string
-}
-
-// validateDraftVersionRouting 校验写入请求的版本路由规则，违反即 400 失败关闭。
-// configVersion 缺省视为 v5；v5 不得携带 config，v6 不得携带扁平字段。
-func validateDraftVersionRouting(request exportDraftWriteRequest) error {
-	if request.DraftState != "" && (request.ConfigVersion != "v6" || request.DraftState != "EDITING" && request.DraftState != "READY") {
-		return errors.New("导出草稿阶段无效")
-	}
-	switch request.ConfigVersion {
-	case "", "v5":
-		if request.Config != nil {
-			return errors.New("v5 export draft must not carry generalized config")
-		}
-		return nil
-	case "v6":
-		if request.Config == nil {
-			return errors.New("v6 export draft requires generalized config")
-		}
-		if request.Database != "" || request.Table != "" || request.Format != "" || request.FilePath != "" || request.LogPath != "" || request.SkipCheckDir {
-			return errors.New("v6 export draft must not carry flat fields")
-		}
-		return nil
-	default:
-		return errors.New("export draft config version is unsupported")
-	}
-}
-
-// normalizeExportDraftRequest 把已通过版本路由校验的写入请求归一为命令生成输入。
-// v6 配置必须严格落在已验证能力矩阵内，超出范围即失败关闭。
-func normalizeExportDraftRequest(request exportDraftWriteRequest) (normalizedExportDraft, error) {
-	if request.ConfigVersion == "v6" {
-		return normalizeExportConfigV6(request.Config, request.DataSourceID, request.NodeID)
-	}
-	return normalizedExportDraft{
-		DataSourceID: request.DataSourceID, NodeID: request.NodeID,
-		Database: request.Database, ScopeKind: "SPECIFIED", ObjectType: "TABLE", Objects: []string{request.Table},
-		ContentKind: "DATA_ONLY", Format: request.Format,
-		FilePath: request.FilePath, LogPath: request.LogPath, SkipCheckDir: request.SkipCheckDir,
-	}, nil
-}
-
-// normalizeExportConfigV6 校验 configVersion=v6 的泛化配置只能表达当前能力矩阵；
-// 多库 schema 前缀、通配符、门禁对象类型与任何尚未验证的选项均失败关闭。
-// 参数元数据版本由草稿单独冻结，不能从 configVersion 推断为历史 v6 或当前 v7。
-func normalizeExportConfigV6(config *store.ExportConfig, dataSourceID, nodeID string) (normalizedExportDraft, error) {
-	if config != nil && config.OutputConfig.StorageLocationDraft != nil {
-		return normalizedExportDraft{}, errors.New("未完成的存储位置不能生成命令")
-	}
-	selection, err := exportdomain.NormalizeSelection(config, validateExportObjectName)
-	if err != nil {
-		return normalizedExportDraft{}, err
-	}
-	normalized := normalizedExportDraft{
-		DataSourceID: dataSourceID, NodeID: nodeID,
-		Database: selection.Database, ScopeKind: selection.ScopeKind, ObjectType: selection.ObjectType,
-		Objects: selection.Objects, ObjectsByType: selection.ObjectsByType, ExcludeTables: selection.ExcludeTables,
-		ContentKind: selection.ContentKind, Format: selection.Format,
-	}
-	output := config.OutputConfig
-	// EX-I6 对象存储（2026-08-07）：输出类型接受 LOCAL 与受控对象存储（OSS/S3/COS/OBS）。
-	// 本地输出要求本地路径形态；对象存储要求受控 URI（scheme/参数白名单，拒绝密钥参数，密钥走凭据槽位）。
-	normalized.OutputKind = output.OutputKind
-	switch output.OutputKind {
-	case "LOCAL":
-		if output.FilePath == "" {
-			return normalizedExportDraft{}, errors.New("v6 output config must be a local file path only")
-		}
-		// 本地输出没有对象存储凭据语义，携带引用即失败关闭。
-		if output.StorageCredential != nil {
-			return normalizedExportDraft{}, errors.New("v6 storage credential requires object storage output")
-		}
-	case "OSS", "S3", "COS", "OBS":
-		if err := exportdomain.ValidateControlledStorageURI(output.OutputKind, output.FilePath); err != nil {
-			return normalizedExportDraft{}, err
-		}
-		// EX-I6 存储凭据槽位：引用可缺省（依赖 Hadoop 标准配置链）；携带时只接受完整标识与正修订。
-		if output.StorageCredential != nil {
-			if output.StorageCredential.StorageCredentialID == "" || len(output.StorageCredential.StorageCredentialID) > 256 || output.StorageCredential.Revision < 1 {
-				return normalizedExportDraft{}, errors.New("v6 storage credential reference is invalid")
-			}
-			normalized.StorageCredential = &store.StorageCredentialBinding{
-				StorageCredentialID: output.StorageCredential.StorageCredentialID,
-				Revision:            output.StorageCredential.Revision,
-			}
-		}
-	default:
-		return normalizedExportDraft{}, errors.New("v6 output kind is unsupported")
-	}
-	if output.MaxFileSize != nil && *output.MaxFileSize < 1 {
-		return normalizedExportDraft{}, errors.New("v6 max file size must be positive")
-	}
-	if output.CompressionAlgo != "" {
-		if !output.Compress {
-			return normalizedExportDraft{}, errors.New("v6 compression algorithm requires compression enabled")
-		}
-		if !containsString(compressionAlgoValues, output.CompressionAlgo) {
-			return normalizedExportDraft{}, errors.New("v6 compression algorithm is unsupported")
-		}
-	}
-	// EX-I7 压缩等级（2026-08-10）：官方按算法分范围——zstd 1~22（默认 3）、zlib -1~9（默认 -1），
-	// gzip/snappy 不支持指定等级；未启用压缩或算法未选择时携带等级即失败关闭。
-	if output.CompressionLevel != nil {
-		if !output.Compress || output.CompressionAlgo == "" {
-			return normalizedExportDraft{}, errors.New("v6 compression level requires compression and an algorithm")
-		}
-		switch output.CompressionAlgo {
-		case "zstd":
-			if *output.CompressionLevel < 1 || *output.CompressionLevel > 22 {
-				return normalizedExportDraft{}, errors.New("v6 zstd compression level must be within 1..22")
-			}
-		case "zlib":
-			if *output.CompressionLevel < -1 || *output.CompressionLevel > 9 {
-				return normalizedExportDraft{}, errors.New("v6 zlib compression level must be within -1..9")
-			}
-		default:
-			// gzip/snappy 官方不支持指定压缩等级。
-			return normalizedExportDraft{}, errors.New("v6 compression level is unsupported for this algorithm")
-		}
-	}
-	normalized.NoNestedDir, normalized.MaxFileSize, normalized.RetainEmptyFiles = output.NoNestedDir, output.MaxFileSize, output.RetainEmptyFiles
-	normalized.Compress, normalized.CompressionAlgo = output.Compress, output.CompressionAlgo
-	normalized.CompressionLevel = output.CompressionLevel
-	// EX-I4 POS：控制文件目录（--ctl-path）只允许 POS 格式携带；其他格式携带即失败关闭。
-	normalized.ControlFilePath = output.ControlFilePath
-	if normalized.Format == "POS" {
-		if strings.TrimSpace(normalized.ControlFilePath) == "" {
-			return normalizedExportDraft{}, errors.New("v6 pos format requires a control file path")
-		}
-		if len(normalized.ControlFilePath) > 4096 || strings.ContainsRune(normalized.ControlFilePath, 0) || strings.ContainsAny(normalized.ControlFilePath, "\r\n") {
-			return normalizedExportDraft{}, errors.New("v6 control file path is invalid")
-		}
-	} else if normalized.ControlFilePath != "" {
-		return normalizedExportDraft{}, errors.New("v6 control file path requires pos format")
-	}
-	// EX-I6：对象存储 Multipart 本地临时分块目录（--tmp-path）必须是安全的节点本地路径形态。
-	normalized.TmpPath = output.TmpPath
-	if normalized.TmpPath != "" {
-		if len(normalized.TmpPath) > 4096 || strings.ContainsRune(normalized.TmpPath, 0) || strings.ContainsAny(normalized.TmpPath, "\r\n") {
-			return normalizedExportDraft{}, errors.New("v6 tmp path is invalid")
-		}
-	}
-
-	performance := config.PerformanceConfig
-	// --retry 只能由 EX-I8 的失败任务恢复流程在验证 dump.ckpt 与原快照后派生；
-	// 新建草稿携带该开关必须失败关闭，不能把已知的工具失败推迟到执行阶段。
-	if performance.Retry {
-		return normalizedExportDraft{}, errors.New("v6 retry option requires the checkpoint recovery flow")
-	}
-	normalized.Thread, normalized.PageSize, normalized.ParallelMacro, normalized.FetchSize = performance.Thread, performance.PageSize, performance.ParallelMacro, performance.FetchSize
-	for _, value := range []*int{normalized.Thread, normalized.PageSize, normalized.ParallelMacro, normalized.FetchSize} {
-		if value != nil && *value < 1 {
-			return normalizedExportDraft{}, errors.New("v6 performance values must be positive")
-		}
-	}
-	if performance.JvmMemory != "" && !memSizePattern.MatchString(performance.JvmMemory) {
-		return normalizedExportDraft{}, errors.New("v6 jvm memory must match the official K/M/G/T form")
-	}
-	normalized.JvmMemory = performance.JvmMemory
-	// EX-I7 文件拆分（2026-08-10）：--block-size 显式传值按 MB/ROW 生效（2026-08-07 受控实测）；
-	// 值为正整数或正整数+MB/ROW 后缀，默认值 0/1024MB 的官方冲突只影响未显式设置场景，不阻断显式传值。
-	if performance.BlockSize != "" && !blockSizePattern.MatchString(performance.BlockSize) {
-		return normalizedExportDraft{}, errors.New("v6 block size must be a positive integer with optional MB/ROW suffix")
-	}
-	normalized.BlockSize = performance.BlockSize
-
-	filter := config.FilterConfig
-	// EX-I7 剩余参数第一批（2026-08-11 受控实测定版）：--where 条件筛选与 --snapshot 一致性快照已启用；
-	// 弱读和隐藏主键由领域资格规则校验；执行前还须固定探针验证副本、版本、表结构和权限。
-	normalized.WeakRead = filter.WeakRead != nil && *filter.WeakRead
-	normalized.Where = filter.Where
-	normalized.Snapshot = filter.Snapshot != nil && *filter.Snapshot
-	normalized.QuerySql = filter.QuerySql
-	normalized.QueryResultLimit = filter.QueryResultLimit
-	normalized.ExcludeVirtualColumns = filter.ExcludeVirtualColumns != nil && *filter.ExcludeVirtualColumns
-	normalized.FlashbackScn, normalized.FlashbackTimestamp = filter.FlashbackScn, filter.FlashbackTimestamp
-	normalized.Partition = filter.Partition
-	normalized.ExcludeDataTypes = append([]string(nil), filter.ExcludeDataTypes...)
-	normalized.EnableHiddenPk = filter.EnableHiddenPk != nil && *filter.EnableHiddenPk
-	// query-sql 是普通高级筛选，不是通用 SQL 执行入口；它仍须在服务端保持官方已确认的互斥约束。
-	if normalized.QuerySql != "" {
-		if len(normalized.QuerySql) > 64<<10 || strings.ContainsRune(normalized.QuerySql, '\x00') || strings.Contains(strings.ToLower(normalized.QuerySql), "file://") {
-			return normalizedExportDraft{}, errors.New("v6 query sql is invalid")
-		}
-		if normalized.FlashbackScn != nil || normalized.FlashbackTimestamp != "" {
-			return normalizedExportDraft{}, errors.New("v6 query sql conflicts with flashback options")
-		}
-		if normalized.Where != "" {
-			return normalizedExportDraft{}, errors.New("v6 query sql conflicts with where option")
-		}
-		if normalized.Partition != "" {
-			return normalizedExportDraft{}, errors.New("v6 query sql conflicts with partition option")
-		}
-	}
-	if normalized.ScopeKind == "QUERY_RESULT" {
-		if normalized.QueryResultLimit == nil {
-			return normalizedExportDraft{}, errors.New("v6 query result scope requires a row limit")
-		}
-		query, err := exportdomain.NormalizeResultQuery(normalized.QuerySql, *normalized.QueryResultLimit)
-		if err != nil {
-			return normalizedExportDraft{}, err
-		}
-		normalized.QuerySql = query
-		if normalized.Where != "" || normalized.Partition != "" || normalized.Snapshot || len(filter.IncludeColumnNames) != 0 || len(filter.ExcludeColumnNames) != 0 || len(filter.ExcludeDataTypes) != 0 || filter.ExcludeVirtualColumns != nil || filter.EnableHiddenPk != nil || filter.FlashbackScn != nil || filter.FlashbackTimestamp != "" || filter.WeakRead != nil {
-			return normalizedExportDraft{}, errors.New("v6 query result scope cannot carry object filters or consistency options")
-		}
-	} else if normalized.QueryResultLimit != nil {
-		return normalizedExportDraft{}, errors.New("v6 row limit requires query result scope")
-	}
-	if normalized.Where != "" && validateOptionText(normalized.Where, 64<<10) != nil {
-		return normalizedExportDraft{}, errors.New("v6 where option is invalid")
-	}
-	// OBDUMPER 4.3.5 的 --where 只允许与明确的 --table 范围搭配；
-	// --all 或视图范围携带时必须在生成命令前失败关闭。
-	if normalized.Where != "" && (normalized.ScopeKind != "SPECIFIED" || normalized.ObjectType != "TABLE") {
-		return normalizedExportDraft{}, errors.New("v6 where option requires specified table scope")
-	}
-	// EX-F072：--partition 分区筛选（2026-08-13 实测：HASH 分区表按分区导出生效）
-	// 只配合明确的表数据范围；分区名仅接受字母数字下划线，逗号分隔多个分区。
-	if normalized.Partition != "" {
-		if normalized.ContentKind == "DDL_ONLY" || normalized.ScopeKind != "SPECIFIED" || normalized.ObjectType != "TABLE" {
-			return normalizedExportDraft{}, errors.New("v6 partition option requires specified table data scope")
-		}
-		if len(normalized.Partition) > 4096 || len(strings.Split(normalized.Partition, ",")) > maxExportOptionEntries || !partitionPattern.MatchString(normalized.Partition) {
-			return normalizedExportDraft{}, errors.New("v6 partition option is invalid")
-		}
-	}
-	// EX-F075：--exclude-data-types 类型排除（2026-08-13 实测：decimal 列被排除生效），只配合数据内容。
-	if len(normalized.ExcludeDataTypes) > maxExportOptionEntries {
-		return normalizedExportDraft{}, errors.New("v6 exclude data types exceed the supported limit")
-	}
-	for _, dataType := range normalized.ExcludeDataTypes {
-		if dataType == "" || len(dataType) > 64 || !excludeDataTypePattern.MatchString(dataType) {
-			return normalizedExportDraft{}, errors.New("v6 exclude data type is invalid")
-		}
-	}
-	if len(normalized.ExcludeDataTypes) != 0 && normalized.ContentKind == "DDL_ONLY" {
-		return normalizedExportDraft{}, errors.New("v6 exclude data types require data content")
-	}
-	if normalized.FlashbackScn != nil && *normalized.FlashbackScn < 1 {
-		return normalizedExportDraft{}, errors.New("v6 flashback scn must be positive")
-	}
-	// --snapshot 与闪回参数的组合尚未完成受控实测；在确认前保持互斥，避免生成语义不明的一致性命令。
-	if normalized.Snapshot && (normalized.FlashbackScn != nil || normalized.FlashbackTimestamp != "") {
-		return normalizedExportDraft{}, errors.New("v6 snapshot conflicts with flashback options")
-	}
-	if normalized.FlashbackTimestamp != "" && validateOptionText(normalized.FlashbackTimestamp, 256) != nil {
-		return normalizedExportDraft{}, errors.New("v6 flashback timestamp is invalid")
-	}
-	normalized.IncludeColumns = append([]string(nil), filter.IncludeColumnNames...)
-	normalized.ExcludeColumns = append([]string(nil), filter.ExcludeColumnNames...)
-	if len(normalized.IncludeColumns) != 0 && len(normalized.ExcludeColumns) != 0 {
-		return normalizedExportDraft{}, errors.New("v6 include and exclude column names are mutually exclusive")
-	}
-	// 固定元数据协议拒绝重复列；草稿入口同步失败关闭，避免保存无法被探针验证的选择列表。
-	if !precheckcontract.ValidSelectionIdentifiers(normalized.IncludeColumns) || !precheckcontract.ValidSelectionIdentifiers(normalized.ExcludeColumns) {
-		return normalizedExportDraft{}, errors.New("v6 column selection identifiers are invalid")
-	}
-	for _, column := range append(append([]string(nil), normalized.IncludeColumns...), normalized.ExcludeColumns...) {
-		if err := validateExportObjectName(column); err != nil {
-			return normalizedExportDraft{}, errors.New("v6 column name is invalid")
-		}
-	}
-	ddl := config.DDLBehavior
-	// EX-I7 DDL 行为（2026-08-10）：--drop-object/--retain-schema 仅在 DDL 内容时活动并随 DDL 能力发射；
-	// --compact-schema（2026-08-11 受控实测定版：show create table 检索文本）同样仅限 DDL 内容；
-	// 附加定义信息与序列策略的对象资格由领域规则复验；sys 槽位只能从数据源事实派生。
-	normalized.SequencePolicy = ddl.SequencePolicy
-	normalized.AddExtraMessage = ddl.AddExtraMessage != nil && *ddl.AddExtraMessage
-	if (ddl.DropObject != nil && *ddl.DropObject) || (ddl.RetainSchema != nil && *ddl.RetainSchema) || ddl.CompactSchema != nil {
-		if normalized.ContentKind == "DATA_ONLY" {
-			return normalizedExportDraft{}, errors.New("v6 ddl behavior requires ddl content")
-		}
-		if ddl.CompactSchema != nil && *ddl.CompactSchema && normalized.ScopeKind == "SPECIFIED" && normalized.ObjectType != "TABLE" {
-			return normalizedExportDraft{}, errors.New("v6 compact schema requires table ddl scope")
-		}
-		normalized.DropObject = ddl.DropObject != nil && *ddl.DropObject
-		normalized.RetainSchema = ddl.RetainSchema != nil && *ddl.RetainSchema
-		normalized.CompactSchema = ddl.CompactSchema != nil && *ddl.CompactSchema
-		if ddl.CompactSchema != nil {
-			value := *ddl.CompactSchema
-			normalized.CompactSchemaValue = &value
-		}
-	}
-	// EX-I4：序列化选项按格式适用性校验；跨格式文本选项随 FORMAT_IN 激活，
-	// CSV/CUT 专属字段越界即失败关闭，防止命令生成器收到不可能的参数组合。
-	switch normalized.Format {
-	case "CSV":
-		if err := validateCsvOptions(config.DataFormat.CsvOptions); err != nil {
-			return normalizedExportDraft{}, err
-		}
-		if config.DataFormat.CsvOptions.ColumnSplitter != "" {
-			// --column-splitter 为 CUT 专属（POS 定版后仍保持），CSV 携带失败关闭。
-			return normalizedExportDraft{}, errors.New("v6 column splitter requires cut format")
-		}
-		normalized.CsvOptions = config.DataFormat.CsvOptions
-		if config.DataFormat.CutOptions != (store.CutOptions{}) {
-			return normalizedExportDraft{}, errors.New("v6 cut options require cut format")
-		}
-	case "CUT":
-		csv := config.DataFormat.CsvOptions
-		if csv.SkipHeader || csv.ColumnSeparator != "" || csv.ColumnQuote != "" || csv.ColumnQuoteMode != "" {
-			return normalizedExportDraft{}, errors.New("v6 csv-only options require csv format")
-		}
-		if err := validateSharedTextOptions(csv); err != nil {
-			return normalizedExportDraft{}, err
-		}
-		normalized.CsvOptions = csv
-		normalized.CutOptions = config.DataFormat.CutOptions
-	case "SQL":
-		csv := config.DataFormat.CsvOptions
-		if csv.SkipHeader || csv.ColumnSeparator != "" || csv.ColumnQuote != "" || csv.ColumnQuoteMode != "" || csv.EscapeCharacter != "" || csv.NullString != "" || csv.WithTrim || csv.ColumnSplitter != "" {
-			return normalizedExportDraft{}, errors.New("v6 csv-only options require csv format")
-		}
-		if err := validateSharedTextOptions(csv); err != nil {
-			return normalizedExportDraft{}, err
-		}
-		normalized.CsvOptions = csv
-		if config.DataFormat.CutOptions != (store.CutOptions{}) {
-			return normalizedExportDraft{}, errors.New("v6 cut options require cut format")
-		}
-	case "POS":
-		// EX-I4 POS 定版（2026-08-07 实测）：POS 首版只启用 --pos 与 --ctl-path；
-		// 共享文本序列化参数对 POS 的适用性未取证，任何 csvOptions/cutOptions 越界即失败关闭。
-		if config.DataFormat.CsvOptions != (store.CsvOptions{}) || config.DataFormat.CutOptions != (store.CutOptions{}) {
-			return normalizedExportDraft{}, errors.New("v6 serialization options require csv or cut format")
-		}
-	case "PARQUET", "ORC", "AVRO":
-		// EX-I5 结构化格式：官方格式表只列文件编码与闪回等读取层参数；
-		// 允许文件编码随 FORMAT_IN 活动，其余序列化选项越界失败关闭；
-		// 压缩仅支持可读格式（CSV/CUT/POS/SQL），结构化格式携带压缩即失败关闭。
-		csv := config.DataFormat.CsvOptions
-		if csv.SkipHeader || csv.ColumnSeparator != "" || csv.ColumnQuote != "" || csv.ColumnQuoteMode != "" || csv.EscapeCharacter != "" || csv.LineSeparator != "" || csv.NullString != "" || csv.WithTrim || csv.ColumnSplitter != "" {
-			return normalizedExportDraft{}, errors.New("v6 serialization options require csv or cut format")
-		}
-		if err := validateOptionText(csv.FileEncoding, 256); err != nil {
-			return normalizedExportDraft{}, errors.New("v6 file encoding is invalid")
-		}
-		normalized.CsvOptions = csv
-		if config.DataFormat.CutOptions != (store.CutOptions{}) {
-			return normalizedExportDraft{}, errors.New("v6 cut options require cut format")
-		}
-		if normalized.Compress || normalized.CompressionAlgo != "" {
-			return normalizedExportDraft{}, errors.New("v6 compression requires a readable format")
-		}
-	default:
-		// DDL_ONLY 无数据格式：任何序列化选项都失败关闭。
-		if config.DataFormat.CsvOptions != (store.CsvOptions{}) || config.DataFormat.CutOptions != (store.CutOptions{}) {
-			return normalizedExportDraft{}, errors.New("v6 serialization options require a data format")
-		}
-	}
-	normalized.FilePath, normalized.LogPath, normalized.SkipCheckDir = output.FilePath, output.LogPath, output.SkipCheckDir
-	normalized.TimestampFormats = config.DataFormat.TimestampFormats
-	if err := exportdomain.ValidateExpertParameters(normalized); err != nil {
-		return normalizedExportDraft{}, err
-	}
-	return normalized, nil
-}
-
-// validateSharedTextOptions 校验 CUT/SQL 与 CSV 共享的文本序列化选项：
-// 文本长度受限且不含控制字符，转义字符限单字符，列分隔字符串限 CUT 且长度受限。
-func validateSharedTextOptions(csv store.CsvOptions) error {
-	for _, option := range []struct {
-		name  string
-		value string
-	}{
-		{"--line-separator", csv.LineSeparator},
-		{"--null-string", csv.NullString},
-		{"--file-encoding", csv.FileEncoding},
-		{"--column-splitter", csv.ColumnSplitter},
-	} {
-		if err := validateOptionText(option.value, 256); err != nil {
-			return fmt.Errorf("v6 %s is invalid", option.name)
-		}
-	}
-	if csv.EscapeCharacter != "" && (len(csv.EscapeCharacter) != 1 || strings.ContainsAny(csv.EscapeCharacter, "\x00\r\n")) {
-		return errors.New("v6 escape character must be a single character")
-	}
-	return nil
-}
-
-// csvQuoteModeValues 是官方 CSV 包围模式的固定枚举。
-var csvQuoteModeValues = []string{"all", "all_not_null", "minimal", "non_numeric", "none"}
-
-// compressionAlgoValues 是官方压缩算法的固定枚举。
-var compressionAlgoValues = []string{"zstd", "zlib", "gzip", "snappy"}
-
-// memSizePattern 匹配官方 JVM 内存表达：数字加可选 K/M/G/T 后缀。
-var memSizePattern = regexp.MustCompile(`^[1-9][0-9]*[KMGTP]?$`)
-
-// blockSizePattern 匹配官方 --block-size 表达：正整数（MB）或正整数+MB/ROW 后缀；
-// 不支持 1GB/1M 等格式（2026-08-07 受控实测确认）。
-var blockSizePattern = regexp.MustCompile(`^[1-9][0-9]*(MB|ROW)?$`)
-
-// partitionPattern 匹配 EX-F072 --partition 分区名表达：字母数字下划线的分区名，逗号分隔多个分区
-// （2026-08-13 受控实测：HASH 分区表 p0 与 p0,p2 均生效）。
-var partitionPattern = regexp.MustCompile(`^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$`)
-
-// excludeDataTypePattern 匹配 EX-F075 --exclude-data-types 已取证的类型名形态：仅字母数字下划线
-// （2026-08-13 受控实测：decimal 列被排除生效）。
-var excludeDataTypePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-
-// timestampFormatPattern 只接受可见 ASCII 时间格式字符和普通空格。
-// 制表符与 CR/LF 必须在控制面失败关闭，避免草稿通过后才被 Agent 的 argv 边界拒绝。
-var timestampFormatPattern = regexp.MustCompile(`^[A-Za-z0-9 \-/:.'TZ]+$`)
-
-// validateOptionText 校验选项文本：非空时长度受限且不含控制字符。
-func validateOptionText(value string, maxLength int) error {
-	if value == "" {
-		return nil
-	}
-	if len(value) > maxLength || strings.ContainsAny(value, "\x00\r\n") || value != strings.TrimSpace(value) {
-		return errors.New("option text is invalid")
-	}
-	return nil
-}
-
-// containsString 判断字符串切片是否包含目标值。
-func containsString(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
-// validateCsvOptions 校验 CSV 序列化选项的枚举与边界；4.3.5 的字段分隔符、包围符和转义符均仅支持单字符。
-func validateCsvOptions(options store.CsvOptions) error {
-	for _, option := range []struct {
-		name  string
-		value string
-	}{
-		{"--column-separator", options.ColumnSeparator},
-		{"--column-quote", options.ColumnQuote},
-		{"--line-separator", options.LineSeparator},
-		{"--null-string", options.NullString},
-		{"--file-encoding", options.FileEncoding},
-	} {
-		if err := validateOptionText(option.value, 256); err != nil {
-			return fmt.Errorf("v6 %s is invalid", option.name)
-		}
-	}
-	if options.ColumnQuoteMode != "" && !containsString(csvQuoteModeValues, options.ColumnQuoteMode) {
-		return errors.New("v6 column quote mode is unsupported")
-	}
-	// 官方 CSV NONE 模式没有包围符保护，必须显式指定转义字符才能构造有效序列化器。
-	if options.ColumnQuoteMode == "none" && options.EscapeCharacter == "" {
-		return errors.New("v6 csv none quote mode requires an escape character")
-	}
-	if (options.ColumnSeparator != "" && utf8.RuneCountInString(options.ColumnSeparator) != 1) || (options.ColumnQuote != "" && utf8.RuneCountInString(options.ColumnQuote) != 1) {
-		return errors.New("v6 csv column separator and quote must be a single character")
-	}
-	if options.EscapeCharacter != "" && (len(options.EscapeCharacter) != 1 || strings.ContainsAny(options.EscapeCharacter, "\x00\r\n")) {
-		return errors.New("v6 escape character must be a single character")
-	}
-	return nil
-}
-
-// draftNormalized 按草稿 config_version 重建归一化生成输入。
-// v5 草稿按扁平结构解析，v6 标准文档必须含完整扁平投影键，缺失或不匹配即失败关闭。
-func draftNormalized(draft store.ExportDraft) (normalizedExportDraft, error) {
-	if draft.CapabilityVersion == store.ExportEditingCapabilityVersion {
-		return normalizedExportDraft{}, errors.New("导出草稿尚未完成配置")
-	}
-	switch draft.ConfigVersion {
-	case "v5":
-		var request exportDraftWriteRequest
-		if err := json.Unmarshal([]byte(draft.ConfigJSON), &request); err != nil || request.Config != nil {
-			return normalizedExportDraft{}, errors.New("v5 draft configuration is unreadable")
-		}
-		return normalizedExportDraft{
-			DataSourceID: request.DataSourceID, NodeID: request.NodeID,
-			Database: request.Database, ScopeKind: "SPECIFIED", ObjectType: "TABLE", Objects: []string{request.Table},
-			ContentKind: "DATA_ONLY", Format: request.Format,
-			FilePath: request.FilePath, LogPath: request.LogPath, SkipCheckDir: request.SkipCheckDir,
-		}, nil
-	case "v6":
-		var stored storedDraftConfigV6
-		if err := json.Unmarshal([]byte(draft.ConfigJSON), &stored); err != nil ||
-			stored.ConfigVersion != "v6" || stored.DataSourceID != draft.DataSourceID || stored.NodeID != draft.NodeID || stored.Config == nil {
-			return normalizedExportDraft{}, errors.New("v6 draft configuration is unreadable")
-		}
-		// 嵌套泛化配置必须重新通过能力矩阵校验，并与扁平投影键逐项一致；
-		// 数据损坏或语义冲突时失败关闭，不得只按扁平字段执行却冻结矛盾的 v2 快照。
-		nested, err := normalizeExportConfigV6(stored.Config, draft.DataSourceID, draft.NodeID)
-		if err != nil {
-			return normalizedExportDraft{}, errors.New("v6 draft nested configuration is inconsistent")
-		}
-		if stored.Database != nested.Database || stored.ScopeKind != nested.ScopeKind ||
-			stored.Table != strings.Join(nested.Objects, ",") || stored.ContentKind != nested.ContentKind ||
-			stored.Format != draftDisplayFormat(nested.ContentKind, nested.Format) ||
-			stored.FilePath != nested.FilePath || stored.LogPath != nested.LogPath || stored.SkipCheckDir != nested.SkipCheckDir {
-			return normalizedExportDraft{}, errors.New("v6 draft flat projection is inconsistent")
-		}
-		return nested, nil
-	default:
-		return normalizedExportDraft{}, errors.New("draft config version is unsupported")
-	}
-}
-
-// buildDraftPersistence 按版本生成持久化 config_json 与结构化列。
-// v5 输出与首条切片字节级一致；v6 输出标准文档并序列化子配置。
-func buildDraftPersistence(request exportDraftWriteRequest, normalized normalizedExportDraft) (string, string, draftStructuredColumns, error) {
-	if request.ConfigVersion == "v6" {
-		stored := storedDraftConfigV6{
-			ConfigVersion: "v6", DataSourceID: request.DataSourceID, NodeID: request.NodeID,
-			Database: normalized.Database, ScopeKind: normalized.ScopeKind,
-			Table: strings.Join(normalized.Objects, ","), ContentKind: normalized.ContentKind,
-			Format:   draftDisplayFormat(normalized.ContentKind, normalized.Format),
-			FilePath: normalized.FilePath, LogPath: normalized.LogPath, SkipCheckDir: normalized.SkipCheckDir,
-			Config: request.Config,
-		}
-		raw, err := json.Marshal(stored)
-		if err != nil {
-			return "", "", draftStructuredColumns{}, err
-		}
-		structured, err := marshalDraftStructuredColumns(request.Config)
-		if err != nil {
-			return "", "", draftStructuredColumns{}, err
-		}
-		return "v6", string(raw), structured, nil
-	}
-	raw, err := json.Marshal(exportDraftV5Config{
-		DataSourceID: request.DataSourceID, NodeID: request.NodeID,
-		Database: request.Database, Table: request.Table, Format: request.Format,
-		FilePath: request.FilePath, LogPath: request.LogPath, SkipCheckDir: request.SkipCheckDir,
-	})
-	if err != nil {
-		return "", "", draftStructuredColumns{}, err
-	}
-	return "v5", string(raw), draftStructuredColumns{}, nil
-}
-
-// marshalDraftStructuredColumns 将 v6 泛化配置的七个子结构分别序列化为结构化列值。
-func marshalDraftStructuredColumns(config *store.ExportConfig) (draftStructuredColumns, error) {
-	var columns draftStructuredColumns
-	pairs := []struct {
-		target *string
-		value  any
-	}{
-		{&columns.ObjectScopeJSON, config.ObjectScope},
-		{&columns.ContentSelectionJSON, config.ContentSelection},
-		{&columns.DataFormatJSON, config.DataFormat},
-		{&columns.OutputConfigJSON, config.OutputConfig},
-		{&columns.PerformanceConfigJSON, config.PerformanceConfig},
-		{&columns.FilterConfigJSON, config.FilterConfig},
-		{&columns.DDLBehaviorJSON, config.DDLBehavior},
-	}
-	for _, pair := range pairs {
-		raw, err := json.Marshal(pair.value)
-		if err != nil {
-			return draftStructuredColumns{}, err
-		}
-		*pair.target = string(raw)
-	}
-	return columns, nil
-}
-
 // createDataSource 从不渲染或持久化密码本身。
 // 幂等摘要只记录是否提供过密码，避免保留由密码派生的哈希。
 func (s *Server) createDataSource(w http.ResponseWriter, r *http.Request, principal identity.Principal) {
@@ -2059,7 +1115,7 @@ func (s *Server) createDataSource(w http.ResponseWriter, r *http.Request, princi
 		err = errors.New("generate identifier")
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "IDENTIFIER_UNAVAILABLE", "服务暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "IDENTIFIER_UNAVAILABLE", "服务暂时不可用", true, err)
 		return
 	}
 	// 可选的 sys 凭据加密（AAD 绑定 dataSourceID，与解密时一致）。
@@ -2073,7 +1129,7 @@ func (s *Server) createDataSource(w http.ResponseWriter, r *http.Request, princi
 		}
 		encrypted, encryptErr := s.encryptor.Encrypt(s.keyID, credential.Reference{CredentialID: sysCredentialID, Revision: 1, SecretType: credential.SysPassword, DataSourceID: dataSourceID}, sysPassword)
 		if encryptErr != nil {
-			writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true, encryptErr)
 			return
 		}
 		defer credential.Zero(encrypted.Nonce)
@@ -2082,7 +1138,7 @@ func (s *Server) createDataSource(w http.ResponseWriter, r *http.Request, princi
 	}
 	envelope, err := s.encryptor.Encrypt(s.keyID, credential.Reference{CredentialID: credentialID, Revision: 1, SecretType: credential.DatabasePassword, DataSourceID: dataSourceID}, password)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true, err)
 		return
 	}
 	defer credential.Zero(envelope.Nonce)
@@ -2142,7 +1198,7 @@ func (s *Server) updateDataSource(w http.ResponseWriter, r *http.Request, princi
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DATA_SOURCE_QUERY_UNAVAILABLE", "数据源暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DATA_SOURCE_QUERY_UNAVAILABLE", "数据源暂时不可用", true, err)
 		return
 	}
 	var request dataSourceUpdateRequest
@@ -2192,12 +1248,12 @@ func (s *Server) updateDataSource(w http.ResponseWriter, r *http.Request, princi
 			return
 		}
 		if refErr != nil {
-			writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_REFERENCE_UNAVAILABLE", "凭据引用暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_REFERENCE_UNAVAILABLE", "凭据引用暂时不可用", true, refErr)
 			return
 		}
 		envelope, encryptErr := s.encryptor.Encrypt(s.keyID, credential.Reference{CredentialID: reference.CredentialID, Revision: reference.Revision + 1, SecretType: credential.DatabasePassword, DataSourceID: dataSourceID}, password)
 		if encryptErr != nil {
-			writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true, encryptErr)
 			return
 		}
 		defer credential.Zero(envelope.Nonce)
@@ -2232,7 +1288,7 @@ func (s *Server) updateDataSource(w http.ResponseWriter, r *http.Request, princi
 			}
 			sysEnvelope, encryptErr := s.encryptor.Encrypt(s.keyID, credential.Reference{CredentialID: sysCredentialID, Revision: current.SysCredentialRevision + 1, SecretType: credential.SysPassword, DataSourceID: dataSourceID}, sysPassword)
 			if encryptErr != nil {
-				writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true)
+				writeDependencyError(w, http.StatusServiceUnavailable, "CREDENTIAL_ENCRYPTION_UNAVAILABLE", "凭据安全上下文不可用", true, encryptErr)
 				return
 			}
 			defer credential.Zero(sysEnvelope.Nonce)
@@ -2336,696 +1392,13 @@ func dataSourceMergeFieldErrors(err error) []fieldErrorResponse {
 	return []fieldErrorResponse{{Field: "sysPassword", Code: "SYS_CREDENTIAL_REQUIRED_PAIR", Message: "sys 账号与密码必须同时提供或同时留空"}}
 }
 
-// parseExportDraftAction 仅识别固定草稿资源和已登记的命令预览动作。
-func parseExportDraftAction(path string) (string, string, bool) {
-	const prefix = "/api/v1/export-drafts/"
-	if !strings.HasPrefix(path, prefix) {
-		return "", "", false
-	}
-	value := strings.TrimPrefix(path, prefix)
-	for suffix, action := range map[string]string{":preview-command": "preview-command", ":precheck": "precheck", ":submit": "submit"} {
-		if strings.HasSuffix(value, suffix) {
-			id := strings.TrimSuffix(value, suffix)
-			return id, action, id != "" && !strings.Contains(id, "/")
-		}
-	}
-	return value, "", value != "" && !strings.Contains(value, "/")
-}
-
-// createExportDraft 按阶段路由保存；完整配置必须经唯一命令生成器，编辑输入不获取执行资格。
-func (s *Server) createExportDraft(w http.ResponseWriter, r *http.Request, principal identity.Principal) {
-	if s.drafts == nil || s.dataSource == nil || s.authorizer == nil || s.csrf == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置导出草稿依赖", false)
-		return
-	}
-	if err := s.csrf.ValidateCSRF(r); err != nil {
-		writeError(w, http.StatusUnauthorized, "CSRF_VALIDATION_FAILED", "请求安全校验失败", false)
-		return
-	}
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if len(key) < 16 || len(key) > 200 {
-		writeError(w, http.StatusBadRequest, "IDEMPOTENCY_KEY_INVALID", "幂等键格式无效", false)
-		return
-	}
-	request, ok := decodeExportDraftRequest(w, r)
-	if !ok {
-		return
-	}
-	if identity.Can(r.Context(), s.authorizer, principal, identity.ScopeDataSourceUse, request.DataSourceID) != nil || (request.NodeID != "" || request.DraftState != "EDITING") && identity.Can(r.Context(), s.authorizer, principal, identity.ScopeNodeUse, request.NodeID) != nil {
-		notFound(w, r)
-		return
-	}
-	if err := validateDraftVersionRouting(request); err != nil {
-		writeError(w, http.StatusBadRequest, "REQUEST_INVALID", "请求字段无效", false)
-		return
-	}
-	if request.DraftState == "EDITING" {
-		s.saveEditingExportDraft(w, r, principal, request, nil, 0)
-		return
-	}
-	if s.nodes == nil || s.credentials == nil || s.generator == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置导出执行依赖", false)
-		return
-	}
-	normalized, err := normalizeExportDraftRequest(request)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	preview, source, node, err := s.generateExportDraft(r.Context(), normalized, "")
-	if errors.Is(err, store.ErrDataSourceNotFound) {
-		notFound(w, r)
-		return
-	}
-	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	configVersion, configJSON, structured, err := buildDraftPersistence(request, normalized)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	draftID := newOpaqueID()
-	if draftID == "" {
-		writeError(w, http.StatusServiceUnavailable, "IDENTIFIER_UNAVAILABLE", "服务暂时不可用", true)
-		return
-	}
-	now := time.Now().UTC()
-	result, err := s.drafts.CreateExportDraft(r.Context(), store.ExportDraftCreate{ExportDraft: store.ExportDraft{
-		DraftID: draftID, OwnerSubjectID: principal.ID, DataSourceID: source.DataSourceID, NodeID: node.NodeID, ToolVersion: preview.ToolVersion,
-		MetadataVersion: preview.MetadataVersion, CapabilityVersion: preview.CapabilityVersion,
-		ConfigVersion: configVersion, ConfigJSON: configJSON, ConfigFingerprint: preview.ConfigFingerprint,
-		ObjectScopeJSON: structured.ObjectScopeJSON, ContentSelectionJSON: structured.ContentSelectionJSON,
-		DataFormatJSON: structured.DataFormatJSON, OutputConfigJSON: structured.OutputConfigJSON,
-		PerformanceConfigJSON: structured.PerformanceConfigJSON, FilterConfigJSON: structured.FilterConfigJSON,
-		DDLBehaviorJSON:  structured.DDLBehaviorJSON,
-		InvalidationJSON: `{}`, CreatedAt: now, UpdatedAt: now,
-	}, RequestID: requestID(w), IdempotencyKey: key, RequestDigest: exportDraftDigest(configJSON)})
-	if errors.Is(err, store.ErrIdempotencyConflict) {
-		writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"requestId": requestID(w), "id": result.DraftID, "replayed": result.Replayed})
-}
-
-// getExportDraft 仅允许草稿所有者读取，避免新增未确认的草稿共享规则。
-func (s *Server) getExportDraft(w http.ResponseWriter, r *http.Request, principal identity.Principal, draftID string) {
-	draft, ok := s.loadOwnedDraft(w, r, principal, draftID)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "item": draftResponse(draft)})
-}
-
-// updateExportDraft 用乐观锁替换配置；编辑草稿补齐后重新生成执行指纹，已完成绑定仍不可更改。
-func (s *Server) updateExportDraft(w http.ResponseWriter, r *http.Request, principal identity.Principal, draftID string) {
-	if s.csrf == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置草稿更新依赖", false)
-		return
-	}
-	if err := s.csrf.ValidateCSRF(r); err != nil {
-		writeError(w, http.StatusUnauthorized, "CSRF_VALIDATION_FAILED", "请求安全校验失败", false)
-		return
-	}
-	expected, ok := parseIfMatchRevision(r.Header.Get("If-Match"))
-	if !ok {
-		writeError(w, http.StatusBadRequest, "REVISION_REQUIRED", "需要有效的草稿版本号", false)
-		return
-	}
-	draft, ok := s.loadOwnedDraft(w, r, principal, draftID)
-	if !ok {
-		return
-	}
-	request, ok := decodeExportDraftRequest(w, r)
-	if !ok {
-		return
-	}
-	rebindEditing := draft.CapabilityVersion == store.ExportEditingCapabilityVersion && draft.SourceTaskID == ""
-	if !rebindEditing && (request.DataSourceID != draft.DataSourceID || request.NodeID != draft.NodeID) {
-		writeError(w, http.StatusUnprocessableEntity, "DRAFT_BINDING_IMMUTABLE", "首条切片草稿不能通过更新更换数据源或执行节点", false)
-		return
-	}
-	if err := validateDraftVersionRouting(request); err != nil {
-		writeError(w, http.StatusBadRequest, "REQUEST_INVALID", "请求字段无效", false)
-		return
-	}
-	if s.authorizer == nil || identity.Can(r.Context(), s.authorizer, principal, identity.ScopeDataSourceUse, request.DataSourceID) != nil ||
-		(request.NodeID != "" || request.DraftState != "EDITING") && identity.Can(r.Context(), s.authorizer, principal, identity.ScopeNodeUse, request.NodeID) != nil {
-		notFound(w, r)
-		return
-	}
-	if request.DraftState == "EDITING" {
-		s.saveEditingExportDraft(w, r, principal, request, &draft, expected)
-		return
-	}
-	if s.dataSource == nil || s.nodes == nil || s.credentials == nil || s.generator == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置完整导出依赖", false)
-		return
-	}
-	normalized, err := normalizeExportDraftRequest(request)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	metadataVersion := draft.MetadataVersion
-	if rebindEditing {
-		metadataVersion = ""
-	}
-	// 写入新修订时重新选择结构语法；只读预览和冻结任务继续使用保存版本。
-	if normalized.CompactSchemaValue != nil || normalized.RetainSchema {
-		metadataVersion = ""
-	}
-	if normalized.NeedsExpertMetadata() {
-		if normalized.CompactSchemaValue == nil && !normalized.RetainSchema {
-			metadataVersion = exportMetadataExpertParameters
-		}
-	} else if normalized.TimestampFormats != (store.TimestampFormatConfig{}) {
-		if source, sourceErr := s.dataSource.GetDataSourceSummary(r.Context(), normalized.DataSourceID); sourceErr == nil && source.CompatibilityMode == "ORACLE" {
-			metadataVersion = exportMetadataExpertParameters
-		}
-	}
-	if normalized.NeedsOracleObjectMetadata() {
-		metadataVersion = exportMetadataOracleObjects
-	}
-	preview, _, _, err := s.generateExportDraft(r.Context(), normalized, metadataVersion)
-	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	configVersion, configJSON, structured, err := buildDraftPersistence(request, normalized)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	newRevision, err := s.drafts.UpdateDraft(r.Context(), store.DraftUpdate{
-		DraftID: draftID, ExpectedRevision: expected, ConfigJSON: configJSON, ConfigFingerprint: preview.ConfigFingerprint, InvalidationJSON: `{}`, UpdatedAt: time.Now().UTC(),
-		RebindEditing: rebindEditing, DataSourceID: request.DataSourceID, NodeID: request.NodeID,
-		ActorSubjectID: principal.ID, RequestID: requestID(w),
-		ConfigVersion:   configVersion,
-		MetadataVersion: preview.MetadataVersion, CapabilityVersion: preview.CapabilityVersion,
-		ObjectScopeJSON: structured.ObjectScopeJSON, ContentSelectionJSON: structured.ContentSelectionJSON,
-		DataFormatJSON: structured.DataFormatJSON, OutputConfigJSON: structured.OutputConfigJSON,
-		PerformanceConfigJSON: structured.PerformanceConfigJSON, FilterConfigJSON: structured.FilterConfigJSON,
-		DDLBehaviorJSON: structured.DDLBehaviorJSON,
-	})
-	if errors.Is(err, store.ErrRevisionConflict) {
-		writeError(w, http.StatusPreconditionFailed, "DRAFT_REVISION_CONFLICT", "草稿已发生变化，请刷新后重试", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	draft.Revision, draft.ConfigJSON, draft.ConfigFingerprint, draft.ConfigVersion = newRevision, configJSON, preview.ConfigFingerprint, configVersion
-	draft.DataSourceID, draft.NodeID = request.DataSourceID, request.NodeID
-	draft.MetadataVersion, draft.CapabilityVersion = preview.MetadataVersion, preview.CapabilityVersion
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "item": draftResponse(draft)})
-}
-
-// previewExportDraft 只重算脱敏命令，不解析凭据或创建任何执行任务。
-func (s *Server) previewExportDraft(w http.ResponseWriter, r *http.Request, principal identity.Principal, draftID string) {
-	if s.csrf == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置命令预览依赖", false)
-		return
-	}
-	if err := s.csrf.ValidateCSRF(r); err != nil {
-		writeError(w, http.StatusUnauthorized, "CSRF_VALIDATION_FAILED", "请求安全校验失败", false)
-		return
-	}
-	expected, ok := parseIfMatchRevision(r.Header.Get("If-Match"))
-	if !ok {
-		writeError(w, http.StatusBadRequest, "REVISION_REQUIRED", "需要有效的草稿版本号", false)
-		return
-	}
-	draft, ok := s.loadOwnedDraft(w, r, principal, draftID)
-	if !ok {
-		return
-	}
-	if draft.Revision != expected {
-		writeError(w, http.StatusPreconditionFailed, "DRAFT_REVISION_CONFLICT", "草稿已发生变化，请刷新后重试", false)
-		return
-	}
-	if rejectEditingExportDraft(w, draft) {
-		return
-	}
-	normalized, err := draftNormalized(draft)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DRAFT_CONFIGURATION_UNAVAILABLE", "草稿配置暂时不可用", true)
-		return
-	}
-	preview, _, _, err := s.generateExportDraft(r.Context(), normalized, draft.MetadataVersion)
-	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	response := map[string]any{"requestId": requestID(w), "command": preview.RedactedCommand, "argvTemplate": browserPreviewArgv(preview.ArgvTemplate), "configFingerprint": preview.ConfigFingerprint, "tokenEvidence": preview.TokenEvidence, "secretSourceSummary": preview.SecretSourceSummary}
-	writeJSON(w, http.StatusOK, response)
-}
-
-// createExportPrecheck 固定当前草稿与凭据版本，之后的 Agent 只能领取该绑定。
-// 有效期来自部署依赖，而不是由浏览器、Agent 或请求体提供。
-func (s *Server) createExportPrecheck(w http.ResponseWriter, r *http.Request, principal identity.Principal, draftID string) {
-	if s.prechecks == nil || s.csrf == nil || s.precheckTTL <= 0 || (s.agentPrechecks == nil && s.coordinator == nil) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置预检查依赖", false)
-		return
-	}
-	if err := s.csrf.ValidateCSRF(r); err != nil {
-		writeError(w, http.StatusUnauthorized, "CSRF_VALIDATION_FAILED", "请求安全校验失败", false)
-		return
-	}
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if len(key) < 16 || len(key) > 200 {
-		writeError(w, http.StatusBadRequest, "IDEMPOTENCY_KEY_INVALID", "幂等键格式无效", false)
-		return
-	}
-	expected, ok := parseIfMatchRevision(r.Header.Get("If-Match"))
-	if !ok {
-		writeError(w, http.StatusBadRequest, "REVISION_REQUIRED", "需要有效的草稿版本号", false)
-		return
-	}
-	draft, ok := s.loadOwnedDraft(w, r, principal, draftID)
-	if !ok {
-		return
-	}
-	if draft.Revision != expected {
-		writeError(w, http.StatusPreconditionFailed, "DRAFT_REVISION_CONFLICT", "草稿已发生变化，请刷新后重试", false)
-		return
-	}
-	if rejectEditingExportDraft(w, draft) {
-		return
-	}
-	normalized, err := draftNormalized(draft)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DRAFT_CONFIGURATION_UNAVAILABLE", "草稿配置暂时不可用", true)
-		return
-	}
-	preview, _, node, err := s.generateExportDraft(r.Context(), normalized, draft.MetadataVersion)
-	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "导出草稿不符合首条切片要求", false)
-		return
-	}
-	// EX-V1：对象存储草稿在预检查创建时冻结已验证的存储凭据引用。
-	// 未绑定凭据的对象存储输出仍可走受控连通性检查，但 STORAGE_AUTH 保持失败关闭。
-	var storageCredentialID string
-	var storageCredentialRevision int64
-	if normalized.StorageCredential != nil {
-		if s.storageCredentials == nil {
-			writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置对象存储凭据", false)
-			return
-		}
-		reference, err := s.storageCredentials.GetStorageCredentialReference(r.Context(), normalized.StorageCredential.StorageCredentialID)
-		if err != nil {
-			if errors.Is(err, store.ErrStorageCredentialNotFound) {
-				notFound(w, r)
-				return
-			}
-			writeError(w, http.StatusServiceUnavailable, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true)
-			return
-		}
-		if reference.OwnerSubjectID != principal.ID {
-			notFound(w, r)
-			return
-		}
-		if reference.Provider != normalized.OutputKind {
-			writeError(w, http.StatusUnprocessableEntity, "STORAGE_CREDENTIAL_PROVIDER_MISMATCH", "存储凭据提供方与输出类型不一致", false)
-			return
-		}
-		if reference.Revision != normalized.StorageCredential.Revision {
-			writeError(w, http.StatusUnprocessableEntity, "STORAGE_CREDENTIAL_REVISION_STALE", "存储凭据已轮换，请重新保存草稿", false)
-			return
-		}
-		storageCredentialID, storageCredentialRevision = reference.StorageCredentialID, reference.Revision
-	}
-	// EX-I6（2026-08-14）：对象存储草稿允许发起预检查。存储层检查（网络可达性/凭据有效性）
-	// 由 Agent 按受控上下文执行；未授权探测默认 UNKNOWN，提交门禁按结果失败关闭。
-	credentialReference, err := s.credentials.GetDataSourceCredentialReference(r.Context(), draft.DataSourceID)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "CREDENTIAL_REFERENCE_UNAVAILABLE", "凭据引用暂时不可用", true)
-		return
-	}
-	precheckID := newOpaqueID()
-	if precheckID == "" {
-		writeError(w, http.StatusServiceUnavailable, "IDENTIFIER_UNAVAILABLE", "服务暂时不可用", true)
-		return
-	}
-	now := time.Now().UTC()
-	if s.agentPrechecks == nil {
-		// 旧合成协议仍由内存协调器持有租约；正式受认证路径由 SQLite 事务冻结事实。
-		if node.FactsRevision < 1 || s.coordinator.SchedulePrecheck(agentstate.PrecheckBinding{PrecheckID: precheckID, NodeID: draft.NodeID, DraftRevision: draft.Revision, ConfigFingerprint: preview.ConfigFingerprint, CredentialRevision: credentialReference.Revision, NodeFactsVersion: node.FactsRevision}) != nil {
-			writeError(w, http.StatusServiceUnavailable, "PRECHECK_SCHEDULING_UNAVAILABLE", "预检查暂时无法排队", true)
-			return
-		}
-	}
-	result, err := s.prechecks.CreatePrecheck(r.Context(), store.PrecheckCreate{PrecheckRun: store.PrecheckRun{
-		PrecheckID: precheckID, DraftID: draft.DraftID, DraftRevision: draft.Revision, ConfigFingerprint: preview.ConfigFingerprint,
-		DataSourceID: draft.DataSourceID, CredentialID: credentialReference.CredentialID, CredentialRevision: credentialReference.Revision,
-		NodeID: draft.NodeID, CreatedAt: now, ValidUntil: now.Add(s.precheckTTL),
-		StorageCredentialID: storageCredentialID, StorageCredentialRevision: storageCredentialRevision,
-		SysCredentialID: commandSysReference(preview).CredentialID, SysCredentialRevision: commandSysReference(preview).Revision,
-	}, CreatorSubjectID: principal.ID, RequestID: requestID(w), IdempotencyKey: key, RequestDigest: precheckDigest(draft, preview.ConfigFingerprint)})
-	if errors.Is(err, store.ErrIdempotencyConflict) {
-		writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", false)
-		return
-	}
-	if errors.Is(err, store.ErrPrecheckInvalid) {
-		writeError(w, http.StatusUnprocessableEntity, "PRECHECK_BINDING_INVALID", "预检查绑定已失效，请刷新草稿后重试", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_CREATE_UNAVAILABLE", "预检查暂时不可用", true)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"requestId": requestID(w), "id": result.PrecheckID, "replayed": result.Replayed})
-}
-
-// getExportPrecheck 通过预检查关联的草稿所有者控制可见性。
-func (s *Server) getExportPrecheck(w http.ResponseWriter, r *http.Request, principal identity.Principal, precheckID string) {
-	if s.prechecks == nil || s.drafts == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置预检查依赖", false)
-		return
-	}
-	run, err := s.prechecks.GetPrecheckRun(r.Context(), precheckID)
-	if errors.Is(err, store.ErrDataSourceNotFound) {
-		notFound(w, r)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_QUERY_UNAVAILABLE", "预检查暂时不可用", true)
-		return
-	}
-	draft, err := s.drafts.GetExportDraft(r.Context(), run.DraftID)
-	if errors.Is(err, store.ErrDataSourceNotFound) || (err == nil && draft.OwnerSubjectID != principal.ID) {
-		notFound(w, r)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_QUERY_UNAVAILABLE", "预检查暂时不可用", true)
-		return
-	}
-	results := browserPrecheckResults(run.Results)
-	item := map[string]any{
-		"id": run.PrecheckID, "draftId": run.DraftID, "draftRevision": run.DraftRevision, "configFingerprint": run.ConfigFingerprint,
-		"nodeId": run.NodeID, "status": run.Status, "integrityStatus": run.IntegrityStatus, "results": results, "validUntil": run.ValidUntil.Format(time.RFC3339Nano),
-	}
-	// 旧检查不能携带后来草稿修订的任务标识；无唯一受理结果时省略可选字段。
-	if draft.Revision == run.DraftRevision && draft.SubmittedTaskID != "" {
-		item["submittedTaskId"] = draft.SubmittedTaskID
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "item": item})
-}
-
-// browserPrecheckResults 为尚未完成的本地预检查提供固定七项未知投影。
-// 浏览器据此只能展示“尚未得到 Agent 结论”，不能把空数组误判为检查通过。
-func browserPrecheckResults(results []store.PrecheckCheckResult) []store.PrecheckCheckResult {
-	if len(results) > 0 {
-		return append([]store.PrecheckCheckResult{}, results...)
-	}
-	unknownCodes := map[agentpreflight.CheckID]string{
-		agentpreflight.CheckDatabaseConnectivity: "DATABASE_CONNECTION_UNAVAILABLE",
-		agentpreflight.CheckObjectAccess:         "OBJECT_ACCESS_UNAVAILABLE",
-		agentpreflight.CheckToolEnvironment:      "TOOL_RUNTIME_UNAVAILABLE",
-		agentpreflight.CheckNodeResource:         "NODE_RESOURCE_UNAVAILABLE",
-		agentpreflight.CheckOutputPath:           "OUTPUT_PATH_UNAVAILABLE",
-		agentpreflight.CheckOutputEmpty:          "OUTPUT_PATH_UNAVAILABLE",
-		agentpreflight.CheckAvailableSpace:       "OUTPUT_SPACE_UNAVAILABLE",
-	}
-	projected := make([]store.PrecheckCheckResult, 0, len(agentpreflight.FixedChecks()))
-	for _, check := range agentpreflight.FixedChecks() {
-		projected = append(projected, store.PrecheckCheckResult{Check: string(check), Status: string(agentpreflight.StatusUnknown), EvidenceCode: unknownCodes[check]})
-	}
-	return projected
-}
-
-func (s *Server) loadOwnedDraft(w http.ResponseWriter, r *http.Request, principal identity.Principal, draftID string) (store.ExportDraft, bool) {
-	if s.drafts == nil {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置导出草稿依赖", false)
-		return store.ExportDraft{}, false
-	}
-	draft, err := s.drafts.GetExportDraft(r.Context(), draftID)
-	if errors.Is(err, store.ErrDataSourceNotFound) || (err == nil && draft.OwnerSubjectID != principal.ID) {
-		notFound(w, r)
-		return store.ExportDraft{}, false
-	}
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXPORT_DRAFT_QUERY_UNAVAILABLE", "导出草稿暂时不可用", true)
-		return store.ExportDraft{}, false
-	}
-	return draft, true
-}
-
-func decodeExportDraftRequest(w http.ResponseWriter, r *http.Request) (exportDraftWriteRequest, bool) {
-	var request exportDraftWriteRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
-		writeError(w, http.StatusBadRequest, "REQUEST_INVALID", "请求字段无效", false)
-		return exportDraftWriteRequest{}, false
-	}
-	return request, true
-}
-
 // decodeBrowserJSON 统一约束非草稿写请求的体积和字段集合。
 func decodeBrowserJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
-		writeError(w, http.StatusBadRequest, "REQUEST_INVALID", "请求字段无效", false)
+	if err := decodeRequestJSON(w, r, target, 1<<20); err != nil {
+		writeDependencyError(w, http.StatusBadRequest, "REQUEST_INVALID", "请求字段无效", false, err)
 		return false
 	}
 	return true
-}
-
-const (
-	exportMetadataV5               = "obdumper-4.3.5-slice-v5"
-	exportMetadataV6               = "obdumper-4.3.5-slice-v6"
-	exportMetadataV7               = "obdumper-4.3.5-slice-v7"
-	exportMetadataObjectSelection  = "obdumper-4.3.5-slice-v8-object-selection"
-	exportMetadataCombinedObjects  = "obdumper-4.3.5-slice-v9-combined-object-selection"
-	exportMetadataDDLTextFormats   = "obdumper-4.3.5-slice-v10-ddl-text-formats"
-	exportMetadataExpertParameters = "obdumper-4.3.5-slice-v11-expert-parameters"
-	exportMetadataSchemaBoolean    = "obdumper-4.3.5-slice-v12-schema-boolean"
-	exportMetadataOracleObjects    = "obdumper-4.3.5-slice-v13-oracle-objects"
-)
-
-// errGeneralizedGeneratorUnavailable 表示泛化能力请求缺少对应的生成器依赖，必须失败关闭。
-var errGeneralizedGeneratorUnavailable = errors.New("generalized export generator is not configured")
-
-// generateExportDraft 在 metadataVersion 非空时严格重放草稿冻结版本；空值只用于新建草稿并选择现行版本。
-// 历史版本不能被静默提升，否则预览、预检与提交重算出的指纹会与已持久化草稿不一致。
-func (s *Server) generateExportDraft(ctx context.Context, input normalizedExportDraft, metadataVersion string) (commandgen.Result, store.DataSourceSummary, ExecutionNodeFact, error) {
-	if err := s.authorizeExpertConfiguration(ctx, input.NeedsExpertMetadata()); err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	if input.DataSourceID == "" || input.NodeID == "" || input.Database == "" || input.FilePath == "" || (input.ScopeKind == "SPECIFIED" && len(input.Objects) == 0) {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("export draft fields are incomplete")
-	}
-	source, err := s.dataSource.GetDataSourceSummary(ctx, input.DataSourceID)
-	if err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	if source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("export data source is not eligible")
-	}
-	if err := exportdomain.ValidateObjectCompatibility(input, source.CompatibilityMode); err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	if input.ScopeKind == "QUERY_RESULT" {
-		if input.QueryResultLimit == nil {
-			return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("export query result row limit is missing")
-		}
-		query, queryErr := exportdomain.WrapResultQuery(source.CompatibilityMode, input.QuerySql, *input.QueryResultLimit)
-		if queryErr != nil {
-			return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, queryErr
-		}
-		input.QuerySql = query
-	}
-	// 闪回时间点仅适用于 Oracle 兼容模式（EX-F079），MySQL 模式失败关闭。
-	if input.FlashbackTimestamp != "" && source.CompatibilityMode != "ORACLE" {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("flashback timestamp requires oracle compatibility mode")
-	}
-	if input.FetchSize != nil && source.CompatibilityMode != "ORACLE" {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("fetch size requires oracle compatibility mode")
-	}
-	if err := exportdomain.ValidateExpertCompatibility(input, source.CompatibilityMode, source.SysCredentialID != "" && source.SysCredentialRevision > 0 && source.SysUser != ""); err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	node, err := s.nodes.GetExecutionNodeFact(ctx, input.NodeID)
-	if err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	// EX-I6 对象存储（2026-08-07）：本地输出要求节点平台绝对路径；
-	// 对象存储输出只接受归一化阶段已校验的受控 URI，日志路径仍为节点本地路径。
-	if (input.OutputKind == "" || input.OutputKind == "LOCAL") && !outputpath.IsExportOutputPath(string(node.Platform), input.FilePath) {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("export output path is invalid")
-	}
-	if input.LogPath != "" && !outputpath.IsExportOutputPath(string(node.Platform), input.LogPath) {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("export log path is invalid")
-	}
-	credentialReference, err := s.credentials.GetDataSourceCredentialReference(ctx, input.DataSourceID)
-	if err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	commandUsername, ok := store.PrivateODPCommandIdentity(source.Username, source.TenantName, source.ClusterName)
-	if !ok {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("private ODP command identity is invalid")
-	}
-	connectionFields := []commandgen.FieldInput{
-		{Name: "--host", Source: commandgen.SourceDataSource, Value: commandgen.Value{Kind: commandgen.ValueString, String: source.Host}}, {Name: "--port", Source: commandgen.SourceDataSource, Value: commandgen.Value{Kind: commandgen.ValueInteger, Integer: int64(source.Port)}}, {Name: "--user", Source: commandgen.SourceDataSource, Value: commandgen.Value{Kind: commandgen.ValueString, String: commandUsername}}, {Name: "--password", Source: commandgen.SourceSecurity, Value: commandgen.Value{Kind: commandgen.ValueSecretReference, Secret: &commandgen.CredentialReference{CredentialID: credentialReference.CredentialID, Revision: credentialReference.Revision}}}, {Name: "--database", Source: commandgen.SourceUser, Value: commandgen.Value{Kind: commandgen.ValueString, String: input.Database}},
-	}
-	if input.AddExtraMessage {
-		connectionFields = append(connectionFields,
-			commandgen.FieldInput{Name: "--sys-user", Source: commandgen.SourceSecurity, Value: commandgen.Value{Kind: commandgen.ValueString, String: source.SysUser}},
-			commandgen.FieldInput{Name: "--sys-password", Source: commandgen.SourceSecurity, Value: commandgen.Value{Kind: commandgen.ValueSecretReference, Secret: &commandgen.CredentialReference{CredentialID: source.SysCredentialID, Revision: source.SysCredentialRevision}}},
-		)
-	}
-	requestBase := commandgen.Request{Tool: "OBDUMPER", ToolVersion: "4.3.5-RELEASE", ConnectionKind: commandgen.ConnectionKind(source.ConnectionKind), DataSourceFactVersion: fmt.Sprintf("ds-rev-%d", source.Revision), NodeFactVersion: node.FactsVersion, TargetPlatform: node.Platform, OutputKind: input.OutputKind}
-	// 冻结单表 CSV 形状继续使用 v5 元数据与已验证能力，保证指纹与 argv 逐字节不变。
-	if input.IsFrozenSingleTableCSV() && (metadataVersion == "" || metadataVersion == exportMetadataV5) {
-		fields := append(append([]commandgen.FieldInput(nil), connectionFields...),
-			commandgen.FieldInput{Name: "--table", Source: commandgen.SourceUser, Value: commandgen.Value{Kind: commandgen.ValueString, String: input.Objects[0]}},
-			commandgen.FieldInput{Name: "--csv", Source: commandgen.SourceFormat, Value: commandgen.Value{Kind: commandgen.ValueBoolean, Boolean: true}},
-			commandgen.FieldInput{Name: "--file-path", Source: commandgen.SourceUser, Value: commandgen.Value{Kind: commandgen.ValueString, String: input.FilePath}},
-		)
-		// 空日志路径保持 OBDUMPER 默认行为；显式路径才进入冻结 argv 与 Agent 预检查。
-		if input.LogPath != "" {
-			fields = append(fields, commandgen.FieldInput{Name: "--log-path", Source: commandgen.SourceUser, Value: commandgen.Value{Kind: commandgen.ValueString, String: input.LogPath}})
-		}
-		fields = append(fields, commandgen.FieldInput{Name: "--skip-check-dir", Source: commandgen.SourceUser, Value: commandgen.Value{Kind: commandgen.ValueBoolean, Boolean: input.SkipCheckDir}})
-		requestBase.MetadataVersion = exportMetadataV5
-		requestBase.CapabilityVersion = "export-odp-single-table-csv-v1"
-		requestBase.Fields = fields
-		result, err := s.generator.Generate(requestBase)
-		return result, source, node, err
-	}
-	if s.generalGenerator == nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errGeneralizedGeneratorUnavailable
-	}
-	if metadataVersion == exportMetadataSchemaBoolean || (metadataVersion == "" && input.NeedsSchemaBooleanMetadata(source.CompatibilityMode)) {
-		input, err = input.ResolveSchemaStrategy(source.CompatibilityMode)
-		if err != nil {
-			return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-		}
-		metadataVersion = exportMetadataSchemaBoolean
-	}
-	if metadataVersion == "" && input.NeedsOracleObjectMetadata() {
-		metadataVersion = exportMetadataOracleObjects
-	}
-	generalizedFields, err := exportdomain.BuildGeneralizedFields(input)
-	if err != nil {
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, err
-	}
-	fields := append(append([]commandgen.FieldInput(nil), connectionFields...), generalizedFields...)
-	switch metadataVersion {
-	case "":
-		requestBase.MetadataVersion = exportMetadataV7
-		if input.ContentKind == "DDL_AND_DATA" && input.Format != "CSV" {
-			requestBase.MetadataVersion = exportMetadataDDLTextFormats
-		} else if input.ObjectsByType != nil || (input.ScopeKind == "SPECIFIED" && input.ObjectType != "TABLE" && input.ObjectType != "VIEW") {
-			requestBase.MetadataVersion = exportMetadataCombinedObjects
-		}
-		if input.NeedsExpertMetadata() || (source.CompatibilityMode == "ORACLE" && input.TimestampFormats != (store.TimestampFormatConfig{})) {
-			requestBase.MetadataVersion = exportMetadataExpertParameters
-		}
-	case exportMetadataExpertParameters:
-		requestBase.MetadataVersion = exportMetadataExpertParameters
-	case exportMetadataOracleObjects:
-		requestBase.MetadataVersion = exportMetadataOracleObjects
-	case exportMetadataSchemaBoolean:
-		requestBase.MetadataVersion = exportMetadataSchemaBoolean
-	case exportMetadataV7:
-		requestBase.MetadataVersion = exportMetadataV7
-	case exportMetadataObjectSelection:
-		requestBase.MetadataVersion = exportMetadataObjectSelection
-	case exportMetadataCombinedObjects:
-		requestBase.MetadataVersion = exportMetadataCombinedObjects
-	case exportMetadataDDLTextFormats:
-		requestBase.MetadataVersion = exportMetadataDDLTextFormats
-	case exportMetadataV6:
-		requestBase.MetadataVersion = exportMetadataV6
-	default:
-		return commandgen.Result{}, store.DataSourceSummary{}, ExecutionNodeFact{}, errors.New("export draft metadata version is unsupported")
-	}
-	requestBase.CapabilityVersion = draftCapability(input)
-	requestBase.Fields = fields
-	result, err := s.generalGenerator.Generate(requestBase)
-	return result, source, node, err
-}
-
-func draftResponse(draft store.ExportDraft) map[string]any {
-	response := map[string]any{"id": draft.DraftID, "dataSourceId": draft.DataSourceID, "nodeId": draft.NodeID, "revision": draft.Revision, "toolVersion": draft.ToolVersion, "metadataVersion": draft.MetadataVersion, "capabilityVersion": draft.CapabilityVersion, "configVersion": draft.ConfigVersion, "config": json.RawMessage(draft.ConfigJSON), "configFingerprint": draft.ConfigFingerprint, "invalidation": json.RawMessage(draft.InvalidationJSON)}
-	response["draftState"] = "READY"
-	if draft.CapabilityVersion == store.ExportEditingCapabilityVersion {
-		response["draftState"] = "EDITING"
-	}
-	if draft.SourceTaskID != "" {
-		response["sourceTaskId"] = draft.SourceTaskID
-		response["sourceDerivation"] = draft.SourceDerivation
-	}
-	if draft.SubmittedTaskID != "" {
-		response["submittedTaskId"] = draft.SubmittedTaskID
-	}
-	return response
-}
-
-// browserPreviewArgv 返回命令预览对应的独立参数副本。
-// 密码不属于 argv；其余参数可按当前产品规则展示，但该副本仍不能作为 Agent 执行输入。
-func browserPreviewArgv(argv []string) []string {
-	preview := append([]string(nil), argv...)
-	for index, token := range preview {
-		if token == "--sys-user" && index+1 < len(preview) {
-			preview[index+1] = "******"
-		}
-	}
-	return preview
-}
-
-// exportDraftDigest 基于持久化 config_json 计算幂等摘要。
-// v5 的 config_json 与首条切片字节级一致，因此存量幂等记录的摘要保持可比。
-func exportDraftDigest(configJSON string) string {
-	digest := sha256.Sum256([]byte(configJSON))
-	return hex.EncodeToString(digest[:])
-}
-
-func precheckDigest(draft store.ExportDraft, fingerprint string) string {
-	raw, _ := json.Marshal(struct {
-		DraftID     string `json:"draftId"`
-		Revision    int64  `json:"revision"`
-		Fingerprint string `json:"fingerprint"`
-	}{DraftID: draft.DraftID, Revision: draft.Revision, Fingerprint: fingerprint})
-	digest := sha256.Sum256(raw)
-	return hex.EncodeToString(digest[:])
-}
-
-func taskSubmitDigest(draft store.ExportDraft, precheckID, fingerprint string) string {
-	raw, _ := json.Marshal(struct {
-		DraftID     string `json:"draftId"`
-		Revision    int64  `json:"revision"`
-		PrecheckID  string `json:"precheckId"`
-		Fingerprint string `json:"fingerprint"`
-	}{DraftID: draft.DraftID, Revision: draft.Revision, PrecheckID: precheckID, Fingerprint: fingerprint})
-	digest := sha256.Sum256(raw)
-	return hex.EncodeToString(digest[:])
 }
 
 // changeDataSourceState 执行幂等的启停动作。对象授权先于存储读取，
@@ -3065,7 +1438,7 @@ func (s *Server) changeDataSourceState(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DATA_SOURCE_STATE_UNAVAILABLE", "数据源状态暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DATA_SOURCE_STATE_UNAVAILABLE", "数据源状态暂时不可用", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -3111,7 +1484,7 @@ func (s *Server) deleteDataSource(w http.ResponseWriter, r *http.Request, princi
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DATA_SOURCE_DELETE_UNAVAILABLE", "数据源删除暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DATA_SOURCE_DELETE_UNAVAILABLE", "数据源删除暂时不可用", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -3155,7 +1528,7 @@ func (s *Server) archiveDataSource(w http.ResponseWriter, r *http.Request, princ
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DATA_SOURCE_ARCHIVE_UNAVAILABLE", "数据源归档暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DATA_SOURCE_ARCHIVE_UNAVAILABLE", "数据源归档暂时不可用", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -3165,7 +1538,7 @@ func (s *Server) archiveDataSource(w http.ResponseWriter, r *http.Request, princ
 
 // writeDataSourceLifecycleConflict 返回已获管理范围主体的最新动作资格。
 // 资格不包含历史对象标识，浏览器必须刷新列表而非用旧投影重试。
-func (s *Server) writeDataSourceLifecycleConflict(w http.ResponseWriter, r *http.Request, dataSourceID, code, message string) {
+func (s *Server) writeDataSourceLifecycleConflict(w http.ResponseWriter, r *http.Request, dataSourceID, code string, message safeErrorMessage) {
 	if s.dataSource == nil {
 		writeError(w, http.StatusConflict, code, message, false)
 		return
@@ -3175,6 +1548,7 @@ func (s *Server) writeDataSourceLifecycleConflict(w http.ResponseWriter, r *http
 		writeError(w, http.StatusConflict, code, message, false)
 		return
 	}
+	setHTTPFailure(w, code, message, false, nil)
 	writeJSON(w, http.StatusConflict, map[string]any{
 		"requestId": requestID(w), "code": code, "message": message, "retryable": false,
 		"fieldErrors": []fieldErrorResponse{}, "safeDetails": map[string]any{},
@@ -3263,12 +1637,12 @@ func (s *Server) testDataSourceConnection(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_CONNECTION_TEST_UNAVAILABLE", "当前无法创建节点侧连接测试", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_CONNECTION_TEST_UNAVAILABLE", "当前无法创建节点侧连接测试", true, err)
 		return
 	}
 	run, err := s.connectionTests.GetDataSourceConnectionTestRun(r.Context(), result.ConnectionTestID)
 	if err != nil || run.DataSourceID != dataSourceID || run.NodeID != request.NodeID {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_CONNECTION_TEST_UNAVAILABLE", "当前无法核对连接测试状态", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_CONNECTION_TEST_UNAVAILABLE", "当前无法核对连接测试状态", true, err)
 		return
 	}
 	status := http.StatusAccepted
@@ -3291,7 +1665,7 @@ func (s *Server) getDataSourceConnectionTest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_CONNECTION_TEST_UNAVAILABLE", "当前无法读取连接测试状态", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_CONNECTION_TEST_UNAVAILABLE", "当前无法读取连接测试状态", true, err)
 		return
 	}
 	if run.OperationKind != "" && run.OperationKind != "CONNECTION_TEST" {
@@ -3309,220 +1683,6 @@ func dataSourceConnectionTestCreateDigest(dataSourceID string, revision int64, n
 	payload := fmt.Sprintf("%s|%d|%s|DATA_SOURCE_CONNECTION_TEST", dataSourceID, revision, nodeID)
 	digest := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(digest[:])
-}
-
-// exportTaskSubmitRequest 只接收已创建预检查的标识；历史确认字段仅为旧客户端兼容。
-type exportTaskSubmitRequest struct {
-	PrecheckID                   string                              `json:"precheckId"`
-	SensitiveCommandConfirmation *legacySensitiveCommandConfirmation `json:"sensitiveCommandConfirmation,omitempty"`
-}
-
-// legacySensitiveCommandConfirmation 只承接已弃用字段，绝不影响 query-sql 的普通任务授权与提交。
-type legacySensitiveCommandConfirmation struct {
-	Capability      string `json:"capability"`
-	RiskFingerprint string `json:"riskFingerprint"`
-	Confirmed       bool   `json:"confirmed"`
-}
-
-// submitExportDraft 将已通过的预检查与当前草稿重新核对后冻结为任务。
-// G2 仍仅进入内存协调器；受控 Windows 本机 MVP 执行模式改由已认证 Agent 从 SQLite 原子领取，绝不由浏览器启动工具。
-func (s *Server) submitExportDraft(w http.ResponseWriter, r *http.Request, principal identity.Principal, draftID string) {
-	if s.tasks == nil || s.csrf == nil || (!s.realExecutionEnabled && s.coordinator == nil) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置任务提交依赖", false)
-		return
-	}
-	if err := s.csrf.ValidateCSRF(r); err != nil {
-		writeError(w, http.StatusUnauthorized, "CSRF_VALIDATION_FAILED", "请求安全校验失败", false)
-		return
-	}
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if len(key) < 16 || len(key) > 200 {
-		writeError(w, http.StatusBadRequest, "IDEMPOTENCY_KEY_INVALID", "幂等键格式无效", false)
-		return
-	}
-	expected, ok := parseIfMatchRevision(r.Header.Get("If-Match"))
-	if !ok {
-		writeError(w, http.StatusBadRequest, "REVISION_REQUIRED", "需要有效的草稿版本号", false)
-		return
-	}
-	draft, ok := s.loadOwnedDraft(w, r, principal, draftID)
-	if !ok {
-		return
-	}
-	if draft.Revision != expected {
-		writeError(w, http.StatusPreconditionFailed, "DRAFT_REVISION_CONFLICT", "草稿已发生变化，请刷新后重试", false)
-		return
-	}
-	if rejectEditingExportDraft(w, draft) {
-		return
-	}
-	var request exportTaskSubmitRequest
-	if !decodeBrowserJSON(w, r, &request) {
-		return
-	}
-	run, err := s.tasks.GetPrecheckRun(r.Context(), request.PrecheckID)
-	if err != nil || run.DraftID != draft.DraftID || run.DraftRevision != draft.Revision {
-		writeError(w, http.StatusUnprocessableEntity, "PRECHECK_REQUIRED", "需要当前草稿的有效成功预检查", false)
-		return
-	}
-	normalized, err := draftNormalized(draft)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DRAFT_CONFIGURATION_UNAVAILABLE", "草稿配置暂时不可用", true)
-		return
-	}
-	if identity.Can(r.Context(), s.authorizer, principal, identity.ScopeDataSourceUse, draft.DataSourceID) != nil || identity.Can(r.Context(), s.authorizer, principal, identity.ScopeNodeUse, draft.NodeID) != nil || s.authorizeExpertConfiguration(r.Context(), normalized.NeedsExpertMetadata()) != nil {
-		notFound(w, r)
-		return
-	}
-	if s.replayTaskSubmission(w, r, store.TaskSubmissionLookup{SubjectID: principal.ID, TaskType: "OBDUMPER_EXPORT", DraftID: draft.DraftID, DraftRevision: draft.Revision, PrecheckID: run.PrecheckID, IdempotencyKey: key, RequestDigest: taskSubmitDigest(draft, run.PrecheckID, run.ConfigFingerprint)}) {
-		return
-	}
-	if run.Status != "SUCCEEDED" || run.IntegrityStatus != "COMPLETE" || !run.ValidUntil.After(time.Now().UTC()) {
-		writeError(w, http.StatusUnprocessableEntity, "PRECHECK_REQUIRED", "需要当前草稿的有效成功预检查", false)
-		return
-	}
-	preview, _, _, err := s.generateExportDraft(r.Context(), normalized, draft.MetadataVersion)
-	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
-		return
-	}
-	if err != nil || preview.ConfigFingerprint != run.ConfigFingerprint {
-		writeError(w, http.StatusUnprocessableEntity, "PRECHECK_REQUIRED", "草稿或预检查已失效，请重新预检查", false)
-		return
-	}
-	// EX-I6 存储凭据槽位（2026-08-14）：对象存储输出携带凭据引用时，
-	// 在冻结前校验引用存在、provider 与输出类型一致、属于当前主体且修订未过期。
-	// 无权或不存在的凭据一律 404，不泄露凭据存在性。
-	var storageCredentialID string
-	var storageCredentialRevision int64
-	if normalized.StorageCredential != nil {
-		reference, err := s.storageCredentials.GetStorageCredentialReference(r.Context(), normalized.StorageCredential.StorageCredentialID)
-		if err != nil {
-			if errors.Is(err, store.ErrStorageCredentialNotFound) {
-				notFound(w, r)
-				return
-			}
-			writeError(w, http.StatusServiceUnavailable, "STORAGE_CREDENTIAL_QUERY_FAILED", "对象存储凭据查询失败", true)
-			return
-		}
-		if reference.OwnerSubjectID != principal.ID {
-			notFound(w, r)
-			return
-		}
-		if reference.Provider != normalized.OutputKind {
-			writeError(w, http.StatusUnprocessableEntity, "STORAGE_CREDENTIAL_PROVIDER_MISMATCH", "存储凭据提供方与输出类型不一致", false)
-			return
-		}
-		if reference.Revision != normalized.StorageCredential.Revision {
-			writeError(w, http.StatusUnprocessableEntity, "STORAGE_CREDENTIAL_REVISION_STALE", "存储凭据已轮换，请重新保存草稿", false)
-			return
-		}
-		storageCredentialID, storageCredentialRevision = reference.StorageCredentialID, reference.Revision
-	}
-	// EX-I6 提交门禁（2026-08-14）：对象存储输出不再由功能门禁硬阻断，
-	// 而要求同一预检查结果中 STORAGE_CONNECTIVITY 与 STORAGE_AUTH 均 PASSED。
-	// 真实网络/凭据探测未授权时这两项为 UNKNOWN，提交保持失败关闭（真实取证归 EX-V1）。
-	if normalized.OutputKind != "" && normalized.OutputKind != "LOCAL" {
-		if !precheckStorageChecksPassed(run.Results) {
-			writeError(w, http.StatusUnprocessableEntity, "STORAGE_PRECHECK_REQUIRED", "对象存储输出要求存储专用预检查（端点连通性与凭据有效性）通过后才能提交", false)
-			return
-		}
-	}
-	// EX-I8 派生关系（2026-08-14）：派生草稿提交时把来源任务与派生方式写入新任务。
-	// 从头重新执行不允许修改参数：配置指纹必须与来源任务冻结快照一致，否则引导使用基于原配置新建。
-	var parentTaskID, derivationKind string
-	if draft.SourceTaskID != "" {
-		source, err := s.tasks.GetAuthorizedTaskDerivationSource(r.Context(), draft.SourceTaskID, principal.ID)
-		if err != nil {
-			if errors.Is(err, store.ErrDataSourceNotFound) {
-				writeError(w, http.StatusUnprocessableEntity, "TASK_DERIVATION_SOURCE_UNAVAILABLE", "来源任务不存在或当前身份无权访问", false)
-				return
-			}
-			writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true)
-			return
-		}
-		switch draft.SourceDerivation {
-		case "REBUILD_FROM_CONFIG", "RERUN_FROM_SCRATCH":
-		default:
-			writeError(w, http.StatusUnprocessableEntity, "TASK_DERIVATION_INVALID", "草稿来源派生方式无效", false)
-			return
-		}
-		if draft.SourceDerivation == "RERUN_FROM_SCRATCH" && preview.ConfigFingerprint != source.ConfigFingerprint {
-			writeError(w, http.StatusUnprocessableEntity, "RERUN_CONFIGURATION_CHANGED", "从头重新执行不允许修改参数；如需修改请使用“基于原配置新建”", false)
-			return
-		}
-		parentTaskID, derivationKind = source.TaskID, draft.SourceDerivation
-	}
-	argv, err := json.Marshal(preview.ArgvTemplate)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_SUBMISSION_UNAVAILABLE", "任务暂时无法提交", true)
-		return
-	}
-	taskID := newOpaqueID()
-	if taskID == "" {
-		writeError(w, http.StatusServiceUnavailable, "IDENTIFIER_UNAVAILABLE", "服务暂时不可用", true)
-		return
-	}
-	now := time.Now().UTC()
-	expertConfigRequired := normalized.NeedsExpertMetadata()
-	result, err := s.tasks.SubmitTaskIdempotent(r.Context(), store.TaskSubmission{
-		ExpertConfigRequired: &expertConfigRequired,
-		TaskID:               taskID, CreatorSubjectID: principal.ID, AuditActorID: principal.ID, DataSourceID: draft.DataSourceID, NodeID: draft.NodeID,
-		PrecheckID: run.PrecheckID, CredentialID: run.CredentialID, CredentialRevision: run.CredentialRevision,
-		StorageCredentialID: storageCredentialID, StorageCredentialRevision: storageCredentialRevision,
-		ParentTaskID: parentTaskID, DerivationKind: derivationKind,
-		ConfigFingerprint: preview.ConfigFingerprint, ToolVersion: preview.ToolVersion, MetadataVersion: preview.MetadataVersion,
-		CapabilityVersion: preview.CapabilityVersion, SnapshotVersion: draftSnapshotVersion(draft.ConfigVersion), SnapshotJSON: taskSysSnapshot(draft.ConfigJSON, preview), PlannedArgvJSON: string(argv),
-		PlannedCommandRedacted: preview.RedactedCommand, RequestID: requestID(w), SubmittedAt: now,
-	}, key, taskSubmitDigest(draft, run.PrecheckID, preview.ConfigFingerprint))
-	if errors.Is(err, store.ErrIdempotencyConflict) {
-		writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", false)
-		return
-	}
-	if errors.Is(err, store.ErrTaskSubmissionConflict) {
-		writeError(w, http.StatusConflict, "SUBMISSION_CONFLICT", "当前草稿版本已提交，请查看已提交任务", false)
-		return
-	}
-	if errors.Is(err, store.ErrPrecheckInvalid) {
-		writeError(w, http.StatusUnprocessableEntity, "PRECHECK_REQUIRED", "预检查已失效，请重新执行", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_SUBMISSION_UNAVAILABLE", "任务暂时无法提交", true)
-		return
-	}
-	if !s.realExecutionEnabled {
-		if err := s.coordinator.Schedule(agentstate.TaskSchedule{TaskID: result.TaskID, NodeID: draft.NodeID}); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "TASK_SCHEDULING_UNAVAILABLE", "任务已冻结但暂时无法进入合成队列", true)
-			return
-		}
-	}
-	status := http.StatusCreated
-	if result.Replayed {
-		status = http.StatusOK
-	}
-	writeJSON(w, status, map[string]any{"requestId": requestID(w), "id": result.TaskID, "replayed": result.Replayed, "state": "WAITING_SCHEDULE", "realExecutionEnabled": s.realExecutionEnabled})
-}
-
-// draftSnapshotVersion 把草稿配置版本映射为任务快照版本。
-// v5 草稿冻结 v1 扁平快照；v6 草稿冻结 v2 泛化快照；未知版本失败关闭。
-func draftSnapshotVersion(configVersion string) string {
-	if configVersion == "v6" {
-		return "v2"
-	}
-	return "v1"
-}
-
-// precheckStorageChecksPassed 只接受预检查结果中两项存储层检查均 PASSED 的结论。
-// UNKNOWN（探测未授权/不可用）与 FAILED 一样阻断提交，不能把未验证事实提升为可执行。
-func precheckStorageChecksPassed(results []store.PrecheckCheckResult) bool {
-	passed := map[string]bool{}
-	for _, result := range results {
-		if result.Check == "STORAGE_CONNECTIVITY" || result.Check == "STORAGE_AUTH" {
-			passed[result.Check] = result.Status == "PASSED"
-		}
-	}
-	return passed["STORAGE_CONNECTIVITY"] && passed["STORAGE_AUTH"]
 }
 
 // parseTaskReadPath 只将固定读取后缀解释为任务只读投影。
@@ -3739,7 +1899,7 @@ func (s *Server) loadAuthorizedTaskSummary(w http.ResponseWriter, r *http.Reques
 		return store.TaskSummary{}, false
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true, err)
 		return store.TaskSummary{}, false
 	}
 	return summary, true
@@ -3761,7 +1921,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request, principal ident
 	}); supported {
 		items, err := reader.ListTaskSummaries(r.Context(), store.TaskListQuery{TaskID: taskID, SubjectID: principal.ID, GlobalRead: s.hasGlobalTaskRead(r.Context(), principal), Limit: 1})
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务概览暂时不可读取", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务概览暂时不可读取", true, err)
 			return
 		}
 		if len(items) != 1 {
@@ -3778,13 +1938,13 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request, principal ident
 		query := store.TaskListQuery{ParentTaskID: taskID, SubjectID: principal.ID, GlobalRead: s.hasGlobalTaskRead(r.Context(), principal), Limit: 100}
 		count, err := reader.CountFilteredTaskSummaries(r.Context(), query)
 		if err != nil {
-			writeError(w, 503, "TASK_RELATIONS_UNAVAILABLE", "派生关系暂时不可读取", true)
+			writeDependencyError(w, 503, "TASK_RELATIONS_UNAVAILABLE", "派生关系暂时不可读取", true, err)
 			return
 		}
 		if count > 0 {
 			items, err := reader.ListTaskSummaries(r.Context(), query)
 			if err != nil {
-				writeError(w, 503, "TASK_RELATIONS_UNAVAILABLE", "派生关系暂时不可读取", true)
+				writeDependencyError(w, 503, "TASK_RELATIONS_UNAVAILABLE", "派生关系暂时不可读取", true, err)
 				return
 			}
 			if len(items) > 100 {
@@ -3812,7 +1972,7 @@ func (s *Server) getTaskSnapshot(w http.ResponseWriter, r *http.Request, princip
 		var err error
 		groups, err = reader.GetAuthorizedTaskSnapshotGroups(r.Context(), taskID, principal.ID, s.hasGlobalTaskRead(r.Context(), principal))
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "TASK_SNAPSHOT_UNAVAILABLE", "冻结配置暂时不可读取", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "TASK_SNAPSHOT_UNAVAILABLE", "冻结配置暂时不可读取", true, err)
 			return
 		}
 	}
@@ -3853,7 +2013,8 @@ func safePlannedCommandEvidence(command string) bool {
 			return false
 		}
 		if field == "-p" {
-			if index+1 >= len(fields) || fields[index+1] != "******" {
+			// Linux 唯一生成器会为通配符加单引号；只认可这两种精确占位形态，不能放宽为任意带引号的值。
+			if index+1 >= len(fields) || fields[index+1] != "******" && fields[index+1] != "'******'" {
 				return false
 			}
 			index++
@@ -3919,7 +2080,7 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, principal id
 	}
 	executionID, err := identifier.NewUUIDV4()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "REQUEST_ID_UNAVAILABLE", "请求标识暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "REQUEST_ID_UNAVAILABLE", "请求标识暂时不可用", true, err)
 		return
 	}
 	digestBytes := sha256.Sum256([]byte("CANCEL_EXPORT_TASK|" + taskID))
@@ -3939,7 +2100,7 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, principal id
 		writeError(w, http.StatusConflict, "TASK_CANCELLATION_REJECTED", "任务当前状态不允许取消", false)
 		return
 	case err != nil:
-		writeError(w, http.StatusServiceUnavailable, "TASK_CANCELLATION_UNAVAILABLE", "取消请求暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_CANCELLATION_UNAVAILABLE", "取消请求暂时不可用", true, err)
 		return
 	}
 	response := taskCancellationResponse{TaskID: result.TaskID, ExecutionID: result.ExecutionID, State: result.State, CancellationRequestID: result.CancellationRequestID, CancelRequested: result.CancelRequested, Replayed: result.Replayed}
@@ -3989,7 +2150,7 @@ func (s *Server) rebuildTaskDraft(w http.ResponseWriter, r *http.Request, princi
 			notFound(w, r)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true, err)
 		return
 	}
 	if source.TaskType == "OBLOADER_DIRECT_LOAD" {
@@ -4029,7 +2190,7 @@ func (s *Server) rebuildTaskDraft(w http.ResponseWriter, r *http.Request, princi
 		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "来源任务配置不符合当前可派生边界", false)
 		return
 	}
-	preview, _, _, err := s.generateExportDraft(r.Context(), normalized, "")
+	preview, _, _, err := s.generateNewExportDraft(r.Context(), normalized)
 	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
 		return
@@ -4071,7 +2232,7 @@ func (s *Server) rebuildTaskDraft(w http.ResponseWriter, r *http.Request, princi
 			writeError(w, http.StatusUnprocessableEntity, "DERIVED_DRAFT_SOURCE_UNAVAILABLE", "数据源或执行节点当前不可用于新草稿，请先恢复其可用性", false)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "DERIVED_DRAFT_CREATE_FAILED", "派生草稿创建失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DERIVED_DRAFT_CREATE_FAILED", "派生草稿创建失败", true, err)
 		return
 	}
 	status := http.StatusCreated
@@ -4085,7 +2246,7 @@ func (s *Server) rebuildTaskDraft(w http.ResponseWriter, r *http.Request, princi
 // 新任务继承原快照并追加官方 --retry，不重新执行预检查（检查点内含继续语义）。
 // 资格条件由仓储层复验：失败终态 + dump.ckpt 存在 + 原预检查曾成功完成。
 func (s *Server) resumeTaskFromCheckpoint(w http.ResponseWriter, r *http.Request, principal identity.Principal, taskID string) {
-	if s.tasks == nil || s.csrf == nil {
+	if s.tasks == nil || s.csrf == nil || !s.realExecutionEnabled {
 		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置任务派生依赖", false)
 		return
 	}
@@ -4119,15 +2280,9 @@ func (s *Server) resumeTaskFromCheckpoint(w http.ResponseWriter, r *http.Request
 		case errors.Is(err, store.ErrIdempotencyConflict):
 			writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", false)
 		default:
-			writeError(w, http.StatusServiceUnavailable, "TASK_DERIVATION_UNAVAILABLE", "检查点继续暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "TASK_DERIVATION_UNAVAILABLE", "检查点继续暂时不可用", true, err)
 		}
 		return
-	}
-	if !s.realExecutionEnabled {
-		if err := s.coordinator.Schedule(agentstate.TaskSchedule{TaskID: result.TaskID, NodeID: result.NodeID}); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "TASK_SCHEDULING_UNAVAILABLE", "继续任务已冻结但暂时无法进入合成队列", true)
-			return
-		}
 	}
 	status := http.StatusCreated
 	if result.Replayed {
@@ -4230,12 +2385,12 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, principal ide
 	}
 	totalTasks, err := filtered.CountFilteredTaskSummaries(r.Context(), query)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务列表暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务列表暂时不可用", true, err)
 		return
 	}
 	items, err := s.tasks.ListTaskSummaries(r.Context(), query)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务列表暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务列表暂时不可用", true, err)
 		return
 	}
 	nextCursor := ""
@@ -4402,7 +2557,7 @@ func (s *Server) getDataSource(w http.ResponseWriter, r *http.Request, principal
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DATA_SOURCE_QUERY_UNAVAILABLE", "数据源暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DATA_SOURCE_QUERY_UNAVAILABLE", "数据源暂时不可用", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "item": newDataSourceDetailResponse(summary, includeUsername)})
@@ -4510,7 +2665,7 @@ func (s *Server) exchangeAgentEnrollment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_ENROLLMENT_UNAVAILABLE", "Agent 关联暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_ENROLLMENT_UNAVAILABLE", "Agent 关联暂时不可用", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -4580,6 +2735,9 @@ func (s *Server) recordAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false)
 		return
 	}
+	servicelog.Event(r.Context(), slog.LevelDebug, "heartbeat", "agent.heartbeat_accepted", "已接受 Agent 心跳",
+		slog.String("agent_request_id", request.RequestID), slog.String("agent_id", identity.AgentID), slog.String("node_id", identity.NodeID),
+		slog.String("boot_id", request.BootID))
 	environmentCheckID := ""
 	versionProbeAllowed := false
 	if s.agentEnvironmentChecks != nil {
@@ -4593,13 +2751,13 @@ func (s *Server) recordAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 				NodeID: identity.NodeID, AgentID: identity.AgentID, CheckID: checkID, RequestID: request.RequestID,
 				FactsRevision: factsRevision, RequestedAt: now,
 			}); refreshErr != nil {
-				writeError(w, http.StatusServiceUnavailable, "AGENT_ENVIRONMENT_CHECK_UNAVAILABLE", "节点环境检查暂时不可用", true)
+				writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_ENVIRONMENT_CHECK_UNAVAILABLE", "节点环境检查暂时不可用", true, refreshErr)
 				return
 			}
 		}
 		pending, found, pendingErr := s.agentEnvironmentChecks.GetPendingExecutionNodeEnvironmentCheck(r.Context(), identity.AgentID, identity.NodeID)
 		if pendingErr != nil {
-			writeError(w, http.StatusServiceUnavailable, "AGENT_ENVIRONMENT_CHECK_UNAVAILABLE", "节点环境检查暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_ENVIRONMENT_CHECK_UNAVAILABLE", "节点环境检查暂时不可用", true, pendingErr)
 			return
 		}
 		if found {
@@ -4877,7 +3035,7 @@ func (s *Server) completeAuthenticatedExecutionNodeEnvironmentCheck(w http.Respo
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_ENVIRONMENT_CHECK_UNAVAILABLE", "节点环境检查暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_ENVIRONMENT_CHECK_UNAVAILABLE", "节点环境检查暂时不可用", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -4934,7 +3092,7 @@ func writeAgentPrecheckStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrPrecheckLeaseRejected), errors.Is(err, store.ErrPrecheckInvalid):
 		writeError(w, http.StatusConflict, "PRECHECK_LEASE_REJECTED", "预检查租约无效", false)
 	default:
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_PROTOCOL_UNAVAILABLE", "预检查协议暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "PRECHECK_PROTOCOL_UNAVAILABLE", "预检查协议暂时不可用", true, err)
 	}
 }
 
@@ -5012,7 +3170,7 @@ func writeAgentConnectionTestStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrDataSourceConnectionTestLeaseRejected), errors.Is(err, store.ErrDataSourceConnectionTestInvalid):
 		writeError(w, http.StatusConflict, "CONNECTION_TEST_LEASE_REJECTED", "连接测试租约无效", false)
 	default:
-		writeError(w, http.StatusServiceUnavailable, "CONNECTION_TEST_PROTOCOL_UNAVAILABLE", "连接测试协议暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "CONNECTION_TEST_PROTOCOL_UNAVAILABLE", "连接测试协议暂时不可用", true, err)
 	}
 }
 
@@ -5033,7 +3191,7 @@ func (s *Server) claimNextAuthenticatedPrecheck(w http.ResponseWriter, r *http.R
 	}
 	leaseID, err := identifier.NewUUIDV4()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_PROTOCOL_UNAVAILABLE", "预检查协议暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "PRECHECK_PROTOCOL_UNAVAILABLE", "预检查协议暂时不可用", true, err)
 		return
 	}
 	now := time.Now().UTC()
@@ -5217,14 +3375,14 @@ func (s *Server) resolveAuthenticatedPrecheckSecret(w http.ResponseWriter, r *ht
 			writeAgentPrecheckStoreError(w, finishErr)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true, decryptErr)
 		return
 	}
 	defer credential.Zero(plaintext)
 	sysPlaintext, sysErr := s.decryptExportSysCredential(encrypted.SysCredential, encrypted.DataSourceID)
 	if sysErr != nil {
 		_ = finish(false)
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true, sysErr)
 		return
 	}
 	defer credential.Zero(sysPlaintext)
@@ -5293,7 +3451,7 @@ func (s *Server) resolveAuthenticatedPrecheckStorageCredential(w http.ResponseWr
 			writeAgentPrecheckStoreError(w, finishErr)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true, decryptErr)
 		return
 	}
 	defer credential.Zero(accessKey)
@@ -5313,7 +3471,7 @@ func (s *Server) resolveAuthenticatedPrecheckStorageCredential(w http.ResponseWr
 			writeAgentPrecheckStoreError(w, finishErr)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "PRECHECK_SECRET_RESOLUTION_UNAVAILABLE", "预检查秘密槽位暂时不可用", true, decryptErr)
 		return
 	}
 	defer credential.Zero(secretKey)
@@ -5386,7 +3544,7 @@ func (s *Server) claimNextAuthenticatedConnectionTest(w http.ResponseWriter, r *
 	}
 	leaseID, err := identifier.NewUUIDV4()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "CONNECTION_TEST_PROTOCOL_UNAVAILABLE", "连接测试协议暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "CONNECTION_TEST_PROTOCOL_UNAVAILABLE", "连接测试协议暂时不可用", true, err)
 		return
 	}
 	now := time.Now().UTC()
@@ -5502,8 +3660,14 @@ func (s *Server) resolveAuthenticatedConnectionTestSecret(w http.ResponseWriter,
 		})
 	}
 	owner := identity.Principal{Type: identity.BrowserPrincipal, ID: encrypted.OwnerSubjectID}
-	if identity.Validate(owner, identity.BrowserPrincipal) != nil ||
-		identity.Can(r.Context(), s.authorizer, owner, identity.ScopeDataSourceWrite, encrypted.DataSourceID) != nil ||
+	sourceScope := identity.ScopeDataSourceWrite
+	catalog := encrypted.OperationKind == "EXPORT_OBJECT_CATALOG"
+	if catalog {
+		// 目录租约沿用发起端的使用范围，基础连接测试继续要求管理权限。
+		sourceScope = identity.ScopeDataSourceUse
+	}
+	if (catalog && request.Payload.Slot != "DATABASE_CONNECTION") || identity.Validate(owner, identity.BrowserPrincipal) != nil ||
+		identity.Can(r.Context(), s.authorizer, owner, sourceScope, encrypted.DataSourceID) != nil ||
 		identity.Can(r.Context(), s.authorizer, owner, identity.ScopeNodeUse, encrypted.NodeID) != nil {
 		if finishErr := finish(false); finishErr != nil {
 			writeAgentConnectionTestStoreError(w, finishErr)
@@ -5522,7 +3686,7 @@ func (s *Server) resolveAuthenticatedConnectionTestSecret(w http.ResponseWriter,
 			writeAgentConnectionTestStoreError(w, finishErr)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "CONNECTION_TEST_SECRET_RESOLUTION_UNAVAILABLE", "连接测试秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "CONNECTION_TEST_SECRET_RESOLUTION_UNAVAILABLE", "连接测试秘密槽位暂时不可用", true, decryptErr)
 		return
 	}
 	defer credential.Zero(plaintext)
@@ -5655,7 +3819,7 @@ func parseAuthenticatedExecutionNodeEnvironmentCheckCompletion(path string) (str
 }
 
 // agentEntry 让首次关联在没有既有机器凭据时到达受控交换端点。
-// 默认只开放 G2 固定能力；Windows 本机 MVP 显式执行模式才额外开放受租约约束的 OBDUMPER 导出路径。
+// 其余机器操作通过持久协议验证身份，执行路由还需要启用真实执行。
 func (s *Server) agentEntry(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && r.URL.Path == "/agent/v1/runtime-configuration:sync" {
 		s.syncAgentConfiguration(w, r)
@@ -5746,330 +3910,12 @@ func (s *Server) agentEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_G2_ONLY", "当前 Agent 协议仅开放关联、心跳、固定预检查与基础连接测试", false)
 		return
 	}
-	s.agentAuthenticated(w, r)
-}
-
-// agentAuthenticated 保留既有合成 Agent 协议测试适配。
-// 正式机器凭据仓储启用后，agentEntry 会在此函数之前拒绝未实现的执行相关端点。
-func (s *Server) agentAuthenticated(w http.ResponseWriter, r *http.Request) {
 	principal, err := s.provider.AuthenticateAgent(r)
 	if err != nil || identity.Validate(principal, identity.AgentPrincipal) != nil {
 		writeError(w, http.StatusUnauthorized, "AGENT_AUTHENTICATION_FAILED", "Agent 机器认证失败", false)
 		return
 	}
-	if r.Method == http.MethodPost && r.URL.Path == "/agent/v1/executions:claim" {
-		s.claimSyntheticExecution(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/agent/v1/executions/") && strings.HasSuffix(r.URL.Path, ":renew") {
-		executionID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/agent/v1/executions/"), ":renew")
-		if executionID != "" && !strings.Contains(executionID, "/") {
-			s.renewSyntheticExecution(w, r, principal, executionID)
-			return
-		}
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/agent/v1/executions/") && strings.HasSuffix(r.URL.Path, ":events:append") {
-		executionID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/agent/v1/executions/"), ":events:append")
-		if executionID != "" && !strings.Contains(executionID, "/") {
-			s.appendSyntheticExecutionEvent(w, r, principal, executionID)
-			return
-		}
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/agent/v1/executions/") && strings.HasSuffix(r.URL.Path, ":logs:append") {
-		executionID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/agent/v1/executions/"), ":logs:append")
-		if executionID != "" && !strings.Contains(executionID, "/") {
-			s.appendSyntheticLogBatch(w, r, principal, executionID)
-			return
-		}
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/agent/v1/executions/") && strings.HasSuffix(r.URL.Path, ":logs:gap") {
-		executionID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/agent/v1/executions/"), ":logs:gap")
-		if executionID != "" && !strings.Contains(executionID, "/") {
-			s.appendSyntheticLogGap(w, r, principal, executionID)
-			return
-		}
-	}
-	if r.Method == http.MethodPost && r.URL.Path == "/agent/v1/prechecks:claim" {
-		s.claimSyntheticPrecheck(w, r, principal)
-		return
-	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/agent/v1/prechecks/") && strings.HasSuffix(r.URL.Path, ":complete") {
-		precheckID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/agent/v1/prechecks/"), ":complete")
-		if precheckID != "" && !strings.Contains(precheckID, "/") {
-			s.completeSyntheticPrecheck(w, r, principal, precheckID)
-			return
-		}
-	}
 	notFound(w, r)
-}
-
-// syntheticExecutionClaimRequest 只描述固定任务的领取租约，不承载命令、凭据或路径。
-type syntheticExecutionClaimRequest struct {
-	RequestID   string `json:"requestId"`
-	TaskID      string `json:"taskId"`
-	ExecutionID string `json:"executionId"`
-	NodeID      string `json:"nodeId"`
-	LeaseID     string `json:"leaseId"`
-}
-
-// syntheticExecutionEventRequest 只允许 Agent 上报状态机定义的事实。
-// 事件负载不从 HTTP 透传，避免形成任意日志或命令写入通道。
-type syntheticExecutionEventRequest struct {
-	EventID       string                  `json:"eventId"`
-	LeaseID       string                  `json:"leaseId"`
-	LeaseEpoch    int64                   `json:"leaseEpoch"`
-	Sequence      int64                   `json:"sequence"`
-	Type          agentstate.EventType    `json:"type"`
-	NoProcess     bool                    `json:"noProcess"`
-	ProcessExited bool                    `json:"processExited"`
-	ToolTerminal  agentstate.ToolTerminal `json:"toolTerminal"`
-	ResultFacts   agentstate.ResultFacts  `json:"resultFacts"`
-}
-
-// syntheticExecutionRenewRequest 只能续期已领取的租约，不能改变任务绑定。
-type syntheticExecutionRenewRequest struct {
-	RequestID  string `json:"requestId"`
-	LeaseID    string `json:"leaseId"`
-	LeaseEpoch int64  `json:"leaseEpoch"`
-}
-
-// claimSyntheticExecution 在协调器先生成租约，再将同一领取事实写入 SQLite。
-// 该 G2 适配不启动子进程；初始 SCHEDULED 事件占用序号一，后续 Agent 事件从二开始。
-func (s *Server) claimSyntheticExecution(w http.ResponseWriter, r *http.Request, principal identity.Principal) {
-	if s.coordinator == nil || s.executions == nil || s.precheckTTL <= 0 {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成 Agent 协议", false)
-		return
-	}
-	var request syntheticExecutionClaimRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	grant, err := s.coordinator.Claim(agentstate.ClaimRequest{RequestID: request.RequestID, TaskID: request.TaskID, ExecutionID: request.ExecutionID, NodeID: request.NodeID, AgentID: principal.ID, LeaseID: request.LeaseID, LeaseTTL: s.precheckTTL})
-	if errors.Is(err, agentstate.ErrClaimIneligible) || errors.Is(err, agentstate.ErrTaskAlreadyClaimed) {
-		writeError(w, http.StatusConflict, "EXECUTION_CLAIM_REJECTED", "当前 Agent 无可领取的任务", true)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false)
-		return
-	}
-	scheduledEventID := "scheduled-" + request.ExecutionID
-	if _, err := s.coordinator.Append(agentstate.Event{EventID: scheduledEventID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, Sequence: 1, Type: agentstate.EventScheduled}); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true)
-		return
-	}
-	err = s.executions.ClaimTask(r.Context(), store.Claim{ExecutionID: grant.ExecutionID, TaskID: request.TaskID, NodeID: request.NodeID, AgentID: principal.ID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, IssuedAt: time.Now().UTC(), ExpiresAt: grant.ExpiresAt, EventID: scheduledEventID, RequestID: request.RequestID})
-	if err != nil && !errors.Is(err, store.ErrAlreadyClaimed) {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "grant": grant, "nextEventSequence": 2, "realExecutionEnabled": false})
-}
-
-// renewSyntheticExecution 统一以控制面时钟续期，并同步安全租约投影。
-func (s *Server) renewSyntheticExecution(w http.ResponseWriter, r *http.Request, principal identity.Principal, executionID string) {
-	if s.coordinator == nil || s.executions == nil || s.precheckTTL <= 0 {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成 Agent 协议", false)
-		return
-	}
-	var request syntheticExecutionRenewRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	snapshot, err := s.coordinator.Snapshot(executionID)
-	if err != nil || snapshot.AgentID != principal.ID {
-		writeError(w, http.StatusConflict, "EXECUTION_LEASE_REJECTED", "任务租约无效", false)
-		return
-	}
-	grant, err := s.coordinator.Renew(agentstate.RenewRequest{RequestID: request.RequestID, ExecutionID: executionID, LeaseID: request.LeaseID, LeaseEpoch: request.LeaseEpoch, LeaseTTL: s.precheckTTL})
-	if err != nil {
-		writeError(w, http.StatusConflict, "EXECUTION_LEASE_REJECTED", "任务租约无效", false)
-		return
-	}
-	if err := s.executions.RenewExecutionLease(r.Context(), store.LeaseRenewal{ExecutionID: executionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, AgentID: principal.ID, ExpiresAt: grant.ExpiresAt}); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_LEASE_UNAVAILABLE", "任务租约暂时无法续期", true)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "grant": grant, "realExecutionEnabled": false})
-}
-
-// appendSyntheticExecutionEvent 先由状态机判定租约和顺序，再保存不含原始负载的接受事实。
-func (s *Server) appendSyntheticExecutionEvent(w http.ResponseWriter, r *http.Request, principal identity.Principal, executionID string) {
-	if s.coordinator == nil || s.executions == nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成 Agent 协议", false)
-		return
-	}
-	var request syntheticExecutionEventRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	snapshot, err := s.coordinator.Snapshot(executionID)
-	if err != nil || snapshot.AgentID != principal.ID {
-		writeError(w, http.StatusConflict, "EXECUTION_LEASE_REJECTED", "任务租约无效", false)
-		return
-	}
-	result, err := s.coordinator.Append(agentstate.Event{EventID: request.EventID, ExecutionID: executionID, LeaseID: request.LeaseID, LeaseEpoch: request.LeaseEpoch, Sequence: request.Sequence, Type: request.Type, Facts: agentstate.Facts{NoProcess: request.NoProcess, ProcessExited: request.ProcessExited, ToolTerminal: request.ToolTerminal, ResultFacts: request.ResultFacts}})
-	if errors.Is(err, agentstate.ErrEventSequenceReused) || errors.Is(err, agentstate.ErrInvalidStateMutation) || errors.Is(err, agentstate.ErrEventRejected) {
-		writeError(w, http.StatusConflict, "EXECUTION_EVENT_REJECTED", "任务事件不符合当前状态", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false)
-		return
-	}
-	if result.Decision == agentstate.EventGap || result.Decision == agentstate.EventStale {
-		writeJSON(w, http.StatusConflict, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSequence})
-		return
-	}
-	if result.Decision == agentstate.EventAccepted {
-		err = s.executions.AppendExecutionEvent(r.Context(), store.ExecutionEvent{EventID: request.EventID, ExecutionID: executionID, LeaseID: request.LeaseID, LeaseEpoch: request.LeaseEpoch, EventSeq: request.Sequence, EventType: string(request.Type), PayloadJSON: `{"mode":"synthetic"}`, ReceivedAt: time.Now().UTC()})
-		if err != nil && !errors.Is(err, store.ErrEventRejected) {
-			writeError(w, http.StatusServiceUnavailable, "EXECUTION_EVENT_UNAVAILABLE", "任务事件暂时无法保存", true)
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSequence, "state": result.Snapshot.State, "realExecutionEnabled": false})
-}
-
-// syntheticLogBatchRequest 将日志批次绑定到当前领取租约，避免任意 Agent 写入其他任务。
-type syntheticLogBatchRequest struct {
-	LeaseID    string          `json:"leaseId"`
-	LeaseEpoch int64           `json:"leaseEpoch"`
-	Batch      logstream.Batch `json:"batch"`
-}
-
-// syntheticLogGapRequest 只保留序号缺口事实，不保留 Agent 提供的原因文本。
-type syntheticLogGapRequest struct {
-	LeaseID    string              `json:"leaseId"`
-	LeaseEpoch int64               `json:"leaseEpoch"`
-	Gap        logstream.GapNotice `json:"gap"`
-}
-
-// syntheticLogStore 在未配置持久分段存储时保留 G2 的已脱敏内存投影。
-// 配置持久存储后，普通日志批次只走文件 fsync 与 SQLite 索引，避免两套正文产生不一致。
-type syntheticLogStore struct {
-	mu         sync.Mutex
-	ledger     *logstream.BatchLedger
-	persistent *logstream.PersistentStore
-	byTask     map[string][]logstream.Record
-}
-
-func newSyntheticLogStore(ledger *logstream.BatchLedger, persistent *logstream.PersistentStore) *syntheticLogStore {
-	if ledger == nil && persistent == nil {
-		return nil
-	}
-	return &syntheticLogStore{ledger: ledger, persistent: persistent, byTask: make(map[string][]logstream.Record)}
-}
-
-func (s *syntheticLogStore) appendBatch(ctx context.Context, taskID, executionID string, batch logstream.Batch) (logstream.BatchResult, error) {
-	if s.persistent != nil {
-		return s.persistent.Append(ctx, executionID, batch)
-	}
-	if s.ledger == nil {
-		return logstream.BatchResult{}, logstream.ErrInvalidInput
-	}
-	for _, record := range batch.Records {
-		redacted, err := (logstream.Policy{Version: batch.PolicyVersion}).Redact(record.Message)
-		if err != nil || redacted != record.Message {
-			return logstream.BatchResult{}, logstream.ErrPolicyRejected
-		}
-	}
-	result, err := s.ledger.Accept(batch)
-	if err != nil || result.Decision != logstream.BatchAccepted {
-		return result, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.byTask[taskID] = append(s.byTask[taskID], batch.Records...)
-	return result, nil
-}
-
-func (s *syntheticLogStore) appendGap(ctx context.Context, taskID, executionID string, gap logstream.GapNotice) (logstream.BatchResult, error) {
-	if s.persistent != nil {
-		return s.persistent.AppendGap(ctx, executionID, gap)
-	}
-	if s.ledger == nil {
-		return logstream.BatchResult{}, logstream.ErrInvalidInput
-	}
-	result, err := s.ledger.AcceptGap(gap)
-	if err != nil || result.Decision != logstream.BatchAccepted {
-		return result, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.byTask[taskID] = append(s.byTask[taskID], logstream.Record{StreamID: gap.StreamID, SourceKind: gap.SourceKind, SourceEpoch: gap.SourceEpoch, SourceSeq: gap.FirstSeq, Kind: logstream.RecordGap, Message: "日志序号存在缺口", IntegrityCode: gap.ReasonCode, PolicyVersion: gap.PolicyVersion, ParserVersion: gap.ParserVersion, ReceivedAt: time.Now().UTC()})
-	return result, nil
-}
-
-func (s *syntheticLogStore) records(taskID string) []logstream.Record {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]logstream.Record(nil), s.byTask[taskID]...)
-}
-
-func (s *syntheticLogStore) persistentStore() *logstream.PersistentStore {
-	if s == nil {
-		return nil
-	}
-	return s.persistent
-}
-
-// appendSyntheticLogBatch 拒绝含未脱敏键值的批次，并由批次账本处理重复与序号缺口。
-func (s *Server) appendSyntheticLogBatch(w http.ResponseWriter, r *http.Request, principal identity.Principal, executionID string) {
-	if s.coordinator == nil || s.logs == nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成日志协议", false)
-		return
-	}
-	var request syntheticLogBatchRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	snapshot, err := s.coordinator.Snapshot(executionID)
-	if err != nil || snapshot.AgentID != principal.ID || snapshot.LeaseID != request.LeaseID || snapshot.LeaseEpoch != request.LeaseEpoch || request.Batch.StreamID != executionID {
-		writeError(w, http.StatusConflict, "EXECUTION_LEASE_REJECTED", "任务租约无效", false)
-		return
-	}
-	result, err := s.logs.appendBatch(r.Context(), snapshot.TaskID, executionID, request.Batch)
-	if errors.Is(err, logstream.ErrBatchGap) {
-		writeJSON(w, http.StatusConflict, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSeq})
-		return
-	}
-	if errors.Is(err, logstream.ErrPolicyRejected) || errors.Is(err, logstream.ErrInvalidInput) || errors.Is(err, logstream.ErrBatchConflict) {
-		writeError(w, http.StatusBadRequest, "LOG_BATCH_REJECTED", "日志批次不符合安全约束", false)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "LOG_BATCH_UNAVAILABLE", "日志批次暂时无法保存", true)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSeq, "realExecutionEnabled": false})
-}
-
-// appendSyntheticLogGap 记录可审查的序号缺口，不接受或展示 Agent 的原因原文。
-func (s *Server) appendSyntheticLogGap(w http.ResponseWriter, r *http.Request, principal identity.Principal, executionID string) {
-	if s.coordinator == nil || s.logs == nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成日志协议", false)
-		return
-	}
-	var request syntheticLogGapRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	snapshot, err := s.coordinator.Snapshot(executionID)
-	if err != nil || snapshot.AgentID != principal.ID || snapshot.LeaseID != request.LeaseID || snapshot.LeaseEpoch != request.LeaseEpoch || request.Gap.StreamID != executionID {
-		writeError(w, http.StatusConflict, "EXECUTION_LEASE_REJECTED", "任务租约无效", false)
-		return
-	}
-	result, err := s.logs.appendGap(r.Context(), snapshot.TaskID, executionID, request.Gap)
-	if errors.Is(err, logstream.ErrBatchGap) {
-		writeJSON(w, http.StatusConflict, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSeq})
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "LOG_GAP_REJECTED", "日志缺口不符合安全约束", false)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSeq, "realExecutionEnabled": false})
 }
 
 // taskLogCursor 将页面游标绑定到单一已授权任务和当前主体。
@@ -6084,9 +3930,8 @@ type taskLogCursor struct {
 	RecordOffset  int    `json:"recordOffset"`
 }
 
-// listSyntheticLogs 在配置持久段存储时读取固定水位页或最后可靠游标之后的增量。
-// 未配置时才保留 G2 内存投影，不能把该降级路径描述为可跨重启恢复的日志。
-func (s *Server) listSyntheticLogs(w http.ResponseWriter, r *http.Request, principal identity.Principal, taskID string) {
+// listTaskLogs 从持久日志段读取固定水位页或最后可靠游标之后的增量。
+func (s *Server) listTaskLogs(w http.ResponseWriter, r *http.Request, principal identity.Principal, taskID string) {
 	if s.tasks == nil || s.logs == nil {
 		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置日志查询依赖", false)
 		return
@@ -6097,65 +3942,57 @@ func (s *Server) listSyntheticLogs(w http.ResponseWriter, r *http.Request, princ
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true, err)
 		return
 	}
-	if persistent := s.logs.persistentStore(); persistent != nil {
-		cursorValue := strings.TrimSpace(r.URL.Query().Get("cursor"))
-		afterValue := strings.TrimSpace(r.URL.Query().Get("after"))
-		if cursorValue != "" && afterValue != "" {
+	cursorValue := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	afterValue := strings.TrimSpace(r.URL.Query().Get("after"))
+	if cursorValue != "" && afterValue != "" {
+		writeError(w, http.StatusBadRequest, "CURSOR_INVALID", "日志游标无效", false)
+		return
+	}
+	var records []logstream.Record
+	var next, last *logstream.PageCursor
+	if afterValue != "" {
+		after, ok := decodeTaskLogCursor(afterValue, principal.ID, taskID)
+		if !ok {
 			writeError(w, http.StatusBadRequest, "CURSOR_INVALID", "日志游标无效", false)
 			return
 		}
-		var records []logstream.Record
-		var next, last *logstream.PageCursor
-		if afterValue != "" {
-			after, ok := decodeTaskLogCursor(afterValue, principal.ID, taskID)
+		records, next, last, err = s.logs.ReadSincePage(r.Context(), taskID, after)
+	} else {
+		var cursor *logstream.PageCursor
+		if cursorValue != "" {
+			var ok bool
+			cursor, ok = decodeTaskLogCursor(cursorValue, principal.ID, taskID)
 			if !ok {
 				writeError(w, http.StatusBadRequest, "CURSOR_INVALID", "日志游标无效", false)
 				return
 			}
-			records, next, last, err = persistent.ReadSincePage(r.Context(), taskID, after)
-		} else {
-			var cursor *logstream.PageCursor
-			if cursorValue != "" {
-				var ok bool
-				cursor, ok = decodeTaskLogCursor(cursorValue, principal.ID, taskID)
-				if !ok {
-					writeError(w, http.StatusBadRequest, "CURSOR_INVALID", "日志游标无效", false)
-					return
-				}
-			}
-			records, next, last, err = persistent.ReadPage(r.Context(), taskID, cursor)
 		}
-		if errors.Is(err, logstream.ErrRetentionExpired) {
-			writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "items": []any{}, "integrity": "EXPIRED"})
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "LOG_QUERY_UNAVAILABLE", "日志暂时不可读取", true)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"requestId":          requestID(w),
-			"items":              taskLogResponses(records),
-			"nextCursor":         optionalTaskLogCursor(next, principal.ID, taskID),
-			"lastReliableCursor": optionalTaskLogCursor(last, principal.ID, taskID),
-			"integrity":          "PERSISTED_DOUBLE_REDACTED",
-		})
+		records, next, last, err = s.logs.ReadPage(r.Context(), taskID, cursor)
+	}
+	if errors.Is(err, logstream.ErrRetentionExpired) {
+		writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "items": []any{}, "integrity": "EXPIRED"})
 		return
 	}
-	integrity := "SYNTHETIC_MEMORY"
-	if s.realExecutionEnabled {
-		integrity = "MEMORY_PROJECTION"
+	if err != nil {
+		writeDependencyError(w, http.StatusServiceUnavailable, "LOG_QUERY_UNAVAILABLE", "日志暂时不可读取", true, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "items": taskLogResponses(s.logs.records(taskID)), "integrity": integrity, "realExecutionEnabled": s.realExecutionEnabled})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"requestId":          requestID(w),
+		"items":              taskLogResponses(records),
+		"nextCursor":         optionalTaskLogCursor(next, principal.ID, taskID),
+		"lastReliableCursor": optionalTaskLogCursor(last, principal.ID, taskID),
+		"integrity":          "PERSISTED_DOUBLE_REDACTED",
+	})
 }
 
 // streamTaskLogs 为一个已授权且活动中的任务提供持久日志的单向增量传输。
 // SSE 事件只在文件 fsync 与 SQLite 批次登记均成功后发送；连接恢复本身不表示 Agent 端没有缺口。
 func (s *Server) streamTaskLogs(w http.ResponseWriter, r *http.Request, principal identity.Principal, taskID string) {
-	if s.tasks == nil || s.logs == nil || s.logs.persistentStore() == nil {
+	if s.tasks == nil || s.logs == nil {
 		writeError(w, http.StatusServiceUnavailable, "LOG_STREAM_UNAVAILABLE", "当前环境尚未配置持久日志流", true)
 		return
 	}
@@ -6167,7 +4004,6 @@ func (s *Server) streamTaskLogs(w http.ResponseWriter, r *http.Request, principa
 		writeError(w, http.StatusConflict, "LOG_STREAM_INACTIVE", "当前任务没有活动日志流", false)
 		return
 	}
-	persistent := s.logs.persistentStore()
 	afterValue := strings.TrimSpace(r.URL.Query().Get("after"))
 	if afterValue == "" {
 		afterValue = strings.TrimSpace(r.Header.Get("Last-Event-ID"))
@@ -6190,67 +4026,87 @@ func (s *Server) streamTaskLogs(w http.ResponseWriter, r *http.Request, principa
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, "retry: 2000\n\n")
-	flusher.Flush()
-
-	updates := persistent.Subscribe()
-	last, err := s.writeTaskLogStreamPage(r.Context(), w, principal, taskID, after)
-	if err != nil {
+	if _, err := io.WriteString(w, "retry: 2000\n\n"); err != nil {
 		return
 	}
+	flusher.Flush()
+
+	updates, unsubscribe := s.logs.SubscribeTask(taskID)
+	defer unsubscribe()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
-	for {
+	last := after
+	for pending := true; ; {
+		if pending {
+			next, more, err := s.writeTaskLogStreamPage(w, r, flusher, principal, taskID, last)
+			if err != nil {
+				recordTaskLogStreamEnd(r, taskID, err)
+				return
+			}
+			last, pending = next, more
+			if pending {
+				// 同一次通知可对应多页已登记日志，继续补齐并逐页复验授权。
+				continue
+			}
+		}
 		select {
 		case <-r.Context().Done():
 			return
 		case <-updates:
-			var pageErr error
-			last, pageErr = s.writeTaskLogStreamPage(r.Context(), w, principal, taskID, last)
-			if pageErr != nil {
+			pending = true
+		case <-heartbeat.C:
+			if err := s.verifyTaskLogStream(r, principal, taskID); err != nil {
+				recordTaskLogStreamEnd(r, taskID, err)
 				return
 			}
-		case <-heartbeat.C:
-			_, _ = io.WriteString(w, ": heartbeat\n\n")
+			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}
 }
 
-func (s *Server) writeTaskLogStreamPage(ctx context.Context, w http.ResponseWriter, principal identity.Principal, taskID string, after *logstream.PageCursor) (*logstream.PageCursor, error) {
-	// 长连接不能复用建立时的授权结论；权限撤销后直接关闭流，避免继续发送任何新记录。
-	if _, err := s.readTaskSummary(ctx, principal, taskID); err != nil {
-		return after, err
+func (s *Server) verifyTaskLogStream(r *http.Request, principal identity.Principal, taskID string) error {
+	if err := r.Context().Err(); err != nil {
+		return err
 	}
-	persistent := s.logs.persistentStore()
-	flusher, flushOK := responseFlusher(w)
-	if !flushOK {
-		return after, errors.New("日志流响应不支持刷新")
+	// 会话注销、到期或任务授权撤销后关闭长连接，禁止继续发送新记录。
+	current, err := s.provider.AuthenticateBrowser(r)
+	if err != nil || current != principal {
+		return identity.ErrUnauthenticated
 	}
-	current := after
-	for sent := 0; sent < 200; sent++ {
-		record, last, found, err := persistent.ReadNextSince(ctx, taskID, current)
+	_, err = s.readTaskSummary(r.Context(), current, taskID)
+	return err
+}
+
+func (s *Server) writeTaskLogStreamPage(w http.ResponseWriter, r *http.Request, flusher http.Flusher, principal identity.Principal, taskID string, after *logstream.PageCursor) (*logstream.PageCursor, bool, error) {
+	if err := s.verifyTaskLogStream(r, principal, taskID); err != nil {
+		return after, false, err
+	}
+	page, more, err := s.logs.ReadStreamPage(r.Context(), taskID, after)
+	if err != nil || len(page) == 0 {
+		return after, false, err
+	}
+	for _, entry := range page {
+		if err := r.Context().Err(); err != nil {
+			return after, false, err
+		}
+		payload, err := json.Marshal(taskLogResponseOf(entry.Record))
 		if err != nil {
-			return current, err
+			return after, false, err
 		}
-		if !found {
-			break
-		}
-		payload, marshalErr := json.Marshal(taskLogResponses([]logstream.Record{record})[0])
-		if marshalErr != nil {
-			return current, marshalErr
-		}
-		cursor := encodeTaskLogCursor(last, principal.ID, taskID)
+		cursor := encodeTaskLogCursor(&entry.Cursor, principal.ID, taskID)
 		if cursor == "" {
-			return current, logstream.ErrStorageCorrupt
+			return after, false, logstream.ErrStorageCorrupt
 		}
 		if _, err := fmt.Fprintf(w, "id: %s\nevent: log\ndata: %s\n\n", cursor, payload); err != nil {
-			return current, err
+			return after, false, err
 		}
 		flusher.Flush()
-		current = last
 	}
-	return current, nil
+	last := page[len(page)-1].Cursor
+	return &last, more, nil
 }
 
 // responseFlusher 解开仅附加响应元数据的包装层，保留 SSE 对底层刷新能力的准确判断。
@@ -6367,93 +4223,30 @@ type taskLogResponse struct {
 func taskLogResponses(records []logstream.Record) []taskLogResponse {
 	items := make([]taskLogResponse, 0, len(records))
 	for _, record := range records {
-		items = append(items, taskLogResponse{
-			SourceSeq:     record.SourceSeq,
-			Kind:          string(record.Kind),
-			Message:       record.Message,
-			IntegrityCode: record.IntegrityCode,
-			ReceivedAt:    record.ReceivedAt.UTC().Format(time.RFC3339Nano),
-		})
+		items = append(items, taskLogResponseOf(record))
 	}
 	return items
 }
 
-// syntheticPrecheckClaimRequest 只包含固定预检查的领取标识，不能夹带命令或 SQL。
-type syntheticPrecheckClaimRequest struct {
-	RequestID  string `json:"requestId"`
-	PrecheckID string `json:"precheckId"`
-	NodeID     string `json:"nodeId"`
-	LeaseID    string `json:"leaseId"`
+func taskLogResponseOf(record logstream.Record) taskLogResponse {
+	return taskLogResponse{
+		SourceSeq:     record.SourceSeq,
+		Kind:          string(record.Kind),
+		Message:       record.Message,
+		IntegrityCode: record.IntegrityCode,
+		ReceivedAt:    record.ReceivedAt.UTC().Format(time.RFC3339Nano),
+	}
 }
 
-// syntheticPrecheckCompletionRequest 只能上报完成布尔事实，不允许覆盖冻结绑定。
-type syntheticPrecheckCompletionRequest struct {
-	RequestID  string `json:"requestId"`
-	LeaseID    string `json:"leaseId"`
-	LeaseEpoch int64  `json:"leaseEpoch"`
-	Succeeded  bool   `json:"succeeded"`
-}
-
-// claimSyntheticPrecheck 仅为 G2 合成 Agent 提供固定预检查租约。
-func (s *Server) claimSyntheticPrecheck(w http.ResponseWriter, r *http.Request, principal identity.Principal) {
-	if s.coordinator == nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成 Agent 协议", false)
-		return
-	}
-	var request syntheticPrecheckClaimRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	grant, err := s.coordinator.ClaimPrecheck(agentstate.PrecheckClaimRequest{RequestID: request.RequestID, PrecheckID: request.PrecheckID, NodeID: request.NodeID, AgentID: principal.ID, LeaseID: request.LeaseID, LeaseTTL: s.precheckTTL})
-	if errors.Is(err, agentstate.ErrClaimIneligible) || errors.Is(err, agentstate.ErrUnknownExecution) {
-		writeError(w, http.StatusConflict, "PRECHECK_CLAIM_REJECTED", "当前 Agent 无可领取的预检查", true)
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "grant": map[string]any{"precheckId": grant.PrecheckID, "leaseId": grant.LeaseID, "leaseEpoch": grant.LeaseEpoch, "expiresAt": grant.ExpiresAt.Format(time.RFC3339Nano), "binding": grant.Binding}})
-}
-
-// completeSyntheticPrecheck 先校验协调器中的租约和冻结绑定，再写入 SQLite 状态。
-func (s *Server) completeSyntheticPrecheck(w http.ResponseWriter, r *http.Request, principal identity.Principal, precheckID string) {
-	if s.coordinator == nil || s.prechecks == nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_PROTOCOL_NOT_CONFIGURED", "当前环境尚未配置合成 Agent 协议", false)
-		return
-	}
-	var request syntheticPrecheckCompletionRequest
-	if !decodeAgentJSON(w, r, &request) {
-		return
-	}
-	snapshot, err := s.coordinator.PrecheckSnapshot(precheckID)
-	if err != nil || snapshot.AgentID != principal.ID {
-		writeError(w, http.StatusConflict, "PRECHECK_LEASE_REJECTED", "预检查租约无效", false)
-		return
-	}
-	completed, err := s.coordinator.CompletePrecheck(agentstate.PrecheckCompletion{RequestID: request.RequestID, PrecheckID: precheckID, LeaseID: request.LeaseID, LeaseEpoch: request.LeaseEpoch, Binding: snapshot.Binding, Complete: true, Succeeded: request.Succeeded})
-	if err != nil {
-		writeError(w, http.StatusConflict, "PRECHECK_LEASE_REJECTED", "预检查租约无效", false)
-		return
-	}
-	if err := s.prechecks.CompletePrecheck(r.Context(), store.PrecheckCompletion{PrecheckID: precheckID, Succeeded: completed.State == agentstate.PrecheckSucceeded, IntegrityStatus: "COMPLETE", ResultJSON: `{"mode":"synthetic"}`, CompletedAt: time.Now().UTC()}); err != nil && !errors.Is(err, store.ErrPrecheckInvalid) {
-		writeError(w, http.StatusServiceUnavailable, "PRECHECK_COMPLETION_UNAVAILABLE", "预检查结果暂时不可用", true)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "status": string(completed.State)})
-}
-
-// decodeAgentJSON 对 Agent 协议同样限制大小和未知字段，避免测试适配放宽边界。
+// decodeAgentJSON 拒绝超出大小限制、包含未知字段或尾随数据的 Agent 请求。
 func decodeAgentJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	return decodeAgentJSONLimited(w, r, target, 1<<20)
 }
 
 // decodeAgentJSONLimited 只为目录回执扩大字节预算；其余机器接口保留原限制。
 func decodeAgentJSONLimited(w http.ResponseWriter, r *http.Request, target any, maximum int64) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maximum))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
-		writeError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false)
+	if err := decodeRequestJSON(w, r, target, maximum); err != nil {
+		writeDependencyError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false, err)
 		return false
 	}
 	return true
@@ -6468,7 +4261,7 @@ func (s *Server) listDataSources(w http.ResponseWriter, r *http.Request, princip
 	}
 	summaries, err := s.dataSource.ListDataSourceSummaries(r.Context())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "DATA_SOURCE_QUERY_UNAVAILABLE", "数据源暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "DATA_SOURCE_QUERY_UNAVAILABLE", "数据源暂时不可用", true, err)
 		return
 	}
 	items := make([]dataSourceListResponse, 0, len(summaries))
@@ -6509,7 +4302,7 @@ func (s *Server) listExecutionNodes(w http.ResponseWriter, r *http.Request, prin
 	}
 	nodes, err := s.nodeManagement.ListExecutionNodes(r.Context())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true, err)
 		return
 	}
 	items := make([]executionNodeListResponse, 0, len(nodes))
@@ -6517,7 +4310,7 @@ func (s *Server) listExecutionNodes(w http.ResponseWriter, r *http.Request, prin
 	if budgetStore, ok := s.nodeManagement.(nodeBudgetReader); ok {
 		usages, err = budgetStore.ListNodeBudgetUsages(r.Context())
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行额度暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行额度暂时不可用", true, err)
 			return
 		}
 	}
@@ -6528,7 +4321,7 @@ func (s *Server) listExecutionNodes(w http.ResponseWriter, r *http.Request, prin
 	}); available {
 		summaries, err = taskStore.ListNodeTaskSummaries(r.Context(), principal.ID, globalTaskRead)
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点任务统计暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点任务统计暂时不可用", true, err)
 			return
 		}
 	}
@@ -6541,6 +4334,9 @@ func (s *Server) listExecutionNodes(w http.ResponseWriter, r *http.Request, prin
 			continue
 		}
 		item := s.newExecutionNodeListResponse(node, heartbeatTTL)
+		if item.AgentFacts != nil {
+			item.DiskUsage = executionNodeDiskUsage(node)
+		}
 		if usages != nil {
 			attachNodeBudget(&item, node, usages[node.NodeID])
 		}
@@ -6606,7 +4402,7 @@ func (s *Server) createExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_CREATE_UNAVAILABLE", "执行节点暂时无法创建", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_CREATE_UNAVAILABLE", "执行节点暂时无法创建", true, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"requestId": requestID(w), "id": result.NodeID, "revision": 1, "managementState": "DISABLED", "replayed": result.Replayed})
@@ -6654,7 +4450,7 @@ func (s *Server) issueAgentEnrollment(w http.ResponseWriter, r *http.Request, pr
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "AGENT_ENROLLMENT_UNAVAILABLE", "Agent 关联材料暂时无法签发", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "AGENT_ENROLLMENT_UNAVAILABLE", "Agent 关联材料暂时无法签发", true, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -6680,7 +4476,7 @@ func (s *Server) getExecutionNode(w http.ResponseWriter, r *http.Request, princi
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true, err)
 		return
 	}
 	heartbeatTTL, policyAvailable := s.heartbeatTimeoutForRequest(w, r)
@@ -6737,7 +4533,7 @@ func (s *Server) updateExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_UPDATE_UNAVAILABLE", "执行节点暂时无法更新", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_UPDATE_UNAVAILABLE", "执行节点暂时无法更新", true, err)
 		return
 	}
 	node, err := s.nodeManagement.GetExecutionNode(r.Context(), nodeID)
@@ -6746,7 +4542,7 @@ func (s *Server) updateExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true, err)
 		return
 	}
 	if node.Revision != revision {
@@ -6803,7 +4599,7 @@ func (s *Server) requestExecutionNodeEnvironmentCheck(w http.ResponseWriter, r *
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "ENVIRONMENT_CHECK_REQUEST_UNAVAILABLE", "节点环境检查暂时无法请求", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "ENVIRONMENT_CHECK_REQUEST_UNAVAILABLE", "节点环境检查暂时无法请求", true, err)
 		return
 	}
 	node, err := s.nodeManagement.GetExecutionNode(r.Context(), nodeID)
@@ -6812,7 +4608,7 @@ func (s *Server) requestExecutionNodeEnvironmentCheck(w http.ResponseWriter, r *
 		return
 	}
 	if err != nil || node.Revision != result.Revision {
-		writeError(w, http.StatusServiceUnavailable, "ENVIRONMENT_CHECK_REQUEST_UNAVAILABLE", "节点环境检查结果暂时无法核对", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "ENVIRONMENT_CHECK_REQUEST_UNAVAILABLE", "节点环境检查结果暂时无法核对", true, err)
 		return
 	}
 	heartbeatTTL, policyAvailable := s.heartbeatTimeoutForRequest(w, r)
@@ -6864,7 +4660,7 @@ func (s *Server) deleteExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_DELETE_UNAVAILABLE", "执行节点删除暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_DELETE_UNAVAILABLE", "执行节点删除暂时不可用", true, err)
 		return
 	}
 	if result.Outcome != "DELETED" || result.Revision != 0 {
@@ -6907,7 +4703,7 @@ func (s *Server) enableExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true, err)
 		return
 	}
 	heartbeatTTL, policyAvailable := s.heartbeatTimeoutForRequest(w, r)
@@ -6938,7 +4734,7 @@ func (s *Server) enableExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_ENABLE_UNAVAILABLE", "执行节点暂时无法启用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_ENABLE_UNAVAILABLE", "执行节点暂时无法启用", true, err)
 		return
 	}
 	node, err = s.nodeManagement.GetExecutionNode(r.Context(), nodeID)
@@ -6947,7 +4743,7 @@ func (s *Server) enableExecutionNode(w http.ResponseWriter, r *http.Request, pri
 		return
 	}
 	if err != nil || node.Revision != revision {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_ENABLE_UNAVAILABLE", "执行节点启用结果暂时无法核对", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_ENABLE_UNAVAILABLE", "执行节点启用结果暂时无法核对", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "item": s.newAuthorizedExecutionNodeDetailResponse(r.Context(), principal, node, heartbeatTTL)})
@@ -7040,7 +4836,7 @@ func (s *Server) listExecutionNodeCandidates(w http.ResponseWriter, r *http.Requ
 	}
 	summaries, err := s.nodeCandidates.ListExecutionNodeSummaries(r.Context())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true, err)
 		return
 	}
 	items := make([]executionNodeCandidateResponse, 0, len(summaries))
@@ -7082,7 +4878,7 @@ func (s *Server) listDataSourceConnectionTestNodeCandidates(w http.ResponseWrite
 	}
 	nodes, err := s.nodeManagement.ListExecutionNodes(r.Context())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点暂时不可用", true, err)
 		return
 	}
 	items := make([]executionNodeCandidateResponse, 0, len(nodes))
@@ -7194,6 +4990,7 @@ type executionNodeCandidateResponse struct {
 // executionNodeListResponse 保持列表紧凑，只返回管理定位和失败关闭状态。
 // 完整允许根目录仅在单节点详情中返回，避免列表泄露不必要的机器路径。
 type executionNodeListResponse struct {
+	DiskUsage              *executionNodeDiskUsageResponse  `json:"diskUsage,omitempty"`
 	ExecutionQuota         *nodeExecutionQuotaResponse      `json:"executionQuota,omitempty"`
 	BudgetPolicy           executionbudget.Policy           `json:"budgetPolicy"`
 	DefaultJvmMemory       string                           `json:"defaultJvmMemory"`
@@ -7212,6 +5009,12 @@ type executionNodeListResponse struct {
 	AgentFacts             *executionNodeAgentFactsResponse `json:"agentFacts,omitempty"`
 	Revision               int64                            `json:"revision"`
 	UpdatedAt              string                           `json:"updatedAt"`
+}
+
+// executionNodeDiskUsageResponse 只返回同一磁盘采样的容量对，不包含路径或目录摘要。
+type executionNodeDiskUsageResponse struct {
+	TotalBytes     uint64 `json:"totalBytes"`
+	AvailableBytes uint64 `json:"availableBytes"`
 }
 
 // executionNodeAgentFactsResponse 只投影节点管理员可读取的当前机器摘要。
@@ -7410,6 +5213,23 @@ func executionNodeDataRootUsages(node store.ExecutionNode) []executionNodeDataRo
 	return result
 }
 
+// executionNodeDiskUsage 复用目录与当前配置的匹配校验，从同一份事实取最高使用率的容量对。
+func executionNodeDiskUsage(node store.ExecutionNode) *executionNodeDiskUsageResponse {
+	var highest *executionNodeDiskUsageResponse
+	var highestUsed float64
+	for _, usage := range executionNodeDataRootUsages(node) {
+		if usage.TotalBytes == 0 || usage.TotalBytes > 1<<53-1 || usage.AvailableBytes > usage.TotalBytes {
+			return nil
+		}
+		used := float64(usage.TotalBytes-usage.AvailableBytes) / float64(usage.TotalBytes)
+		if highest == nil || used > highestUsed {
+			highest = &executionNodeDiskUsageResponse{TotalBytes: usage.TotalBytes, AvailableBytes: usage.AvailableBytes}
+			highestUsed = used
+		}
+	}
+	return highest
+}
+
 func newDataSourceResponse(summary store.DataSourceSummary, includeLifecycleEligibility bool) dataSourceResponse {
 	response := dataSourceResponse{
 		ID: summary.DataSourceID, DisplayName: summary.DisplayName, Environment: summary.Environment,
@@ -7529,21 +5349,35 @@ func securityHeaders(next http.Handler) http.Handler {
 
 // withRequestID 在认证、解析或写入前生成唯一请求标识。
 // 系统熵源不可用时必须停止请求，不能以固定值、时间戳或计数器继续写入审计事实。
-func withRequestID(generate func() (string, error), next http.Handler) http.Handler {
+func withRequestID(generate func() (string, error), logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		ctx := servicelog.Context(r.Context(), logger)
 		value, err := generate()
 		if err != nil {
 			writeRequestIDUnavailable(w)
+			cause := servicelog.Diagnose(err, servicelog.Cause{}).ForOperation("REQUEST_ID_UNAVAILABLE", "请求标识生成失败")
+			servicelog.Event(ctx, slog.LevelError, "http", "http.request_failed", cause.Message,
+				append(cause.Fields(err), slog.Int("status_code", http.StatusServiceUnavailable))...)
 			return
 		}
-		next.ServeHTTP(&requestIDResponseWriter{ResponseWriter: w, value: value}, r)
+		ctx = servicelog.With(ctx, slog.String("request_id", value))
+		request := r.WithContext(ctx)
+		response := &requestIDResponseWriter{ResponseWriter: w, value: value}
+		defer recordHTTPPanic(request, response, started)
+		next.ServeHTTP(response, request)
+		recordHTTPResult(request, response, time.Since(started))
 	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		if response, ok := w.(*requestIDResponseWriter); ok && response.writeErr == nil {
+			response.writeErr = servicelog.WithCause(err, "HTTP_RESPONSE_ENCODE_FAILED", "服务端未能编码 JSON 响应")
+		}
+	}
 }
 
 type fieldErrorResponse struct {
@@ -7552,8 +5386,18 @@ type fieldErrorResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
+// safeErrorMessage 仅接收服务端定义的固定诊断，禁止传入请求值、响应正文和 err.Error()。
+type safeErrorMessage string
+
+func setHTTPFailure(w http.ResponseWriter, code string, message safeErrorMessage, retryable bool, cause error) {
+	if response, ok := w.(*requestIDResponseWriter); ok {
+		response.code, response.message, response.retryable, response.cause = code, message, retryable, cause
+	}
+}
+
 // writeErrorWithFields 统一保持错误信封结构，并只返回可安全关联到表单字段的校验信息。
-func writeErrorWithFields(w http.ResponseWriter, status int, code, message string, retryable bool, fieldErrors []fieldErrorResponse) {
+func writeErrorWithFields(w http.ResponseWriter, status int, code string, message safeErrorMessage, retryable bool, fieldErrors []fieldErrorResponse) {
+	setHTTPFailure(w, code, message, retryable, nil)
 	if fieldErrors == nil {
 		fieldErrors = []fieldErrorResponse{}
 	}
@@ -7567,8 +5411,16 @@ func writeErrorWithFields(w http.ResponseWriter, status int, code, message strin
 	})
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string, retryable bool) {
+func writeError(w http.ResponseWriter, status int, code string, message safeErrorMessage, retryable bool) {
 	writeErrorWithFields(w, status, code, message, retryable, nil)
+}
+
+// writeDependencyError 仅在本机日志中补充依赖错误的分类，API 错误信封维持既有投影。
+func writeDependencyError(w http.ResponseWriter, status int, code string, message safeErrorMessage, retryable bool, cause error) {
+	writeError(w, status, code, message, retryable)
+	if response, ok := w.(*requestIDResponseWriter); ok {
+		response.cause = cause
+	}
 }
 
 // writeRequestIDUnavailable 是请求尚未进入业务边界时的失败关闭响应。
@@ -7661,7 +5513,7 @@ func (s *Server) listExportConfigTemplates(w http.ResponseWriter, r *http.Reques
 	}
 	templates, err := read(r.Context(), principal.ID)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_QUERY_FAILED", "模板查询失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_QUERY_FAILED", "模板查询失败", true, err)
 		return
 	}
 	items := make([]templateResponse, 0, len(templates))
@@ -7713,7 +5565,7 @@ func (s *Server) saveTaskTemplate(w http.ResponseWriter, r *http.Request, princi
 			notFound(w, r)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务暂时不可用", true, err)
 		return
 	}
 	if source.State != "SUCCEEDED" || source.ReconciliationRequired {
@@ -7734,7 +5586,7 @@ func (s *Server) saveTaskTemplate(w http.ResponseWriter, r *http.Request, princi
 	}
 	configJSON, err := templateConfigFromSource(source.SnapshotJSON)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_SNAPSHOT_UNAVAILABLE", "任务快照暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_SNAPSHOT_UNAVAILABLE", "任务快照暂时不可用", true, err)
 		return
 	}
 	templateID := newOpaqueID()
@@ -7756,7 +5608,7 @@ func (s *Server) saveTaskTemplate(w http.ResponseWriter, r *http.Request, princi
 			writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", false)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_CREATE_FAILED", "模板创建失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_CREATE_FAILED", "模板创建失败", true, err)
 		return
 	}
 	status := http.StatusCreated
@@ -7823,7 +5675,7 @@ func (s *Server) updateExportConfigTemplate(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusPreconditionFailed, "REVISION_CONFLICT", "模板已发生变化，请刷新后重试", false)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_UPDATE_FAILED", "模板更新失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_UPDATE_FAILED", "模板更新失败", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "revision": revision})
@@ -7856,7 +5708,7 @@ func (s *Server) deleteExportConfigTemplate(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusPreconditionFailed, "REVISION_CONFLICT", "模板已发生变化，请刷新后重试", false)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_DELETE_FAILED", "模板删除失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_DELETE_FAILED", "模板删除失败", true, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"requestId": requestID(w), "deleted": true})
@@ -7896,7 +5748,7 @@ func (s *Server) createDraftFromTemplate(w http.ResponseWriter, r *http.Request,
 			notFound(w, r)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_QUERY_FAILED", "模板查询失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_QUERY_FAILED", "模板查询失败", true, err)
 		return
 	}
 	if !templateTypeMatchesRoute(r, template.TaskType) {
@@ -7913,7 +5765,7 @@ func (s *Server) createDraftFromTemplate(w http.ResponseWriter, r *http.Request,
 	}
 	var config store.ExportConfig
 	if err := json.Unmarshal([]byte(template.ConfigJSON), &config); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_CONFIG_UNAVAILABLE", "模板配置暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_CONFIG_UNAVAILABLE", "模板配置暂时不可用", true, err)
 		return
 	}
 	writeRequest := exportDraftWriteRequest{ConfigVersion: "v6", DataSourceID: request.DataSourceID, NodeID: request.NodeID, Config: &config}
@@ -7922,7 +5774,7 @@ func (s *Server) createDraftFromTemplate(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "模板配置不符合当前可派生边界", false)
 		return
 	}
-	preview, _, _, err := s.generateExportDraft(r.Context(), normalized, "")
+	preview, _, _, err := s.generateNewExportDraft(r.Context(), normalized)
 	if errors.Is(err, errGeneralizedGeneratorUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, "API_DEPENDENCY_NOT_CONFIGURED", "当前环境尚未配置泛化导出能力", false)
 		return
@@ -7963,7 +5815,7 @@ func (s *Server) createDraftFromTemplate(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusUnprocessableEntity, "TEMPLATE_DRAFT_SOURCE_UNAVAILABLE", "数据源或执行节点当前不可用，请先恢复其可用性", false)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "TEMPLATE_DRAFT_CREATE_FAILED", "由模板创建草稿失败", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TEMPLATE_DRAFT_CREATE_FAILED", "由模板创建草稿失败", true, err)
 		return
 	}
 	status := http.StatusCreated

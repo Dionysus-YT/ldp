@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"ob-data-orch/internal/agentstate"
 	"ob-data-orch/internal/buildinfo"
 	"ob-data-orch/internal/commandgen"
 	"ob-data-orch/internal/store"
@@ -69,7 +68,8 @@ func Test未完成导出草稿不依赖生成器且可补齐为同一草稿(t *t
 	dependencies.Nodes, dependencies.CredentialRefs = staticNodeReader{}, staticCredentialReferenceReader{}
 	dependencies.Generator, _ = commandgen.NewDefault()
 	dependencies.Prechecks, dependencies.Tasks = &recordingPrecheckStore{}, &recordingTaskStore{}
-	dependencies.Coordinator, _ = agentstate.NewCoordinator(testClock{})
+	dependencies.AgentPrechecks = unreachableAgentPrecheckStore{}
+	dependencies.RealExecutionEnabled = true
 	dependencies.PrecheckTTL = time.Minute
 	handler = NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, dependencies)
 	for _, action := range []string{"preview-command", "precheck", "submit"} {

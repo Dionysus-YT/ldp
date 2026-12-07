@@ -107,11 +107,6 @@ func FixedChecks() []string {
 	return append([]string(nil), fixedChecks...)
 }
 
-// StorageChecks 返回对象存储专用检查清单的副本。
-func StorageChecks() []string {
-	return append([]string(nil), storageChecks...)
-}
-
 // ValidResult 只接受固定检查与状态组合的受控证据码。
 // 新证据码必须先在此契约、协议 schema 和负例测试中共同增加，不能由 Agent 自由上传。
 func ValidResult(check, status, evidenceCode string) bool {

@@ -5,7 +5,7 @@ import { useTaskLogs } from './useTaskLogs'
 import { isActiveTaskState } from './taskStatePresentation'
 
 // 详情读取是概览、冻结证据和执行事实的唯一所有者；每个会话最多一个刷新链和计时器。
-export function useTaskDetail(taskID: Readonly<Ref<string>>, createApi: (signal: AbortSignal) => TaskDetailApi = browserApi) {
+export function useTaskDetail(taskID: Readonly<Ref<string>>, logsVisible: Readonly<Ref<boolean>>, createApi: (signal: AbortSignal) => TaskDetailApi = browserApi) {
   const session = shallowRef<TaskDetailSession | null>(null)
   const overview = ref<TaskOverview | null>(null)
   const execution = ref<TaskExecution | null>(null)
@@ -18,7 +18,7 @@ export function useTaskDetail(taskID: Readonly<Ref<string>>, createApi: (signal:
   const executionFailure = ref('')
   const snapshotFailure = ref('')
   const commandFailure = ref('')
-  const taskLogs = useTaskLogs(session, execution, restrict)
+  const taskLogs = useTaskLogs(session, execution, logsVisible, restrict)
   let release = () => {}
   let cycle: { binding: TaskDetailSession; pending: Map<string, Promise<void>>; mutations: number; manual?: boolean; refreshing?: Promise<void>; timer?: ReturnType<typeof setTimeout> } | undefined
 
@@ -52,10 +52,15 @@ export function useTaskDetail(taskID: Readonly<Ref<string>>, createApi: (signal:
   watch(taskID, id => { openSession(id); void refresh() }, { immediate: true, flush: 'sync' })
   const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
   const needsRefresh = () => !cycle?.mutations && visible() && Boolean(execution.value && (isActiveTaskState(execution.value.state) || execution.value.reconciliationRequired))
+  function loadVisibleLogs(periodic = false) {
+    if (!loading.value && !failure.value && overview.value) void taskLogs.loadLogs(periodic)
+  }
+  watch(logsVisible, active => { if (active) loadVisibleLogs() })
   function onVisibility() {
     if (cycle?.timer) { clearTimeout(cycle.timer); cycle.timer = undefined }
-    if (visible() && needsRefresh()) void refresh()
     if (!visible()) taskLogs.stopLogStream()
+    else if (needsRefresh()) void refresh()
+    else loadVisibleLogs()
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
   onScopeDispose(() => { release(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility) })
@@ -112,17 +117,19 @@ export function useTaskDetail(taskID: Readonly<Ref<string>>, createApi: (signal:
       try {
         await read('overview', (api, id) => api.getTaskOverview(id), item => { overview.value = item }, failure, '无法读取任务概览。')
         if (!current.binding.active() || !overview.value) return
-        await Promise.all([loadSnapshot(), loadCommandEvidence(), loadExecution(), taskLogs.loadLogs()])
-        if (current.binding.active()) taskLogs.ensureLogStream()
+        await Promise.all([loadSnapshot(), loadCommandEvidence(), loadExecution()])
       } finally {
         if (current.binding.active()) {
           loading.value = false
           refreshing.value = false
-          refreshDone.value = Boolean(current.manual && !failure.value && !executionFailure.value && !snapshotFailure.value && !commandFailure.value && !taskLogs.logFailure.value)
+          const manual = current.manual
+          refreshDone.value = Boolean(manual && !failure.value && !executionFailure.value && !snapshotFailure.value && !commandFailure.value)
           current.manual = false
           current.refreshing = undefined
           // 失败概览保留手动重试；已载入的任务继续按原两秒周期核对事实。
           if (overview.value && !failure.value && needsRefresh()) current.timer = setTimeout(() => { void refresh() }, 2000)
+          // 日志页单独显示进度和错误。补页时任务概览、切页和下一次状态核对均可继续。
+          loadVisibleLogs(!manual)
         }
       }
     })()

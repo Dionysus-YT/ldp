@@ -148,5 +148,3 @@ export function useExportRecovery(deps: Pick<ExportForm, 'selectedDataSourceID' 
 
   return { restoreAfterReferences, currentSessionFingerprint, persistStep2Recovery }
 }
-
-export type ExportRecovery = ReturnType<typeof useExportRecovery>

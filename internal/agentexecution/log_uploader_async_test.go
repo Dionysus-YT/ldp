@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,7 +62,7 @@ func Test两个发送器共享队列不偷确认且各自清除待确认位置(t
 	}
 	// 活动发送器持有的条目不能被领取前的通用恢复吞掉。
 	recovery := &queueTestProtocol{}
-	if err := flushQueuedLogs(context.Background(), queue, recovery, "synthetic-restart", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, recovery, "synthetic-restart"); err != nil {
 		t.Fatal(err)
 	}
 	if len(recovery.batches) != 0 {
@@ -95,7 +99,7 @@ func Test发送器关闭后未确认所有权交回重启补传(t *testing.T) {
 	}
 	u.stop()
 	recovery := &queueTestProtocol{}
-	if err := flushQueuedLogs(context.Background(), queue, recovery, "synthetic-restart", ""); err != nil || len(recovery.batches) != 1 {
+	if err := ReplayPendingLogs(context.Background(), queue, recovery, "synthetic-restart"); err != nil || len(recovery.batches) != 1 {
 		t.Fatal("关闭后所有权未交回补传", err)
 	}
 }
@@ -103,6 +107,133 @@ func Test发送器关闭后未确认所有权交回重启补传(t *testing.T) {
 type blockedLogProtocol struct {
 	executionWorkerTestProtocol
 	entered chan struct{}
+}
+
+func TestWindows已确认文件短暂占用只重试本地删除(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows 文件共享语义")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	root := t.TempDir()
+	queue, err := agentlogqueue.Open(root, agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploader := newLogUploader(ctx, &queueTestProtocol{}, "synthetic-boot", queueTestGrant(), queue, nil)
+	if err := uploader.append(queueTestRecord()); err != nil {
+		t.Fatal(err)
+	}
+	_, tokens, err := queue.Pending()
+	if err != nil || len(tokens) != 1 {
+		t.Fatalf("未准备已确认条目: %v", err)
+	}
+	file, err := os.Open(filepath.Join(root, tokens[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := queue.Acknowledge(tokens[0]); !errors.Is(err, syscall.Errno(32)) {
+		t.Fatalf("未复现 Windows 共享冲突: %v", err)
+	}
+	timer := time.AfterFunc(50*time.Millisecond, func() { _ = file.Close() })
+	defer timer.Stop()
+	if err := acknowledgeQueuedLog(ctx, queue, tokens[0]); err != nil || queue.HasPending() {
+		t.Fatalf("释放占用后未及时清理已确认条目: %v", err)
+	}
+}
+
+func Test慢日志等待期间其他执行可以上传和领取(t *testing.T) {
+	root := t.TempDir()
+	queue, err := agentlogqueue.Open(root, agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	blocked := &blockedLogProtocol{entered: make(chan struct{}, 1)}
+	grant := queueTestGrant()
+	grant.ExecutionID = "execution-slow"
+	slow := newLogUploader(ctx, blocked, "synthetic-boot", grant, queue, nil)
+	slow.start()
+	defer slow.stop()
+	record := queueTestRecord()
+	record.StreamID = grant.ExecutionID
+	if err := slow.append(record); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-blocked.entered:
+	case <-ctx.Done():
+		t.Fatal("慢上传未开始")
+	}
+
+	protocol := &queueTestProtocol{}
+	grant.ExecutionID = "execution-fast"
+	fast := newLogUploader(ctx, protocol, "synthetic-boot", grant, queue, nil)
+	record.StreamID = grant.ExecutionID
+	if err := fast.append(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := fast.flush(ctx); err != nil || len(protocol.batches) != 1 || protocol.batches[0].ExecutionID != grant.ExecutionID {
+		t.Fatalf("独立上传受阻: %v", err)
+	}
+	worker := &Worker{
+		Protocol: protocol, Clock: time.Now, BootID: "synthetic-boot",
+		Runtime: Runtime{TargetPlatform: testNativePlatform(root), JavaPath: filepath.Join(root, "java.exe"),
+			ToolHome: root, WorkspaceRoot: root, SharedLogQueue: queue, Environment: []string{"SYNTHETIC=1"}, AllowedRoots: []string{root}},
+	}
+	if _, found, err := worker.RunNext(ctx); err != nil || found || protocol.claims != 1 {
+		t.Fatalf("慢上传阻塞了领取: found=%t claims=%d err=%v", found, protocol.claims, err)
+	}
+}
+
+type rejectedReplayProtocol struct {
+	queueTestProtocol
+	mu   sync.Mutex
+	sent map[string][]int64
+}
+
+func (p *rejectedReplayProtocol) AppendExecutionLog(_ context.Context, batch agentwire.ExecutionLogBatch) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent[batch.ExecutionID] = append(p.sent[batch.ExecutionID], batch.Batch.FirstSeq)
+	if batch.ExecutionID == "execution-expired" {
+		return agentwire.ErrProtocolRejected
+	}
+	return nil
+}
+
+func Test旧租约补传拒绝保留自身尾部且健康执行按序确认(t *testing.T) {
+	ctx := context.Background()
+	queue, err := agentlogqueue.Open(t.TempDir(), agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol := &rejectedReplayProtocol{sent: make(map[string][]int64)}
+	for _, id := range []string{"execution-expired", "execution-ready"} {
+		grant := queueTestGrant()
+		grant.ExecutionID = id
+		uploader := newLogUploader(ctx, protocol, "synthetic-boot", grant, queue, nil)
+		for seq := int64(1); seq <= 2; seq++ {
+			record := queueTestRecord()
+			record.StreamID, record.SourceSeq = id, seq
+			if err := uploader.append(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := ReplayPendingLogs(ctx, queue, protocol, "synthetic-restart"); !errors.Is(err, agentwire.ErrProtocolRejected) {
+		t.Fatalf("旧租约拒绝未被保留: %v", err)
+	}
+	expired, healthy := protocol.sent["execution-expired"], protocol.sent["execution-ready"]
+	if len(expired) != 1 || expired[0] != 1 || len(healthy) != 2 || healthy[0] != 1 || healthy[1] != 2 {
+		t.Fatalf("分执行补传顺序错误: rejected=%v healthy=%v", expired, healthy)
+	}
+	files, err := queue.PendingFiles()
+	if err != nil || len(files) != 2 || files[0].ExecutionID != "execution-expired" || files[1].ExecutionID != "execution-expired" {
+		t.Fatalf("旧执行尾部未完整保留: pending=%d err=%v", len(files), err)
+	}
 }
 
 func (p *blockedLogProtocol) AppendExecutionLog(ctx context.Context, _ agentwire.ExecutionLogBatch) error {
@@ -178,7 +309,7 @@ func Test异步日志网络阻塞时继续持久入队且关闭保留尾部可�
 		t.Fatal(err)
 	}
 	recovered := &queueTestProtocol{}
-	if err := flushQueuedLogs(context.Background(), reopened, recovered, "synthetic-restart", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), reopened, recovered, "synthetic-restart"); err != nil {
 		t.Fatal(err)
 	}
 	if len(recovered.batches) != 4 {

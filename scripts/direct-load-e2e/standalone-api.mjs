@@ -17,7 +17,7 @@ await writeFile(path.join(work, 'standalone-started.json'), JSON.stringify({ sta
 const execute = promisify(runFile), helper = path.join(root, 'artifacts/direct-load-e2e-tools/fixture-standalone.exe')
 const python = 'C:/Users/Dionysus/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
 const helperArgs = action => ['-action', action, '-database', owned.database, '-run-id', owned.runId, '-python', python]
-const client = new ApiClient(await readFile(path.join(root, 'var/dev/control-plane/data/control-plane-ca.pem')))
+const client = new ApiClient(await readFile(path.join(root, 'var/dev/ldp_server/data/ldp_server-ca.pem')))
 const state = { scope: 'LIVE_AUTHENTICATED_STANDALONE_API', runId: owned.runId, records: [], drafts: [], tasks: [], prechecks: [] }
 let fixtureCreated = false, activeTask = false, activeCheck = false
 const requireFact = (condition, code) => { if (!condition) throw new Error(code) }

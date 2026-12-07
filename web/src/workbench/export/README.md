@@ -24,7 +24,7 @@
 
 `ExportWizardView → useExportWizard → 表单 / 引用数据 / 参数 / 目录 / 草稿生命周期 / 恢复`。
 
-入口创建当前页面 API 的 AbortController、路由与组件装配。`useExportWizard` 只组合能力、初始化和导航；每个实例创建一份表单。步骤 props 使用 `exportStepModels.ts` 的显式 Pick 端口，`toRefs` 指向组合模型中的原状态，不生成副本；步骤切换不重新创建这些能力。
+入口创建当前页面 API 的 AbortController 并装配路由和组件。`useExportWizard` 组合能力、初始化和导航，每个实例创建一份表单。对象步骤通过 `createExportObjectsStepModel` 按范围、节点、数据库目录、结果集、候选、已选和筛选等职责引用现有状态。其余步骤通过同一文件的具名 `Pick` 类型声明消费范围。所有读写继续绑定同一表单，切换步骤沿用已创建的能力。
 
 | 文件 | 唯一职责 / 修改入口 |
 | --- | --- |
@@ -46,6 +46,7 @@
 | `exportPresentation.ts` | 格式选择文案、对象分类图标、环境和状态标签；无 HTTP 与提交状态 |
 | `exportWizard.css` | 搬迁前的业务布局声明，作用域只覆盖导出工作面与确认事实；复用平台 Token |
 | `exportStepModels.ts` | 步骤、摘要和确认消费的明确类型端口，不持有状态 |
+| `../../api/exportDrafts.ts` | 草稿和预检查的请求、DTO 与响应解码。统一浏览器传输提供会话、修订和具名幂等策略。 |
 
 操作提示沿用 [P0 状态与反馈规范](../../../../design-system/patterns/status-feedback.md)。草稿操作确认、复制成功和复制失败由生命周期分别持有，入口通过 `useOperationMessage` 展示短时成功；步骤消费持久说明与错误，预检查结论保持结果事实。复制请求与预览的会话序号共同阻断过期回调，反馈不持有命令或 SQL 内容。
 

@@ -14,6 +14,11 @@ final class OracleObjectMetadata {
         void accept(String name) throws SQLException;
     }
 
+    @FunctionalInterface
+    interface TypedNameConsumer {
+        void accept(String type, String name) throws SQLException;
+    }
+
     static boolean supports(String type) {
         return "PACKAGE".equals(type) || "TRIGGER".equals(type) || "SYNONYM".equals(type)
                 || "PUBLIC_SYNONYM".equals(type) || "TYPE".equals(type);
@@ -28,6 +33,22 @@ final class OracleObjectMetadata {
         try (PreparedStatement statement = prepare(connection, type, database, null);
                 ResultSet result = statement.executeQuery()) {
             while (result.next()) consume.accept(result.getString(1));
+        }
+    }
+
+    /** 四类对象在同一可见字典内读取，仍逐行核对 Schema 并按类型分组。 */
+    static void readAllObjectsGroups(Connection connection, String database, TypedNameConsumer consume) throws SQLException {
+        String sql = "SELECT OWNER, OBJECT_TYPE, OBJECT_NAME FROM ALL_OBJECTS WHERE OWNER = ?"
+                + " AND OBJECT_TYPE IN ('FUNCTION','PROCEDURE','PACKAGE','TYPE')";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setQueryTimeout(5);
+            statement.setString(1, database);
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    if (!database.equals(result.getString(1))) throw new SQLException();
+                    consume.accept(result.getString(2), result.getString(3));
+                }
+            }
         }
     }
 

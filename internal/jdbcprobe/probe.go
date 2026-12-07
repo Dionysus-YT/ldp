@@ -26,6 +26,7 @@ import (
 	"ob-data-orch/internal/credential"
 	"ob-data-orch/internal/exportobject"
 	"ob-data-orch/internal/precheckcontract"
+	"ob-data-orch/internal/servicelog"
 )
 
 const (
@@ -201,7 +202,8 @@ func ListObjects(ctx context.Context, runtime Runtime, request CatalogRequest) (
 		maximum = 64 * 1024
 	}
 	timeout := probeTimeout
-	if request.ObjectType == "ALL" {
+	// 完整表目录也承接纯数据模式原先的批量读取预算。
+	if request.ObjectType == "ALL" || request.ObjectType == "TABLE" && request.Keyword == "" {
 		timeout = 35 * time.Second
 	}
 	output, err := runProbeLimitedWithTimeout(ctx, runtime, input, maximum, timeout)
@@ -258,31 +260,6 @@ func parseCatalogResponseForType(output []byte, objectType string) (CatalogResul
 	return CatalogResult{Objects: response.Objects, Truncated: *response.Truncated}, nil
 }
 
-// TestConnectionInWorkspace 在预检查专属工作区中释放固定探针后执行基础连接测试。
-// 调用方仍须提供已核验的 Java 与 OBDUMPER 包内 Connector/J；该函数不接受其他本地资产路径。
-func TestConnectionInWorkspace(ctx context.Context, workspace credential.Workspace, runtime Runtime, request Request) (Result, error) {
-	probePath, probeDigest, err := Install(workspace)
-	if err != nil {
-		return Result{}, err
-	}
-	runtime.ProbePath = probePath
-	runtime.ProbeSHA256 = probeDigest
-	return TestConnection(ctx, runtime, request)
-}
-
-// TestPreflightInWorkspace 在一个预检查私有工作区中执行连接、固定对象元数据和零行读取。
-// 同一子进程只接受一次短时秘密输入，避免把连接与对象检查拆成多次秘密解析。
-func TestPreflightInWorkspace(ctx context.Context, workspace credential.Workspace, runtime Runtime, request PreflightRequest) (PreflightResult, error) {
-	probePath, probeDigest, err := Install(workspace)
-	if err != nil {
-		slog.Warn("JDBC 预检查探针未完成", "phase", "asset_install")
-		return PreflightResult{}, err
-	}
-	runtime.ProbePath = probePath
-	runtime.ProbeSHA256 = probeDigest
-	return TestPreflight(ctx, runtime, request)
-}
-
 // TestConnection 直接启动固定 Java 主类，完成 ODP 基础 JDBC 连接测试。
 // 它不向 argv 或环境变量写入连接输入；标准错误只被排空以防止子进程阻塞，绝不作为错误正文返回。
 func TestConnection(ctx context.Context, runtime Runtime, request Request) (Result, error) {
@@ -300,31 +277,6 @@ func TestConnection(ctx context.Context, runtime Runtime, request Request) (Resu
 	}
 	defer zero(output)
 	return parseResponse(output)
-}
-
-// TestPreflight 直接启动固定 Java 主类，并在一个连接中完成基础元信息和对象访问检查。
-// 它拒绝非冻结对象输入，且不会把对象或秘密写入命令行、环境变量、日志或返回错误。
-func TestPreflight(ctx context.Context, runtime Runtime, request PreflightRequest) (PreflightResult, error) {
-	if !validRuntime(runtime) {
-		slog.Warn("JDBC 预检查探针未完成", "phase", "runtime_validation")
-		return PreflightResult{}, ErrInvalidRuntime
-	}
-	if !validPreflightRequest(request) {
-		slog.Warn("JDBC 预检查探针未完成", "phase", "request_validation")
-		return PreflightResult{}, ErrInvalidRequest
-	}
-	input := encodePreflightRequest(request)
-	defer zero(input)
-	output, err := runProbe(ctx, runtime, input)
-	if err != nil {
-		return PreflightResult{}, err
-	}
-	defer zero(output)
-	result, err := parsePreflightResponse(output)
-	if err != nil {
-		slog.Warn("JDBC 预检查探针未完成", "phase", "response_validation", "category", probeResponseErrorCategory(err))
-	}
-	return result, err
 }
 
 // TestBatchPreflight 使用一次受控子进程和 JDBC 连接逐项核对冻结对象，仅返回汇总三态。
@@ -418,20 +370,6 @@ func encodeBatchPreflightRequest(request BatchPreflightRequest) []byte {
 	return result
 }
 
-// probeResponseErrorCategory 仅保留受控错误类别，不记录 JDBC 输出或连接输入。
-func probeResponseErrorCategory(err error) string {
-	switch {
-	case errors.Is(err, ErrConnectionFailed):
-		return "connection_failed"
-	case errors.Is(err, ErrDriverUnavailable):
-		return "driver_unavailable"
-	case errors.Is(err, ErrInvalidRequest):
-		return "invalid_request"
-	default:
-		return "invalid_response"
-	}
-}
-
 func runProbe(ctx context.Context, runtime Runtime, input []byte) ([]byte, error) {
 	return runProbeLimited(ctx, runtime, input, maxOutputBytes)
 }
@@ -440,7 +378,7 @@ func runProbeLimited(ctx context.Context, runtime Runtime, input []byte, maximum
 	return runProbeLimitedWithTimeout(ctx, runtime, input, maximum, probeTimeout)
 }
 
-// runProbeLimitedWithTimeout 只为五类批量目录延长单次固定探针时限。
+// runProbeLimitedWithTimeout 按请求范围限制单次固定探针时限。
 func runProbeLimitedWithTimeout(ctx context.Context, runtime Runtime, input []byte, maximum int, timeout time.Duration) ([]byte, error) {
 	return runFixedProbe(ctx, runtime, input, maximum, timeout, probeMainClass)
 }
@@ -458,21 +396,21 @@ func runFixedProbe(ctx context.Context, runtime Runtime, input []byte, maximum i
 	command.Env = append([]string(nil), runtime.Environment...)
 	stdin, err := command.StdinPipe()
 	if err != nil {
-		slog.Warn("JDBC 固定子进程未完成", "phase", "stdin_pipe")
+		recordProbeDiagnostic(ctx, "stdin_pipe", "")
 		return nil, ErrProbeFailed
 	}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
-		slog.Warn("JDBC 固定子进程未完成", "phase", "stdout_pipe")
+		recordProbeDiagnostic(ctx, "stdout_pipe", "")
 		return nil, ErrProbeFailed
 	}
 	stderr, err := command.StderrPipe()
 	if err != nil {
-		slog.Warn("JDBC 固定子进程未完成", "phase", "stderr_pipe")
+		recordProbeDiagnostic(ctx, "stderr_pipe", "")
 		return nil, ErrProbeFailed
 	}
 	if err := command.Start(); err != nil {
-		slog.Warn("JDBC 固定子进程未完成", "phase", "process_start")
+		recordProbeDiagnostic(ctx, "process_start", "")
 		return nil, ErrProbeFailed
 	}
 	writeDone := make(chan error, 1)
@@ -505,7 +443,7 @@ func runFixedProbe(ctx context.Context, runtime Runtime, input []byte, maximum i
 		if outputErr != nil {
 			phase = "stdout_read"
 		}
-		slog.Warn("JDBC 固定子进程未完成", "phase", phase)
+		recordProbeDiagnostic(ctx, phase, "")
 		zero(output)
 		return nil, ErrProbeFailed
 	}
@@ -521,11 +459,44 @@ func runFixedProbe(ctx context.Context, runtime Runtime, input []byte, maximum i
 		} else if response, decodeErr := decodeResponse(output); decodeErr == nil && response.Status == "SUCCESS" {
 			phase = "process_exit_after_success"
 		}
-		slog.Warn("JDBC 固定子进程未完成", "phase", phase)
+		recordProbeDiagnostic(ctx, phase, "")
 		zero(output)
 		return nil, ErrProbeFailed
 	}
 	return output, nil
+}
+
+func recordProbeDiagnostic(ctx context.Context, stage, category string) {
+	// 细分探针内部阶段供调试；调用层负责记录检查结果。
+	reason := jdbcProbeStages[stage]
+	if detail := jdbcProbeResponseReasons[category]; detail != "" {
+		reason += "，" + detail
+	}
+	servicelog.Event(ctx, slog.LevelDebug, "jdbc_probe", "jdbc.probe_failed", reason,
+		slog.String("stage", stage), slog.String("category", category), slog.String("error_code", "JDBC_PROBE_"+strings.ToUpper(stage)+"_FAILED"))
+}
+
+var jdbcProbeStages = map[string]string{
+	"asset_install":              "固定 JDBC 探针文件未能安装到私有工作区",
+	"runtime_validation":         "固定 JDBC 探针的 Java、驱动或隔离环境未通过核验",
+	"request_validation":         "固定 JDBC 探针请求字段未通过校验",
+	"response_validation":        "固定 JDBC 探针回执未通过校验",
+	"stdin_pipe":                 "无法创建固定 JDBC 探针的输入管道",
+	"stdout_pipe":                "无法创建固定 JDBC 探针的输出管道",
+	"stderr_pipe":                "无法创建固定 JDBC 探针的错误输出管道",
+	"process_start":              "系统未能启动固定 JDBC 探针进程",
+	"stdin_write":                "固定 JDBC 探针输入未完整写入",
+	"stdout_read":                "固定 JDBC 探针输出未完整读取",
+	"process_exit":               "固定 JDBC 探针进程异常退出",
+	"process_timeout":            "固定 JDBC 探针在执行时限内未退出",
+	"process_exit_after_success": "固定 JDBC 探针返回成功标记，但进程异常退出，未确认成功",
+}
+
+var jdbcProbeResponseReasons = map[string]string{
+	"connection_failed":  "探针未能建立数据库会话",
+	"driver_unavailable": "探针未能加载固定驱动",
+	"invalid_request":    "探针拒绝请求字段",
+	"invalid_response":   "探针响应格式或状态不符合协议",
 }
 
 func validRuntime(runtime Runtime) bool {

@@ -270,9 +270,9 @@ for (const width of [1440, 720]) {
 test('OCP 参考结构：四张指标卡、趋势与关注并列、通栏明细保留同一快照', async ({ page }) => {
   await fixture(page)
   await page.goto('/')
+  await expect(page.locator('.overview-metric-card')).toHaveCount(4)
   const headings = await page.locator('.overview-workspace h2').allTextContents()
   expect(headings).toEqual(['运行状态', '任务结果趋势', '需要关注', '我的任务', '执行节点'])
-  await expect(page.locator('.overview-metric-card')).toHaveCount(4)
   const trend = await page.getByRole('region', { name: '任务结果趋势', exact: true }).boundingBox()
   const attentionBox = await page.getByRole('region', { name: '需要关注', exact: true }).boundingBox()
   expect(trend!.y).toBe(attentionBox!.y)

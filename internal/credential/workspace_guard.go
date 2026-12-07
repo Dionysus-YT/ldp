@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"ob-data-orch/internal/servicelog"
 )
 
 // ErrWorkspaceResidual 表示私有材料尚未完成清理，必须先核对残留再接收新任务。
@@ -25,11 +27,11 @@ func workspaceGuardPath(executionRoot string) string {
 // 本进程内正常并行执行的工作区仍可共存，其他进程或重启遗留不能被默认为安全。
 func CheckWorkspaceRoot(root string) error {
 	if root == "" {
-		return ErrWorkspaceResidual
+		return servicelog.WithCause(ErrWorkspaceResidual, "EXECUTION_WORKSPACE_ROOT_MISSING", "本机私有工作区未配置，已阻止领取新任务")
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return ErrWorkspaceResidual
+		return workspaceGuardReadFailure(err, "无法解析本机私有工作区")
 	}
 	workspaceGuards.Lock()
 	defer workspaceGuards.Unlock()
@@ -39,34 +41,46 @@ func CheckWorkspaceRoot(root string) error {
 func checkWorkspaceRootLocked(root string) error {
 	directory := filepath.Join(root, "workspace-guards")
 	info, err := os.Lstat(directory)
-	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
-		return ErrWorkspaceResidual
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return workspaceGuardReadFailure(err, "无法检查执行工作区恢复护栏目录")
+	}
+	if err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+		return servicelog.WithCause(ErrWorkspaceResidual, "EXECUTION_WORKSPACE_GUARD_DIRECTORY_INVALID", "执行工作区恢复护栏不是实际目录，已阻止领取新任务")
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ErrWorkspaceResidual
+		return workspaceGuardReadFailure(err, "无法读取执行工作区恢复护栏")
 	}
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() || !workspaceGuards.active[filepath.Join(directory, entry.Name())] {
-			return ErrWorkspaceResidual
+			return servicelog.WithCause(ErrWorkspaceResidual, "EXECUTION_WORKSPACE_GUARD_UNVERIFIED", "发现未由当前进程监管的执行恢复护栏，核对前已阻止领取新任务")
 		}
 	}
 	// 兼容升级前没有护栏的私有工作区；只列平台自有 execution 目录，不读取秘密文件。
 	executions := filepath.Join(root, "executions")
 	if info, err := os.Lstat(executions); err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
-		return ErrWorkspaceResidual
+		return servicelog.WithCause(ErrWorkspaceResidual, "EXECUTION_WORKSPACE_DIRECTORY_INVALID", "私有执行根路径不是实际目录，已阻止领取新任务")
 	}
 	entries, err = os.ReadDir(executions)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ErrWorkspaceResidual
+		return workspaceGuardReadFailure(err, "无法读取历史私有执行目录")
 	}
 	for _, entry := range entries {
 		path := filepath.Join(executions, entry.Name())
 		if !entry.IsDir() || !workspaceGuards.active[workspaceGuardPath(path)] {
-			return ErrWorkspaceResidual
+			return servicelog.WithCause(ErrWorkspaceResidual, "EXECUTION_WORKSPACE_RESIDUAL", "发现待核对的历史私有执行目录，已阻止领取新任务")
 		}
 	}
 	return nil
+}
+
+func workspaceGuardReadFailure(err error, operation string) error {
+	cause := servicelog.Diagnose(err, servicelog.Cause{Code: "EXECUTION_WORKSPACE_INSPECTION_FAILED"})
+	if cause.Message != "" {
+		operation += "，" + cause.Message
+	}
+	cause.Message = operation + "，已阻止领取新任务"
+	return cause.Wrap(ErrWorkspaceResidual)
 }
 
 func registerWorkspaceGuard(executionRoot string) error {

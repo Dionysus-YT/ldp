@@ -132,6 +132,9 @@ func safetyWorker(t *testing.T, mode string) (*Worker, *safetyExecutionProtocol,
 	if err := os.Mkdir(filepath.Join(home, "lib"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(home, "lib", "synthetic.jar"), []byte("synthetic classpath bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +218,7 @@ func Test对象存储清理和断网尾部独立保留(t *testing.T) {
 		t.Fatal("未确认脱敏尾部被丢弃", err)
 	}
 	p.offline = false
-	if err := flushQueuedLogs(context.Background(), queue, p, "synthetic-restart", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, p, "synthetic-restart"); err != nil {
 		t.Fatal("尾部不能重放", err)
 	}
 }

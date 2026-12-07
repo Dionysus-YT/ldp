@@ -30,7 +30,7 @@ const workflows = {
   DRAFT_ROUNDTRIP: '页面保存读取开关与 TIME/TIMESTAMP 格式，刷新后修订及指纹保持；命令参数仍存在',
 }
 const cell = value => String(value).replaceAll('|', '\\|').replaceAll('\n', '<br>')
-const lines = ['# MySQL 本地导出端到端测试矩阵', '', `共 ${mysqlExportCases.length} 个独立场景。用例定义由 scripts/export-e2e/cases.mjs 驱动；此文件由 matrix.mjs 生成。真实结果单独记录，矩阵存在不表示已通过。`, '', '通用前提：用户授权的非生产 test-mysql、Windows AMD64 当前 Agent/控制面、独立 owner 夹具库和允许根目录下专用输出。CSV/CUT/SQL 参数通过真实 API→唯一生成器→七项预检→Agent→官方工具→结果验证。每个场景串行，危险 SQL 负例止于草稿接口。默认日志行为单独测试，其余参数场景使用独立日志目录。', '', '| 用例 | 分类/场景 | 输入变化 | 执行与预期 | 条件 |', '| --- | --- | --- | --- | --- |']
+const lines = ['# MySQL 本地导出端到端测试矩阵', '', `共 ${mysqlExportCases.length} 个独立场景。用例定义由 scripts/export-e2e/cases.mjs 驱动；此文件由 matrix.mjs 生成。真实结果单独记录，矩阵存在不表示已通过。`, '', '通用前提：用户授权的非生产 test-mysql、Windows x86_64 当前 Agent/控制面、独立 owner 夹具库和允许根目录下专用输出。CSV/CUT/SQL 参数通过真实 API→唯一生成器→七项预检→Agent→官方工具→结果验证。每个场景串行，危险 SQL 负例止于草稿接口。默认日志行为单独测试，其余参数场景使用独立日志目录。', '', '| 用例 | 分类/场景 | 输入变化 | 执行与预期 | 条件 |', '| --- | --- | --- | --- | --- |']
 for (const test of mysqlExportCases) {
   const patch = structuredClone(test.patch)
   if (patch.query?.length > 220) patch.query = `${patch.query.slice(0, 80)}…（${patch.query.length} 字符合法 SELECT）`

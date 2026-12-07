@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -53,72 +52,6 @@ type BatchResult struct {
 	LastDigest  string
 }
 
-type streamState struct {
-	nextSeq    int64
-	lastDigest string
-	accepted   map[string]string
-	gaps       map[string]struct{}
-}
-
-// BatchLedger 建模控制面的来源流序号。
-// 它只保存内存状态且不依赖文件或 SQLite；持久化实现必须在事务中保持相同的重复和冲突判定。
-type BatchLedger struct {
-	mu      sync.Mutex
-	streams map[string]*streamState
-}
-
-func NewBatchLedger() *BatchLedger { return &BatchLedger{streams: make(map[string]*streamState)} }
-
-func (l *BatchLedger) Accept(batch Batch) (BatchResult, error) {
-	sealed, err := SealBatch(batch)
-	if err != nil {
-		return BatchResult{}, err
-	}
-	if batch.Digest != "" && batch.Digest != sealed.Digest {
-		return BatchResult{}, ErrBatchConflict
-	}
-	key := streamKey(sealed.StreamID, sealed.SourceEpoch)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	state := l.state(key)
-	rangeKey := fmt.Sprintf("%d-%d", sealed.FirstSeq, sealed.LastSeq)
-	if digest, exists := state.accepted[rangeKey]; exists {
-		if digest != sealed.Digest {
-			return BatchResult{}, ErrBatchConflict
-		}
-		return BatchResult{Decision: BatchDuplicate, ExpectedSeq: state.nextSeq, LastDigest: state.lastDigest}, nil
-	}
-	if sealed.FirstSeq != state.nextSeq || sealed.PreviousDigest != state.lastDigest {
-		return BatchResult{Decision: BatchNeedGap, ExpectedSeq: state.nextSeq, LastDigest: state.lastDigest}, ErrBatchGap
-	}
-	state.accepted[rangeKey] = sealed.Digest
-	state.nextSeq = sealed.LastSeq + 1
-	state.lastDigest = sealed.Digest
-	return BatchResult{Decision: BatchAccepted, ExpectedSeq: state.nextSeq, LastDigest: state.lastDigest}, nil
-}
-
-// AcceptGap 只有在缺失范围从当前水位开始时才显式推进来源序号。
-// 缺口是完整性事实，不能作为静默重试捷径；来源、策略和解析器身份缺失时必须失败关闭。
-func (l *BatchLedger) AcceptGap(gap GapNotice) (BatchResult, error) {
-	if !validGapNotice(gap) {
-		return BatchResult{}, ErrInvalidInput
-	}
-	key := streamKey(gap.StreamID, gap.SourceEpoch)
-	gapKey := fmt.Sprintf("%d-%d-%s", gap.FirstSeq, gap.LastSeq, gap.ReasonCode)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	state := l.state(key)
-	if _, exists := state.gaps[gapKey]; exists {
-		return BatchResult{Decision: BatchDuplicate, ExpectedSeq: state.nextSeq, LastDigest: state.lastDigest}, nil
-	}
-	if gap.FirstSeq != state.nextSeq {
-		return BatchResult{Decision: BatchNeedGap, ExpectedSeq: state.nextSeq, LastDigest: state.lastDigest}, ErrBatchGap
-	}
-	state.gaps[gapKey] = struct{}{}
-	state.nextSeq = gap.LastSeq + 1
-	return BatchResult{Decision: BatchAccepted, ExpectedSeq: state.nextSeq, LastDigest: state.lastDigest}, nil
-}
-
 func validGapNotice(gap GapNotice) bool {
 	if strings.TrimSpace(gap.StreamID) == "" || gap.SourceEpoch <= 0 || gap.FirstSeq <= 0 || gap.LastSeq < gap.FirstSeq ||
 		strings.TrimSpace(gap.PolicyVersion) == "" || strings.TrimSpace(gap.ParserVersion) == "" || !validGapReasonCode(gap.ReasonCode) {
@@ -151,15 +84,6 @@ func validGapReasonCode(value string) bool {
 		}
 	}
 	return true
-}
-
-func (l *BatchLedger) state(key string) *streamState {
-	if state, exists := l.streams[key]; exists {
-		return state
-	}
-	state := &streamState{nextSeq: 1, accepted: make(map[string]string), gaps: make(map[string]struct{})}
-	l.streams[key] = state
-	return state
 }
 
 func validateBatch(batch Batch, requireDigest bool) error {
@@ -196,5 +120,3 @@ func validateBatch(batch Batch, requireDigest bool) error {
 	}
 	return nil
 }
-
-func streamKey(streamID string, epoch int64) string { return streamID + "|" + fmt.Sprint(epoch) }

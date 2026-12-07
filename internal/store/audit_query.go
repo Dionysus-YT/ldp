@@ -158,8 +158,13 @@ func (s *Store) AuditQueryRows(ctx context.Context, w auditquery.Window) ([]audi
 		}
 	}
 	if w.Before != "" {
-		predicate += ` AND ` + auditRowKey + `<?`
-		args = append(args, w.Before)
+		timeKey, eventID, ok := strings.Cut(w.Before, "|")
+		if !ok || len(timeKey) != 28 || eventID == "" {
+			return nil, auditquery.ErrCursor
+		}
+		// 保留已签发游标的编码，用与时间索引一致的两列比较推进下一页。
+		predicate += ` AND (` + auditTimeKey + `,a.audit_event_id)<(?,?)`
+		args = append(args, timeKey, eventID)
 	}
 	if w.EventID != "" {
 		predicate += ` AND a.audit_event_id=?`
@@ -168,7 +173,7 @@ func (s *Store) AuditQueryRows(ctx context.Context, w auditquery.Window) ([]audi
 	rows, err := tx.QueryContext(ctx, `SELECT `+auditRowKey+`,a.audit_event_id,a.actor_type,a.actor_id,a.action,a.object_type,COALESCE(a.object_id,''),a.result,a.request_id,a.occurred_at,
  CASE WHEN length(CAST(a.safe_diff_json AS BLOB))<=16384 THEN a.safe_diff_json ELSE '' END,
  length(CAST(a.safe_diff_json AS BLOB))+length(CAST(a.audit_event_id AS BLOB))+length(CAST(a.actor_id AS BLOB))+length(CAST(a.action AS BLOB))+length(CAST(COALESCE(a.object_id,'') AS BLOB))+length(CAST(a.request_id AS BLOB))+100
- FROM audit_events a JOIN audit_query_positions pos ON pos.audit_event_id=a.audit_event_id WHERE `+predicate+` ORDER BY `+auditRowKey+` DESC LIMIT ?`, append(args, w.Limit)...)
+ FROM audit_events a JOIN audit_query_positions pos ON pos.audit_event_id=a.audit_event_id WHERE `+predicate+` ORDER BY `+auditTimeKey+` DESC,a.audit_event_id DESC LIMIT ?`, append(args, w.Limit)...)
 	if err != nil {
 		return nil, err
 	}

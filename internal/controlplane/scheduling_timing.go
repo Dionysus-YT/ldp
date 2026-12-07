@@ -120,7 +120,7 @@ func schedulingTimingHTTPError(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, schedulingpolicy.ErrIdempotency):
 		writeError(w, 409, "IDEMPOTENCY_CONFLICT", "请求标识已用于不同变更。", false)
 	default:
-		writeError(w, 503, "SCHEDULING_TIMING_UNAVAILABLE", "调度时间策略暂不可用，未确认变更成功。", true)
+		writeDependencyError(w, 503, "SCHEDULING_TIMING_UNAVAILABLE", "调度时间策略暂不可用，未确认变更成功。", true, err)
 	}
 }
 

@@ -172,7 +172,7 @@ for (const scope of ['MINE', 'ALL'] as const) {
     await expect(page).toHaveTitle('LDP · 执行节点详情')
     const actions = page.getByRole('group', { name: '节点操作', exact: true })
     await expect(actions.getByRole('link', { name: '返回执行节点', exact: true })).toHaveAttribute('href', '/nodes')
-    await expect(actions.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ob-data-orch-agent-windows-x86_64.zip')
+    await expect(actions.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ldp_agent-windows-x86_64.zip')
     await expect(page.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveCount(1)
     const overview = page.getByRole('tab', { name: '运行概览', exact: true })
     await expect(overview).toHaveAttribute('aria-selected', 'true')

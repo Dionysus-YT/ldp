@@ -54,8 +54,8 @@ func Test导出结果资格检查覆盖清单截断后的文件(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := exportRequirements([]string{"--csv"})
-	count, _, files, ok := scanOutputFacts(root, r.observe)
-	if !ok || count != maxOutputFileFacts+1 || len(files) != maxOutputFileFacts || !r.verified() {
+	count, _, files, err := scanOutputFacts(root, r.observe)
+	if err != nil || count != maxOutputFileFacts+1 || len(files) != maxOutputFileFacts || !r.verified() {
 		t.Fatal("清单截断错误地隐藏合法结果")
 	}
 }

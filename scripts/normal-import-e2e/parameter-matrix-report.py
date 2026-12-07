@@ -30,7 +30,7 @@ def main():
     if local.get('scope') != 'LOCAL_SYNTHETIC_FILES_ONLY' or local.get('passed') is not True or len(local['records']) != 28 or not all(row['status'] == 'PASS' for row in local['records']):
         raise ValueError('LOCAL_FIXTURE_VALIDATION_FAILED')
     run = read(ROOT / 'artifacts/normal-import-retest-20261019/run.json')
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     try:
         task_count = db.execute("SELECT COUNT(*) FROM tasks t WHERE task_type='OBLOADER_NORMAL_IMPORT' AND EXISTS(SELECT 1 FROM json_each(t.planned_argv_json) n JOIN json_each(t.planned_argv_json) v ON v.key=n.key+1 WHERE n.value='--database' AND v.value=?)", (run['database'],)).fetchone()[0]
     finally:

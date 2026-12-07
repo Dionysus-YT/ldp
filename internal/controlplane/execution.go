@@ -1,10 +1,12 @@
 package controlplane
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"ob-data-orch/internal/identity"
 	"ob-data-orch/internal/importdomain"
 	"ob-data-orch/internal/logstream"
+	"ob-data-orch/internal/servicelog"
 	"ob-data-orch/internal/store"
 )
 
@@ -85,8 +88,8 @@ type agentExecutionLogGapRequest struct {
 // authenticatedExecutionAgent 只在受控真实执行模式中开放执行协议。
 // 单独的 Agent 凭据、SQLite 执行仓储和解密器缺少任一项时一律拒绝，不退化到旧合成协议。
 func (s *Server) authenticatedExecutionAgent(w http.ResponseWriter, r *http.Request) (store.AgentIdentity, AuthenticatedAgentExecutionStore, bool) {
-	executions, ok := s.executions.(AuthenticatedAgentExecutionStore)
-	if !s.realExecutionEnabled || !ok || s.agentProtocol == nil || s.decryptor == nil || s.logs == nil || s.heartbeatTTL <= 0 {
+	executions := s.executions
+	if !s.realExecutionEnabled || executions == nil || s.agentProtocol == nil || s.decryptor == nil || s.logs == nil || s.heartbeatTTL <= 0 {
 		writeError(w, http.StatusServiceUnavailable, "AGENT_EXECUTION_NOT_CONFIGURED", "当前环境尚未配置受控导出执行", false)
 		return store.AgentIdentity{}, nil, false
 	}
@@ -109,6 +112,12 @@ func validExecutionEnvelope(machine store.AgentIdentity, envelope agentExecution
 	}
 	_, err := time.Parse(time.RFC3339Nano, envelope.SentAt)
 	return err == nil
+}
+
+func executionLogContext(ctx context.Context, machine store.AgentIdentity, envelope agentExecutionEnvelope) context.Context {
+	// 机器请求标识只在认证与信封校验通过后使用，与 HTTP 请求标识分别记录。
+	return servicelog.With(ctx, slog.String("agent_request_id", envelope.RequestID),
+		slog.String("agent_id", machine.AgentID), slog.String("node_id", machine.NodeID), slog.String("boot_id", envelope.BootID))
 }
 
 // claimNextAuthenticatedExecution 由服务端选择任务并生成 execution/lease 标识。
@@ -144,21 +153,22 @@ func (s *Server) claimNextAuthenticatedExecution(w http.ResponseWriter, r *http.
 	}
 	executionID, err := identifier.NewUUIDV4()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true, err)
 		return
 	}
 	leaseID, err := identifier.NewUUIDV4()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true, err)
 		return
 	}
 	scheduledEventID, err := identifier.NewUUIDV4()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true, err)
 		return
 	}
 	now := time.Now().UTC()
-	grant, found, err := executions.ClaimNextExecution(r.Context(), store.ExecutionClaimNext{
+	ctx := executionLogContext(r.Context(), machine, request.agentExecutionEnvelope)
+	grant, found, err := executions.ClaimNextExecution(ctx, store.ExecutionClaimNext{
 		TaskType: kind,
 		AgentID:  machine.AgentID, NodeID: machine.NodeID, ExecutionID: executionID, LeaseID: leaseID,
 		ScheduledEventID: scheduledEventID, RequestID: request.RequestID, RequestDigest: executionRequestDigest("CLAIM_NEXT", request.agentExecutionEnvelope, "", request.Payload), LeaseTTL: executionLeaseTTL,
@@ -170,7 +180,7 @@ func (s *Server) claimNextAuthenticatedExecution(w http.ResponseWriter, r *http.
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_CLAIM_UNAVAILABLE", "任务领取暂时不可用", true, err)
 		return
 	}
 	if !found {
@@ -327,7 +337,7 @@ func (s *Server) resolveAuthenticatedExecutionSecret(w http.ResponseWriter, r *h
 	})
 	if err != nil {
 		_ = finish(false)
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true, err)
 		return
 	}
 	defer credential.Zero(plaintext)
@@ -352,7 +362,7 @@ func (s *Server) resolveAuthenticatedExecutionSecret(w http.ResponseWriter, r *h
 		})
 		if err != nil {
 			_ = finish(false)
-			writeError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true, err)
 			return
 		}
 		defer credential.Zero(accessKeyPlaintext)
@@ -363,7 +373,7 @@ func (s *Server) resolveAuthenticatedExecutionSecret(w http.ResponseWriter, r *h
 		})
 		if err != nil {
 			_ = finish(false)
-			writeError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true)
+			writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true, err)
 			return
 		}
 		defer credential.Zero(secretKeyPlaintext)
@@ -374,7 +384,7 @@ func (s *Server) resolveAuthenticatedExecutionSecret(w http.ResponseWriter, r *h
 	sysPlaintext, sysErr := s.decryptExportSysCredential(encrypted.SysCredential, encrypted.DataSourceID)
 	if sysErr != nil {
 		_ = finish(false)
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_SECRET_RESOLUTION_UNAVAILABLE", "导出秘密槽位暂时不可用", true, sysErr)
 		return
 	}
 	defer credential.Zero(sysPlaintext)
@@ -414,7 +424,8 @@ func (s *Server) appendAuthenticatedExecutionEvent(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusBadRequest, "AGENT_REQUEST_INVALID", "Agent 请求无效", false)
 		return
 	}
-	state, err := executions.AppendAuthenticatedExecutionEvent(r.Context(), machine.AgentID, store.ExecutionEvent{
+	ctx := executionLogContext(r.Context(), machine, request.agentExecutionEnvelope)
+	state, err := executions.AppendAuthenticatedExecutionEvent(ctx, machine.AgentID, store.ExecutionEvent{
 		EventID: request.Payload.EventID, ExecutionID: executionID, LeaseID: request.Payload.LeaseID, LeaseEpoch: request.Payload.LeaseEpoch,
 		EventSeq: request.Payload.EventSeq, EventType: request.Payload.EventType, PayloadJSON: string(payload), ReceivedAt: time.Now().UTC(),
 	})
@@ -456,14 +467,26 @@ func (s *Server) appendAuthenticatedExecutionLog(w http.ResponseWriter, r *http.
 		writeExecutionStoreError(w, err)
 		return
 	}
-	result, err := s.logs.appendBatch(r.Context(), taskID, executionID, request.Payload.Batch)
+	ctx := servicelog.With(executionLogContext(r.Context(), machine, request.agentExecutionEnvelope),
+		slog.String("task_id", taskID), slog.String("execution_id", executionID), slog.Int64("lease_epoch", request.Payload.LeaseEpoch),
+		slog.Int64("source_epoch", sealed.SourceEpoch), slog.Int64("first_seq", sealed.FirstSeq), slog.Int64("last_seq", sealed.LastSeq))
+	result, err := s.logs.Append(ctx, executionID, request.Payload.Batch)
 	if errors.Is(err, logstream.ErrBatchGap) {
+		servicelog.Event(ctx, slog.LevelDebug, "log_storage", "log.batch_out_of_order", "日志批次等待前序记录补齐",
+			slog.String("error_code", "LOG_BATCH_OUT_OF_ORDER"), slog.Int64("expected_seq", result.ExpectedSeq))
+		setHTTPFailure(w, "LOG_BATCH_OUT_OF_ORDER", "日志批次等待前序记录补齐", false, nil)
 		writeJSON(w, http.StatusConflict, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSeq})
 		return
 	}
 	if err != nil {
+		recordLogPersistFailure(ctx, "log.batch_persist_failed", "日志批次未确认持久化", err)
 		writeError(w, http.StatusBadRequest, "LOG_BATCH_REJECTED", "日志批次不符合安全约束", false)
 		return
+	}
+	if result.Decision == logstream.BatchDuplicate {
+		servicelog.Event(ctx, slog.LevelDebug, "log_storage", "log.batch_replayed", "已返回原日志批次回执")
+	} else {
+		servicelog.Event(ctx, slog.LevelDebug, "log_storage", "log.batch_committed", "日志批次已持久化")
 	}
 	writeExecutionResponse(w, "EXECUTION_LOG_ACCEPTED", executionLogConfirmationPayload(sealed, result))
 }
@@ -498,16 +521,51 @@ func (s *Server) appendAuthenticatedExecutionLogGap(w http.ResponseWriter, r *ht
 		writeExecutionStoreError(w, err)
 		return
 	}
-	result, err := s.logs.appendGap(r.Context(), taskID, executionID, request.Payload.Gap)
+	gap := request.Payload.Gap
+	ctx := servicelog.With(executionLogContext(r.Context(), machine, request.agentExecutionEnvelope),
+		slog.String("task_id", taskID), slog.String("execution_id", executionID), slog.Int64("lease_epoch", request.Payload.LeaseEpoch),
+		slog.String("source_kind", string(gap.SourceKind)), slog.Int64("source_epoch", gap.SourceEpoch),
+		slog.Int64("first_seq", gap.FirstSeq), slog.Int64("last_seq", gap.LastSeq))
+	result, err := s.logs.AppendGap(ctx, executionID, gap)
 	if errors.Is(err, logstream.ErrBatchGap) {
+		setHTTPFailure(w, "LOG_GAP_OUT_OF_ORDER", "日志缺口等待前序记录补齐", false, nil)
+		servicelog.Event(ctx, slog.LevelDebug, "log_storage", "log.gap_out_of_order", "日志缺口等待前序记录补齐",
+			slog.String("error_code", "LOG_GAP_OUT_OF_ORDER"), slog.Int64("expected_seq", result.ExpectedSeq))
 		writeJSON(w, http.StatusConflict, map[string]any{"requestId": requestID(w), "decision": result.Decision, "expectedSequence": result.ExpectedSeq})
 		return
 	}
 	if err != nil {
+		recordLogPersistFailure(ctx, "log.gap_persist_failed", "日志缺口未确认登记", err)
 		writeError(w, http.StatusBadRequest, "LOG_GAP_REJECTED", "日志缺口不符合安全约束", false)
 		return
 	}
+	if result.Decision == logstream.BatchDuplicate {
+		servicelog.Event(ctx, slog.LevelDebug, "log_storage", "log.gap_replayed", "已返回原日志缺口回执")
+	} else {
+		message := "已登记任务日志缺口，该序号范围的日志正文不完整"
+		if gap.ReasonCode == "LOCAL_SPOOL_LIMIT" {
+			message = "Agent 本地日志队列容量已达上限，控制面已登记对应日志缺口"
+		}
+		servicelog.Event(ctx, slog.LevelWarn, "log_storage", "log.gap_committed", message,
+			slog.String("error_code", gap.ReasonCode))
+	}
 	writeExecutionResponse(w, "EXECUTION_LOG_GAP_ACCEPTED", executionLogGapConfirmationPayload(request.Payload.Gap, gapDigest, result))
+}
+
+func recordLogPersistFailure(ctx context.Context, event, operation string, err error) {
+	level := slog.LevelError
+	switch {
+	case errors.Is(err, logstream.ErrBatchConflict):
+		level = slog.LevelWarn
+	case errors.Is(err, logstream.ErrInvalidInput), errors.Is(err, logstream.ErrPolicyRejected), errors.Is(err, logstream.ErrRetentionExpired):
+		level = slog.LevelDebug
+	}
+	cause := store.SQLiteCause(err)
+	if cause.Code == "" {
+		cause = logstream.StorageCause(err, servicelog.Cause{Code: "LOG_PERSISTENCE_NOT_CONFIRMED", Message: "未完成日志文件与索引登记"})
+	}
+	fields := cause.Fields(err)
+	servicelog.Event(ctx, level, "log_storage", event, operation+"，"+cause.Message, fields...)
 }
 
 // executionLogConfirmationPayload 仅回显当前已确认批次的安全定位字段。
@@ -586,6 +644,6 @@ func writeExecutionStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrEventRejected), errors.Is(err, store.ErrClaimIneligible), errors.Is(err, store.ErrPrecheckLeaseRejected):
 		writeError(w, http.StatusConflict, "EXECUTION_LEASE_REJECTED", "任务租约无效或已过期", false)
 	default:
-		writeError(w, http.StatusServiceUnavailable, "EXECUTION_PROTOCOL_UNAVAILABLE", "执行协议暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXECUTION_PROTOCOL_UNAVAILABLE", "执行协议暂时不可用", true, err)
 	}
 }

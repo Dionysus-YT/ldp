@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"ob-data-orch/internal/logstream"
 	"ob-data-orch/internal/nodefacts"
 	"ob-data-orch/internal/outputpath"
+	"ob-data-orch/internal/servicelog"
 )
 
 var (
@@ -112,11 +114,11 @@ type Worker struct {
 // 无工作时 found=false；任务已经领取后任何错误都不会自动重新领取或再次启动。
 func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runErr error) {
 	if !w.enter() {
-		return Outcome{}, false, ErrInvalidConfiguration
+		return Outcome{}, false, agentwire.OperationFailure(ErrInvalidConfiguration, "EXECUTION_WORKER_BUSY", "执行 Worker 已占用，跳过领取", nil)
 	}
 	defer w.leave()
 	if !w.validConfiguration() {
-		return Outcome{}, false, ErrInvalidConfiguration
+		return Outcome{}, false, agentwire.OperationFailure(ErrInvalidConfiguration, "EXECUTION_WORKER_CONFIGURATION_INVALID", "执行 Worker 的协议、工具或工作区配置无效，未领取任务", nil)
 	}
 	queue := w.Runtime.SharedLogQueue
 	if queue == nil {
@@ -127,24 +129,30 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 		}
 		queue, err = agentlogqueue.Open(root, agentlogqueue.DefaultMaxBytes)
 		if err != nil {
-			return Outcome{}, false, ErrExecutionRejected
+			return Outcome{}, false, executionQueueError(err, "LOG_QUEUE_OPEN_FAILED", "执行 Worker 无法打开本地日志队列，未领取任务")
 		}
 	}
-	// 尾部补传独立于新任务准入；残留护栏不能阻止已有可靠队列重放。
-	if flushQueuedLogs(ctx, queue, w.Protocol, w.BootID, "") != nil {
-		return Outcome{}, false, ErrExecutionRejected
+	// 领取前核验本地队列可恢复。网络补传由独立后台调度。
+	if err := queue.PrepareReplay(); err != nil {
+		return Outcome{}, false, executionQueueError(err, "LOG_QUEUE_RECOVERY_FAILED", "本地日志队列未通过恢复校验，未领取任务")
 	}
 	if err := credential.CheckWorkspaceRoot(w.Runtime.WorkspaceRoot); err != nil {
 		return Outcome{}, false, err
 	}
 	grant, found, err := w.Protocol.ClaimNextExecution(ctx, agentwire.ExecutionClaimNext{TaskType: w.TaskType, BootID: w.BootID, SentAt: w.now()})
 	if err != nil {
-		return Outcome{}, false, err
+		return Outcome{}, false, agentwire.OperationFailure(err, "EXECUTION_CLAIM_UNCONFIRMED", "执行租约未获控制面确认", err)
 	}
 	if !found {
+		servicelog.Event(ctx, slog.LevelDebug, "execution", "execution.claim_empty", "无可领取任务")
 		return Outcome{}, false, nil
 	}
-	if !validGrant(grant) || !w.now().Before(grant.ExpiresAt) || executionTaskType(w.TaskType) != executionTaskType(grant.TaskType) {
+	ctx = servicelog.With(ctx, slog.String("task_id", grant.TaskID), slog.String("execution_id", grant.ExecutionID),
+		slog.Int64("lease_epoch", grant.LeaseEpoch), slog.String("task_type", grant.TaskType))
+	leaseCause := executionLeaseRejection(grant, w.TaskType, w.now())
+	if leaseCause.Code != "" {
+		servicelog.Event(ctx, slog.LevelWarn, "execution", "execution.lease_rejected", leaseCause.Message,
+			slog.String("stage", "lease_validation"), slog.String("error_code", leaseCause.Code))
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	w.mu.Lock()
@@ -152,17 +160,21 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 	w.mu.Unlock()
 	actualArgvDigest, err := agentwire.ArgvDigest(grant.Argv)
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "argument_validation", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	if err := w.Protocol.AcknowledgeExecutionLease(ctx, agentwire.ExecutionLeaseAcknowledgement{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, SentAt: w.now()}); err != nil {
+		recordExecutionProtocolFailure(ctx, "lease_ack", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, err
 	}
+	servicelog.Event(ctx, slog.LevelInfo, "execution", "execution.lease_acknowledged", "执行租约校验通过并确认")
 	control, err := w.Protocol.PollExecutionControl(ctx, agentwire.ExecutionControlPoll{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, SentAt: w.now()})
 	if err != nil {
+		recordExecutionProtocolFailure(ctx, "control_poll", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, err
 	}
 	if control.CancelRequested {
+		servicelog.Event(ctx, slog.LevelInfo, "execution", "execution.cancelled_before_start", "启动已取消，工具未启动")
 		if err := w.appendEvent(ctx, grant, 3, "PROCESS_CANCELLED", map[string]any{"noProcess": true, "terminationCode": "NOT_STARTED", "treeObserved": true}); err != nil {
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, err
 		}
@@ -179,20 +191,20 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 	if !ok || (!isImport && !isDirect && !executionPaths.StorageOutput && !withinAllowedRoots(w.Runtime.TargetPlatform, executionPaths.OutputPath, w.Runtime.AllowedRoots)) ||
 		(!isImport && !isDirect && executionPaths.LogPath != "" && !withinAllowedRoots(w.Runtime.TargetPlatform, executionPaths.LogPath, w.Runtime.AllowedRoots)) ||
 		(executionPaths.TmpPath != "" && !withinAllowedRoots(w.Runtime.TargetPlatform, executionPaths.TmpPath, w.Runtime.AllowedRoots)) {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "path_validation", nil)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	var localOutputPath string
 	if !isImport && !isDirect && !executionPaths.StorageOutput {
 		localOutputPath, ok = outputpath.LocalFilesystemPath(w.Runtime.TargetPlatform, executionPaths.OutputPath)
 		if !ok {
-			_ = w.appendStartRejected(ctx, grant)
+			_ = w.appendStartRejected(ctx, grant, "path_validation", nil)
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 		}
 	}
 	workspace, err := credential.CreateWorkspace(w.Runtime.WorkspaceRoot, grant.ExecutionID)
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "workspace_create", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	cleanupReady := true
@@ -209,30 +221,38 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 			cleanupErr = agentexec.ErrCleanupNotReady
 		}
 		if cleanupErr != nil {
+			if processStopped && errors.Is(cleanupErr, agentexec.ErrCleanupNotReady) {
+				servicelog.Event(ctx, slog.LevelWarn, "execution", "execution.cleanup_deferred", "执行证据保留，待核对",
+					slog.String("error_code", "EXECUTION_EVIDENCE_PENDING"))
+			} else if processStopped {
+				cause := servicelog.Diagnose(cleanupErr, servicelog.Cause{Code: "EXECUTION_CLEANUP_FAILED", Message: "执行工作区清理失败，已隔离"})
+				servicelog.Event(ctx, slog.LevelError, "execution", "execution.cleanup_failed", cause.Message,
+					cause.Fields(cleanupErr)...)
+			}
 			outcome.Succeeded = false
 			runErr = errors.Join(runErr, cleanupErr)
 		}
 	}()
 	slot, err := w.Protocol.ResolveExecutionDatabaseConnection(ctx, agentwire.ExecutionSecretSlotRequest{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, SentAt: w.now()})
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "secret_resolution", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	defer slot.Destroy()
 	if !validExecutionSysSlot(grant.Argv, slot) || (isImport || isDirect) && slot.StorageCredential != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "secret_slot_validation", nil)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	material, err := credential.GenerateSecurityMaterialWithSys(slot.Password, slot.SysPassword)
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "security_material_generate", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	defer material.Destroy()
 	paths, err := workspace.WriteSecurityMaterial(&material)
 	material.Destroy()
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "security_material_write", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	// EX-I6 存储凭据槽位（2026-08-14）：对象存储任务在 execution 私有目录生成 core-site.xml，
@@ -241,28 +261,28 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 	if slot.StorageCredential != nil {
 		storageContent, err := credential.GenerateStorageConfiguration(slot.StorageCredential.Provider, slot.StorageCredential.AccessKey, slot.StorageCredential.SecretKey)
 		if err != nil {
-			_ = w.appendStartRejected(ctx, grant)
+			_ = w.appendStartRejected(ctx, grant, "storage_configuration_generate", err)
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 		}
 		defer credential.Zero(storageContent)
 		confDir, err := workspace.WriteStorageConfiguration(storageContent)
 		credential.Zero(storageContent)
 		if err != nil {
-			_ = w.appendStartRejected(ctx, grant)
+			_ = w.appendStartRejected(ctx, grant, "storage_configuration_write", err)
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 		}
 		toolEnvironment = append(toolEnvironment, "HADOOP_CONF_DIR="+confDir)
 	}
 	javaDigest, err := digestFile(w.Runtime.JavaPath)
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "java_validation", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	sysUser := []byte(executionSysUserArgument(grant.Argv))
 	defer credential.Zero(sysUser)
 	policy, err := executionLogPolicy(slot.Password, slot.StorageCredential, slot.SysPassword, slot.SysUsername, sysUser)
 	if err != nil {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "log_redaction", err)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 	}
 	defer policy.Destroy()
@@ -274,15 +294,15 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 	terminal := &normalImportTerminal{}
 	directTerminal := &directLoadTerminal{}
 	exportResult := &exportTerminal{}
-	sink := func(record logstream.Record) error { exportResult.observe(record); return logs.append(record) }
+	observe := exportResult.observe
 	if isImport {
 		// 解析只接收第一层脱敏后的固定工具管道；日志缺口或未知完成标记不能解锁成功。
 		tool, parser = "OBLOADER", "obloader-4.3.5-v1"
 		stdout.SourceKind, stderr.SourceKind = logstream.SourceLoaderStdout, logstream.SourceLoaderStderr
 		stdout.ParserVersion, stderr.ParserVersion = parser, parser
-		sink = func(record logstream.Record) error { terminal.observe(record); return logs.append(record) }
-		if _, valid := w.normalImportPaths(ctx, grant); !valid || !w.now().Before(grant.ExpiresAt) {
-			_ = w.appendStartRejected(ctx, grant)
+		observe = terminal.observe
+		if _, valid := w.normalImportPaths(ctx, grant); !valid {
+			_ = w.appendStartRejected(ctx, grant, "import_input_recheck", nil)
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 		}
 	}
@@ -291,16 +311,22 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 		stdout.SourceKind, stderr.SourceKind = logstream.SourceLoaderStdout, logstream.SourceLoaderStderr
 		stdout.ParserVersion, stderr.ParserVersion = parser, parser
 		directTerminal.table = grant.DirectLoad.Config.Table
-		sink = func(record logstream.Record) error { directTerminal.observe(record); return logs.append(record) }
+		observe = directTerminal.observe
 		// 文件冻结在解析秘密前和启动前分别复核，不能将预检查后的改写默认为原输入。
-		if _, valid := w.directLoadPaths(ctx, grant); !valid || !w.now().Before(grant.ExpiresAt) {
-			_ = w.appendStartRejected(ctx, grant)
+		if _, valid := w.directLoadPaths(ctx, grant); !valid {
+			_ = w.appendStartRejected(ctx, grant, "direct_load_input_recheck", nil)
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
 		}
 	}
 	if !w.now().Before(grant.ExpiresAt) {
-		_ = w.appendStartRejected(ctx, grant)
+		_ = w.appendStartRejected(ctx, grant, "lease_expired", nil)
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionRejected
+	}
+	sink := func(records []logstream.Record) error {
+		for _, record := range records {
+			observe(record)
+		}
+		return logs.append(records...)
 	}
 	process, err := agentexec.StartDirectJava(ctx, workspace, agentexec.DirectJavaLaunch{
 		Tool: tool, LeaseExpiresAt: grant.ExpiresAt, Clock: w.now,
@@ -314,9 +340,14 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 	policy.Destroy()
 	if err != nil {
 		// 已创建而监管未成立的进程不能被当作无进程；保留分配，等待租约核对。
-		if !errors.Is(err, agentexec.ErrDirectJavaProcessUncertain) {
-			_ = w.appendStartRejected(ctx, grant)
+		if errors.Is(err, agentexec.ErrDirectJavaLaunchInvalid) {
+			_ = w.appendStartRejected(ctx, grant, "runtime_launch_validation", err)
+		} else if !errors.Is(err, agentexec.ErrDirectJavaProcessUncertain) {
+			_ = w.appendStartRejected(ctx, grant, "process_start", err)
 		} else {
+			cause := servicelog.Diagnose(err, servicelog.Cause{Code: "PROCESS_SUPERVISION_UNCONFIRMED", Message: "工具进程监管未成立"})
+			servicelog.Event(ctx, slog.LevelError, "execution", "execution.process_unverified", cause.Message+"，执行待核对",
+				append(cause.Fields(err), slog.String("stage", "process_start"))...)
 			cleanupReady = false
 			processStopped = false
 		}
@@ -326,64 +357,74 @@ func (w *Worker) RunNext(ctx context.Context) (outcome Outcome, found bool, runE
 	processStopped = false
 	stopRenewal := w.maintainExecutionLease(ctx, grant)
 	defer stopRenewal()
+	processStarted := time.Now()
+	toolName := tool
+	if toolName == "" {
+		toolName = "OBDUMPER"
+	}
+	ctx = servicelog.With(ctx, slog.String("tool", toolName))
+	servicelog.Event(ctx, slog.LevelInfo, "execution", "execution.process_started", "工具进程已启动",
+		slog.Int64("event_seq", 3))
 	// 进程已经启动后，必须先等待其退出再清理任务级安全文件；即使事件网络上报失败也不能提前删除仍被 Java 使用的文件。
 	startedResult := make(chan error, 1)
 	go func() {
 		startedResult <- w.appendEvent(ctx, grant, 3, "PROCESS_STARTED", map[string]any{"pid": process.Identity().PID, "startedAt": process.Identity().StartedAt.Format(time.RFC3339Nano), "executableDigest": process.Identity().ExecutableDigest, "bootId": process.Identity().BootID, "argvDigest": actualArgvDigest})
 	}()
-	exited, exitCode, waitErr, cancelRequested, treeObserved := w.waitWithExecutionControl(ctx, grant, process)
-	processStopped = exited && (!cancelRequested || treeObserved)
+	wait := w.waitWithExecutionControl(ctx, grant, process)
+	duration := time.Since(processStarted)
+	processStopped = wait.exited && (!wait.cancelRequested || wait.treeTerminationConfirmed)
 	// 已排空管道并确认停止后先清秘密，再做可能阻塞的退出/结果网络上报。
 	if processStopped {
 		if err := workspace.CleanupMaterials(); err != nil {
 			materialCleanupErr = agentexec.ErrCleanupFailed
 		}
 	}
+	recordProcessExit(ctx, wait.exited, wait.exitCode, wait.err, wait.cancelRequested, wait.treeTerminationConfirmed, duration)
 	// 进程监管和秘密清理不等待启动事件网络响应，但退出事件仍必须排在启动确认之后。
 	startedErr := <-startedResult
 	if startedErr != nil {
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, startedErr
 	}
-	if !exited {
+	if !wait.exited {
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, ErrExecutionFailed
 	}
 	nextSequence := int64(4)
-	if cancelRequested {
+	if wait.cancelRequested {
 		terminationCode := "CANCEL_FAILED"
-		if treeObserved {
+		if wait.treeTerminationConfirmed {
 			terminationCode = "PROCESS_TREE_TERMINATED"
 		}
-		if err := w.appendEvent(ctx, grant, nextSequence, "PROCESS_CANCELLED", map[string]any{"noProcess": false, "terminationCode": terminationCode, "treeObserved": treeObserved}); err != nil {
+		if err := w.appendEvent(ctx, grant, nextSequence, "PROCESS_CANCELLED", map[string]any{"noProcess": false, "terminationCode": terminationCode, "treeObserved": wait.treeTerminationConfirmed}); err != nil {
 			return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, err
 		}
 		nextSequence++
 	}
-	if err := w.appendEvent(ctx, grant, nextSequence, "PROCESS_EXITED", map[string]any{"exitCode": exitCode}); err != nil {
+	if err := w.appendEvent(ctx, grant, nextSequence, "PROCESS_EXITED", map[string]any{"exitCode": wait.exitCode}); err != nil {
 		return Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}, true, err
 	}
 	nextSequence++
-	if isImport {
-		outcome, found, runErr = w.finishNormalImport(ctx, grant, nextSequence, exitCode, waitErr, cancelRequested, treeObserved, terminal, logs)
-		cleanupReady = runErr == nil || errors.Is(runErr, ErrExecutionFailed)
-		return outcome, found, runErr
+	switch {
+	case isImport:
+		outcome, found, runErr = w.finishNormalImport(ctx, grant, nextSequence, wait.exitCode, wait.err, wait.cancelRequested, wait.treeTerminationConfirmed, terminal, logs)
+	case isDirect:
+		outcome, found, runErr = w.finishDirectLoad(ctx, grant, nextSequence, wait.exitCode, wait.err, wait.cancelRequested, directTerminal, logs)
+	default:
+		outcome, found, runErr = w.finishExport(ctx, grant, nextSequence, wait.exitCode, wait.err, wait.cancelRequested, wait.treeTerminationConfirmed, executionPaths, localOutputPath, exportResult, logs)
 	}
-	if isDirect {
-		outcome, found, runErr = w.finishDirectLoad(ctx, grant, nextSequence, exitCode, waitErr, cancelRequested, directTerminal, logs)
-		cleanupReady = runErr == nil || errors.Is(runErr, ErrExecutionFailed)
-		return outcome, found, runErr
-	}
-	outcome, found, runErr = w.finishExport(ctx, grant, nextSequence, exitCode, waitErr, cancelRequested, treeObserved, executionPaths, localOutputPath, exportResult, logs)
 	cleanupReady = runErr == nil || errors.Is(runErr, ErrExecutionFailed)
 	return outcome, found, runErr
 }
 
-func (w *Worker) appendStartRejected(ctx context.Context, grant agentwire.ExecutionGrant) error {
+func (w *Worker) appendStartRejected(ctx context.Context, grant agentwire.ExecutionGrant, stage string, err error) error {
+	recordExecutionStartFailure(ctx, stage, err)
 	return w.appendEvent(ctx, grant, 3, "START_REJECTED", map[string]any{"noProcess": true, "errorCode": agentwire.ExecutionErrorStartRejected})
 }
 
 func (w *Worker) appendEvent(ctx context.Context, grant agentwire.ExecutionGrant, sequence int64, eventType string, evidence map[string]any) error {
 	eventID, err := identifier.NewUUIDV4()
 	if err != nil {
+		servicelog.Event(ctx, slog.LevelError, "execution", "execution.event_id_unavailable", "执行事件标识生成失败，事件未发送",
+			slog.String("error_code", "EXECUTION_EVENT_ID_GENERATION_FAILED"), slog.Int64("event_seq", sequence), slog.String("event_type", eventType))
 		return ErrExecutionRejected
 	}
 	w.mu.Lock()
@@ -391,7 +432,11 @@ func (w *Worker) appendEvent(ctx context.Context, grant agentwire.ExecutionGrant
 		w.active.LastEventSeq = max(w.active.LastEventSeq, sequence)
 	}
 	w.mu.Unlock()
-	return w.Protocol.AppendExecutionEvent(ctx, agentwire.ExecutionEvent{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, EventID: eventID, EventSeq: sequence, EventType: eventType, Evidence: evidence, SentAt: w.now()})
+	err = w.Protocol.AppendExecutionEvent(ctx, agentwire.ExecutionEvent{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, EventID: eventID, EventSeq: sequence, EventType: eventType, Evidence: evidence, SentAt: w.now()})
+	if err != nil {
+		recordExecutionProtocolFailure(servicelog.With(ctx, slog.Int64("event_seq", sequence), slog.String("event_type", eventType)), "event_upload", err)
+	}
+	return err
 }
 
 // maintainExecutionLease 把同一租约的既有续期覆盖到进程、日志收尾和最后状态事件。
@@ -410,6 +455,7 @@ func (w *Worker) maintainExecutionLease(ctx context.Context, grant agentwire.Exe
 		if ticker != nil {
 			defer ticker.Stop()
 		}
+		var failures servicelog.FailureSeries
 		for {
 			select {
 			case <-renewCtx.Done():
@@ -418,16 +464,35 @@ func (w *Worker) maintainExecutionLease(ctx context.Context, grant agentwire.Exe
 				if !ok || renewCtx.Err() != nil {
 					return
 				}
-				_ = w.Protocol.RenewExecutionLease(renewCtx, agentwire.ExecutionLeaseRenewal{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, SentAt: w.now()})
+				err := w.Protocol.RenewExecutionLease(renewCtx, agentwire.ExecutionLeaseRenewal{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, SentAt: w.now()})
+				if renewCtx.Err() != nil {
+					return
+				}
+				if err != nil {
+					reason := agentwire.DescribeFailure(err)
+					failures.Fail(renewCtx, slog.LevelWarn, "execution", "execution.lease_renewal_deferred", "执行租约续期未确认，"+reason.Message,
+						time.Now(), append(reason.Fields(), slog.Bool("retryable", true))...)
+				} else {
+					failures.Recover(renewCtx, "execution", "execution.lease_renewal_recovered", "执行租约续期已恢复", time.Now())
+				}
 			}
 		}
 	}()
 	return func() { cancel(); <-done }
 }
 
-// waitWithExecutionControl 将租约续期移出进程等待，只保留退出与取消轮询。
+// executionWaitResult 区分主进程退出、取消意图和进程树终止证据。
+type executionWaitResult struct {
+	exited                   bool
+	exitCode                 int
+	err                      error
+	cancelRequested          bool
+	treeTerminationConfirmed bool
+}
+
+// waitWithExecutionControl 独立于租约续期，负责进程等待与取消轮询。
 // 无论网络状态如何都先回收已启动进程，防止清理安全材料时破坏运行中的 Java。
-func (w *Worker) waitWithExecutionControl(ctx context.Context, grant agentwire.ExecutionGrant, process *agentexec.DirectJavaProcess) (bool, int, error, bool, bool) {
+func (w *Worker) waitWithExecutionControl(ctx context.Context, grant agentwire.ExecutionGrant, process *agentexec.DirectJavaProcess) executionWaitResult {
 	type waitResult struct {
 		exited bool
 		code   int
@@ -441,11 +506,12 @@ func (w *Worker) waitWithExecutionControl(ctx context.Context, grant agentwire.E
 	pollTicker := time.NewTicker(2 * time.Second)
 	defer pollTicker.Stop()
 	cancelRequested := false
-	treeObserved := false
+	treeTerminationConfirmed := false
+	var controlFailures servicelog.FailureSeries
 	for {
 		select {
 		case result := <-completed:
-			return result.exited, result.code, result.err, cancelRequested, treeObserved
+			return executionWaitResult{exited: result.exited, exitCode: result.code, err: result.err, cancelRequested: cancelRequested, treeTerminationConfirmed: treeTerminationConfirmed}
 		case <-pollTicker.C:
 			// 旁路服务端提交阶段的取消语义尚未核验，不能借共享轮询强杀并承诺回滚。
 			if grant.TaskType == directload.TaskType {
@@ -455,12 +521,25 @@ func (w *Worker) waitWithExecutionControl(ctx context.Context, grant agentwire.E
 				continue
 			}
 			control, err := w.Protocol.PollExecutionControl(ctx, agentwire.ExecutionControlPoll{BootID: w.BootID, ExecutionID: grant.ExecutionID, LeaseID: grant.LeaseID, LeaseEpoch: grant.LeaseEpoch, EnvelopeDigest: grant.EnvelopeDigest, SentAt: w.now()})
-			if err != nil || !control.CancelRequested {
+			if err != nil {
+				if ctx.Err() == nil {
+					reason := agentwire.DescribeFailure(err)
+					controlFailures.Fail(ctx, slog.LevelWarn, "execution", "execution.control_poll_deferred", "执行控制状态查询失败，"+reason.Message,
+						time.Now(), append(reason.Fields(), slog.Bool("retryable", true))...)
+				}
+				continue
+			}
+			controlFailures.Recover(ctx, "execution", "execution.control_poll_recovered", "执行控制状态查询已恢复", time.Now())
+			if !control.CancelRequested {
 				continue
 			}
 			cancelRequested = true
-			if process.Cancel() == nil {
-				treeObserved = true
+			if err := process.Cancel(); err == nil {
+				treeTerminationConfirmed = true
+			} else {
+				reason := servicelog.Diagnose(err, servicelog.Cause{Code: "PROCESS_TREE_CANCEL_FAILED", Message: "终止调用失败"})
+				servicelog.Event(ctx, slog.LevelError, "execution", "execution.cancel_unconfirmed", "进程树终止未确认，"+reason.Message,
+					reason.Fields(err)...)
 			}
 		case <-ctx.Done():
 			// exec.CommandContext 已绑定同一上下文；仍继续等待，直到子进程已被回收。
@@ -596,16 +675,6 @@ func executionPathsFromArgv(platform string, argv []string) (executionPaths, boo
 	return paths, true
 }
 
-func outputPathFromArgv(platform string, argv []string) (string, bool) {
-	paths, ok := executionPathsFromArgv(platform, argv)
-	return paths.OutputPath, ok
-}
-
-func outputPathArgument(argv []string) (string, bool) {
-	paths, ok := executionPathArguments(argv)
-	return paths.OutputPath, ok
-}
-
 func executionPathArguments(argv []string) (executionPaths, bool) {
 	if !executionargv.Valid(argv) {
 		return executionPaths{}, false
@@ -714,11 +783,12 @@ const maxOutputFilePath = 512
 // outputFacts 只读枚举输出目录内的事实：常规文件数量、总字节数与受限相对路径清单。
 // 符号链接、读取失败或超限都返回 ok=false，不把未验证事实当作可靠结果。
 func outputFacts(path string) (uint64, uint64, []outputFileFact, bool) {
-	return scanOutputFacts(path, nil)
+	count, bytes, files, err := scanOutputFacts(path, nil)
+	return count, bytes, files, err == nil
 }
 
 // scanOutputFacts 在有界清单之外继续检查每一个文件，结果资格不受前 100 项截断影响。
-func scanOutputFacts(path string, observe func(outputFileFact)) (uint64, uint64, []outputFileFact, bool) {
+func scanOutputFacts(path string, observe func(outputFileFact)) (uint64, uint64, []outputFileFact, error) {
 	var count, bytes uint64
 	var files []outputFileFact
 	err := filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
@@ -726,7 +796,7 @@ func scanOutputFacts(path string, observe func(outputFileFact)) (uint64, uint64,
 			return err
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			return errors.New("output contains symbolic link")
+			return servicelog.WithCause(errors.New("output contains symbolic link"), "EXPORT_RESULT_SYMLINK_REJECTED", "导出结果包含符号链接，拒绝将其作为结果证据")
 		}
 		if !entry.Type().IsRegular() {
 			return nil
@@ -740,7 +810,7 @@ func scanOutputFacts(path string, observe func(outputFileFact)) (uint64, uint64,
 		}
 		count++
 		if info.Size() < 0 {
-			return errors.New("invalid output size")
+			return servicelog.WithCause(errors.New("invalid output size"), "EXPORT_RESULT_FILE_SIZE_INVALID", "系统返回了无效的导出文件大小")
 		}
 		size := uint64(info.Size())
 		if ^uint64(0)-bytes < size {
@@ -749,7 +819,7 @@ func scanOutputFacts(path string, observe func(outputFileFact)) (uint64, uint64,
 		bytes += size
 		relative, err := filepath.Rel(path, current)
 		if err != nil || relative == "" || len(relative) > maxOutputFilePath || strings.ContainsAny(relative, "\x00\r\n") {
-			return errors.New("output file path is invalid")
+			return servicelog.WithCause(errors.New("output file path is invalid"), "EXPORT_RESULT_PATH_INVALID", "导出文件相对路径未通过长度或字符校验")
 		}
 		fact := outputFileFact{Path: filepath.ToSlash(relative), Size: size}
 		if observe != nil {
@@ -760,7 +830,7 @@ func scanOutputFacts(path string, observe func(outputFileFact)) (uint64, uint64,
 		}
 		return nil
 	})
-	return count, bytes, files, err == nil
+	return count, bytes, files, err
 }
 
 // executionOutputFacts 按输出形态生成结果事实。

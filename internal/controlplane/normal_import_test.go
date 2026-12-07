@@ -251,6 +251,34 @@ func Test普通导入接口保存恢复与确定性命令(t *testing.T) {
 	}
 }
 
+func Test普通导入直连保存和预览使用原SQL端口与租户(t *testing.T) {
+	source, err := (staticDataSourceReader{}).GetDataSourceSummary(context.Background(), "source-allowed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.ConnectionKind, source.CompatibilityMode, source.ClusterName, source.Port = "OBSERVER_DIRECT", "ORACLE", "", 3881
+	generator, err := commandgen.NewNormalImport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drafts := &normalImportMemoryStore{}
+	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
+		Identity: browserOnlyIdentityProvider{}, Authorizer: sliceAuthorizer{}, DataSources: staticDataSources{summaries: []store.DataSourceSummary{source}},
+		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, NormalImportDrafts: drafts,
+		NormalImportGenerator: generator, CSRF: allowedCSRF{},
+	})
+	created := normalImportRequest(handler, "POST", "/api/v1/normal-import-drafts", normalImportBody(), "")
+	if created.Code != http.StatusCreated {
+		t.Fatal(created.Code, created.Body.String())
+	}
+	response := normalImportRequest(handler, "POST", "/api/v1/normal-import-drafts/"+drafts.item.ID+":preview-command", "{}", `"rev-1"`)
+	preview := response.Body.String()
+	if response.Code != http.StatusOK || !strings.Contains(preview, "--port 3881") || !strings.Contains(preview, "--user synthetic-user@synthetic-tenant") ||
+		strings.Contains(preview, "--cluster") || strings.Contains(preview, "#") {
+		t.Fatal("直连预览应使用已登记 SQL 端口与不含集群的租户身份", response.Code, preview)
+	}
+}
+
 func Test普通导入接口拒绝越权CSRF未知参数与无修订写入(t *testing.T) {
 	for _, test := range []struct {
 		name, body, revision string

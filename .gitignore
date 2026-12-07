@@ -9,6 +9,10 @@
 /control-plane.exe
 /agent
 /agent.exe
+/ldp_server
+/ldp_server.exe
+/ldp_agent
+/ldp_agent.exe
 
 # Local runtime output
 /ob-data/

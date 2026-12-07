@@ -4,16 +4,15 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   ContainerFilled,
   DatabaseFilled,
-  ExportOutlined,
   FileTextFilled,
   HddFilled,
   HomeFilled,
-  ImportOutlined,
   ProfileFilled,
   ThunderboltFilled,
 } from '@ant-design/icons-vue'
 import ProductHeader from './ProductHeader.vue'
 import ProductSystemNavigation from './ProductSystemNavigation.vue'
+import { ExportTaskFilled, ImportTaskFilled } from './TaskTransferIcons'
 import { provideLogoutGuard } from '@/composables/useLogoutGuard'
 import { Button, Modal, Tooltip } from 'ant-design-vue'
 
@@ -42,7 +41,7 @@ watch(() => route.fullPath, () => { navigationOpen.value = false })
 
 const navGroups = [
   { label: '运行概览', items: [{ label: '首页', to: '/', icon: HomeFilled }] },
-  { label: '任务配置', items: [{ label: '数据源管理', to: '/data-sources', icon: DatabaseFilled }, { label: '导出任务', to: '/exports/new', icon: ExportOutlined }, { label: '普通导入', to: '/imports/normal/new', icon: ImportOutlined }, { label: '旁路导入', to: '/imports/direct/new', icon: ThunderboltFilled }, { label: '模板中心', to: '/templates', icon: ProfileFilled }] },
+  { label: '任务配置', items: [{ label: '数据源管理', to: '/data-sources', icon: DatabaseFilled }, { label: '导出任务', to: '/exports/new', icon: ExportTaskFilled }, { label: '普通导入', to: '/imports/normal/new', icon: ImportTaskFilled }, { label: '旁路导入', to: '/imports/direct/new', icon: ThunderboltFilled }, { label: '模板中心', to: '/templates', icon: ProfileFilled }] },
   { label: '运行与支持', items: [{ label: '任务中心', to: '/tasks', icon: ContainerFilled }, { label: '执行节点', to: '/nodes', icon: HddFilled }, { label: '日志中心', to: '/logs', icon: FileTextFilled }] },
 ]
 

@@ -300,7 +300,7 @@ func (s *Service) Download(ctx context.Context, subject, request, token string) 
 	}
 	f := c.Filter
 	var b strings.Builder
-	fmt.Fprintf(&b, "OB Data Orch 审计日志 · 已脱敏\n来源: 平台审计事件\n快照 UTC: %s\n范围 UTC: %s 至 %s\n操作人: %s\n对象: %s %s\n操作: %s\n结果: %s\n", c.At.Format(time.RFC3339Nano), f.From.Format(time.RFC3339Nano), f.To.Format(time.RFC3339Nano), f.ActorID, f.ObjectType, f.ObjectID, f.Action, f.Result)
+	fmt.Fprintf(&b, "LDP 审计日志 · 已脱敏\n来源: 平台审计事件\n快照 UTC: %s\n范围 UTC: %s 至 %s\n操作人: %s\n对象: %s %s\n操作: %s\n结果: %s\n", c.At.Format(time.RFC3339Nano), f.From.Format(time.RFC3339Nano), f.To.Format(time.RFC3339Nano), f.ActorID, f.ObjectType, f.ObjectID, f.Action, f.Result)
 	// 关键字可能是用户误填秘密，不复制到文件头、访问审计或错误中。
 	fmt.Fprintf(&b, "关键字筛选: %t\n差异仅包含安全投影；未接入的事件域、已无权或已清理记录不在结果中。\n\n", f.Keyword != "")
 	count := 0

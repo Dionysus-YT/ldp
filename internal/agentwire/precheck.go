@@ -361,9 +361,9 @@ func (s *StateStore) ClaimNextPrecheck(ctx context.Context, input PrecheckClaimN
 	if !validPrecheckClaimNext(input) {
 		return PrecheckGrant{}, false, ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return PrecheckGrant{}, false, ErrIdentityUnavailable
+		return PrecheckGrant{}, false, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -389,9 +389,9 @@ func (s *StateStore) AcknowledgePrecheckLease(ctx context.Context, input Prechec
 	if !validPrecheckLeaseAcknowledgement(input) {
 		return ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -417,9 +417,9 @@ func (s *StateStore) ResolvePrecheckDatabaseConnection(ctx context.Context, inpu
 	if !validPrecheckSecretSlotRequest(input) {
 		return DatabaseConnectionSlot{}, ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return DatabaseConnectionSlot{}, ErrIdentityUnavailable
+		return DatabaseConnectionSlot{}, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -445,9 +445,9 @@ func (s *StateStore) ResolvePrecheckStorageCredential(ctx context.Context, input
 	if !validPrecheckSecretSlotRequest(input) {
 		return StorageCredentialSlot{}, ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return StorageCredentialSlot{}, ErrIdentityUnavailable
+		return StorageCredentialSlot{}, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -473,9 +473,9 @@ func (s *StateStore) CompletePrecheck(ctx context.Context, input PrecheckComplet
 	if !validPrecheckCompletion(input) {
 		return "", ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return "", ErrIdentityUnavailable
+		return "", err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -512,11 +512,11 @@ func (c *httpsClient) claimNextPrecheck(ctx context.Context, state *identityStat
 		return PrecheckGrant{}, false, nil
 	}
 	if status != http.StatusOK {
-		return PrecheckGrant{}, false, precheckHTTPError(status)
+		return PrecheckGrant{}, false, rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "PRECHECK_CLAIMED")
 	if err != nil {
-		return PrecheckGrant{}, false, ErrProtocolRejected
+		return PrecheckGrant{}, false, err
 	}
 	var payload precheckClaimResponsePayload
 	// 真实执行开关必须显式返回以防协议降级，但不会改变固定预检查的安全边界；预检查仍不启动 OBDUMPER。
@@ -571,11 +571,11 @@ func (c *httpsClient) resolvePrecheckDatabaseConnection(ctx context.Context, sta
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return DatabaseConnectionSlot{}, precheckHTTPError(status)
+		return DatabaseConnectionSlot{}, rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "PRECHECK_SECRET_SLOTS_RESOLVED")
 	if err != nil {
-		return DatabaseConnectionSlot{}, ErrProtocolRejected
+		return DatabaseConnectionSlot{}, err
 	}
 	var payload precheckSecretSlotResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.AgentRequestID != requestID || payload.PrecheckID != input.PrecheckID ||
@@ -630,11 +630,11 @@ func (c *httpsClient) resolvePrecheckStorageCredential(ctx context.Context, stat
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return StorageCredentialSlot{}, precheckHTTPError(status)
+		return StorageCredentialSlot{}, rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "PRECHECK_SECRET_SLOTS_RESOLVED")
 	if err != nil {
-		return StorageCredentialSlot{}, ErrProtocolRejected
+		return StorageCredentialSlot{}, err
 	}
 	var payload precheckSecretSlotResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.AgentRequestID != requestID || payload.PrecheckID != input.PrecheckID ||
@@ -684,11 +684,11 @@ func (c *httpsClient) acknowledgePrecheckLease(ctx context.Context, state *ident
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return precheckHTTPError(status)
+		return rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "PRECHECK_LEASE_ACKNOWLEDGED")
 	if err != nil {
-		return ErrProtocolRejected
+		return err
 	}
 	var payload precheckLeaseAcknowledgementResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.RealExecutionEnabled == nil {
@@ -727,11 +727,11 @@ func (c *httpsClient) completePrecheck(ctx context.Context, state *identityState
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return "", precheckHTTPError(status)
+		return "", rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "PRECHECK_COMPLETED")
 	if err != nil {
-		return "", ErrProtocolRejected
+		return "", err
 	}
 	var payload precheckCompletionResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.RealExecutionEnabled == nil || !validPrecheckState(payload.Status) {
@@ -1045,11 +1045,4 @@ func validPrecheckState(state PrecheckState) bool {
 
 func validPrecheckPathID(value string) bool {
 	return validOpaqueValue(value, 256) && !strings.ContainsAny(value, "/\\?#")
-}
-
-func precheckHTTPError(status int) error {
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return ErrAgentAuthenticationDenied
-	}
-	return ErrProtocolRejected
 }

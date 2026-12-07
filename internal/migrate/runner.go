@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"ob-data-orch/internal/servicelog"
 	"ob-data-orch/migrations"
 )
 
@@ -57,14 +58,16 @@ func ApplyFS(ctx context.Context, db *sql.DB, migrationFiles fs.FS) error {
 	latestSupported := loaded[len(loaded)-1].version
 	for version := range applied {
 		if version > latestSupported {
-			return fmt.Errorf("database schema version %04d is newer than supported version %04d", version, latestSupported)
+			return servicelog.WithCause(fmt.Errorf("database schema version %04d is newer than supported version %04d", version, latestSupported),
+				"SQLITE_SCHEMA_TOO_NEW", fmt.Sprintf("数据库迁移版本 %04d 高于本程序支持的 %04d，已阻止启动", version, latestSupported))
 		}
 	}
 
 	for _, item := range loaded {
 		if checksum, ok := applied[item.version]; ok {
 			if checksum != item.checksum {
-				return fmt.Errorf("migration %04d checksum mismatch", item.version)
+				return servicelog.WithCause(fmt.Errorf("migration %04d checksum mismatch", item.version),
+					"SQLITE_MIGRATION_CHECKSUM_MISMATCH", fmt.Sprintf("数据库迁移 %04d 的历史校验值与程序内置值不一致，已阻止启动", item.version))
 			}
 			continue
 		}
@@ -177,8 +180,12 @@ func applyOne(ctx context.Context, db *sql.DB, item migration) error {
 	invalid := rows.Next()
 	checkErr := rows.Err()
 	rows.Close()
-	if invalid || checkErr != nil {
-		return fmt.Errorf("migration %04d foreign key integrity failed", item.version)
+	if checkErr != nil {
+		return fmt.Errorf("check migration %04d foreign keys: %w", item.version, checkErr)
+	}
+	if invalid {
+		return servicelog.WithCause(fmt.Errorf("migration %04d foreign key integrity failed", item.version),
+			"SQLITE_MIGRATION_FOREIGN_KEY_VIOLATION", fmt.Sprintf("数据库迁移 %04d 产生悬空外键，迁移已回滚", item.version))
 	}
 	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = OFF`); err != nil {
 		return fmt.Errorf("finish migration foreign key check: %w", err)
@@ -227,7 +234,8 @@ func quickCheck(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("SQLite quick_check returned %d failure(s)", len(failures))
+		return servicelog.WithCause(fmt.Errorf("SQLite quick_check returned %d failure(s)", len(failures)),
+			"SQLITE_INTEGRITY_CHECK_FAILED", fmt.Sprintf("SQLite 完整性检查发现 %d 项异常，已阻止启动", len(failures)))
 	}
 	return nil
 }

@@ -70,7 +70,7 @@ func applyExportDefaultLogging(workspace credential.Workspace, profile, business
 			return nil, err
 		}
 		result := append([]string(nil), profile...)
-		result[i] = "-Dlog4j.configurationFile=file:///" + strings.TrimPrefix(filepath.ToSlash(configuration), "/")
+		result[i] = "-Dlog4j.configurationFile=" + configurationURL(configuration)
 		return result, nil
 	}
 	return nil, ErrDirectJavaLaunchInvalid

@@ -5,7 +5,7 @@ package agentconnectiontest
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/catalogresult"
 	"ob-data-orch/internal/exportobject"
+	"ob-data-orch/internal/servicelog"
 )
 
 var (
@@ -81,18 +82,18 @@ type Worker struct {
 // 无工作时 found 为 false；租约、身份、确认或终态不可信时停止后续操作，不自动重试或重新领取。
 func (w *Worker) RunNext(ctx context.Context) (Outcome, bool, error) {
 	if w == nil {
-		return Outcome{}, false, ErrInvalidConfiguration
+		return Outcome{}, false, agentwire.OperationFailure(ErrInvalidConfiguration, "CONNECTION_TEST_WORKER_MISSING", "基础连接测试 Worker 未配置", nil)
 	}
 	if !w.enter() {
-		return Outcome{}, false, ErrWorkerBusy
+		return Outcome{}, false, agentwire.OperationFailure(ErrWorkerBusy, "CONNECTION_TEST_WORKER_BUSY", "连接测试 Worker 已占用，跳过领取", nil)
 	}
 	defer w.leave()
 	if !w.validConfiguration() {
-		return Outcome{}, false, ErrInvalidConfiguration
+		return Outcome{}, false, agentwire.OperationFailure(ErrInvalidConfiguration, "CONNECTION_TEST_WORKER_CONFIG_INVALID", "连接测试 Worker 缺少协议依赖、时钟或启动标识", nil)
 	}
 	identity, err := w.Protocol.AgentIdentity()
 	if err != nil || !validOpaque(identity.AgentID, 256) || !validOpaque(identity.NodeID, 256) {
-		return Outcome{}, false, ErrInvalidConfiguration
+		return Outcome{}, false, agentwire.OperationFailure(ErrInvalidConfiguration, "CONNECTION_TEST_IDENTITY_INVALID", "本机机器身份未通过校验，未领取连接测试", err)
 	}
 
 	grant, found, err := w.Protocol.ClaimNextDataSourceConnectionTest(ctx, agentwire.DataSourceConnectionTestClaimNext{
@@ -100,54 +101,55 @@ func (w *Worker) RunNext(ctx context.Context) (Outcome, bool, error) {
 		SentAt: w.now(),
 	})
 	if err != nil {
-		return Outcome{}, false, fmt.Errorf("%w：领取请求失败（%s）", ErrGrantRejected, claimFailureReason(err))
+		return Outcome{}, false, agentwire.OperationFailure(ErrGrantRejected, "CONNECTION_TEST_CLAIM_UNCONFIRMED", "连接测试领取未获确认", err)
 	}
 	if !found {
 		return Outcome{}, false, nil
 	}
 	if !w.validGrant(identity, grant) {
-		return Outcome{}, true, fmt.Errorf("%w：租约绑定或本机运行能力不匹配（GRANT_VALIDATION_FAILED）", ErrGrantRejected)
+		return Outcome{}, true, agentwire.OperationFailure(ErrGrantRejected, "CONNECTION_TEST_GRANT_VALIDATION_FAILED", "连接测试租约绑定或固定运行能力未通过校验，未启动探针", nil)
 	}
 	if w.expired(grant) {
-		return Outcome{}, true, ErrLeaseExpired
+		return Outcome{}, true, agentwire.OperationFailure(ErrLeaseExpired, "CONNECTION_TEST_LEASE_EXPIRED", "连接测试租约已到期，未启动探针", nil)
 	}
 	if err := w.Protocol.AcknowledgeDataSourceConnectionTestLease(ctx, acknowledgement(w.BootID, grant, w.now())); err != nil {
-		return Outcome{}, true, ErrLeaseAcknowledgement
+		return Outcome{}, true, agentwire.OperationFailure(ErrLeaseAcknowledgement, "CONNECTION_TEST_LEASE_ACK_UNCONFIRMED", "控制面未确认连接测试租约，未启动探针", err)
 	}
 	if w.expired(grant) {
-		return Outcome{}, true, ErrLeaseExpired
+		return Outcome{}, true, agentwire.OperationFailure(ErrLeaseExpired, "CONNECTION_TEST_LEASE_EXPIRED", "连接测试租约在确认后到期，未启动探针", nil)
 	}
 
 	outcome, ok := w.testOutcome(ctx, grant)
 	if !ok {
-		return Outcome{}, true, fmt.Errorf("%w：运行结果校验失败（RESULT_VALIDATION_FAILED）", ErrGrantRejected)
+		return Outcome{}, true, agentwire.OperationFailure(ErrGrantRejected, "CONNECTION_TEST_RESULT_VALIDATION_FAILED", "连接测试结果未通过固定状态和证据校验，未上报", nil)
 	}
 	state, err := w.Protocol.CompleteDataSourceConnectionTest(ctx, completion(w.BootID, grant, outcome, w.now()))
-	if err != nil || state != outcome.Status {
-		return Outcome{}, true, ErrCompletionRejected
+	if err != nil {
+		return Outcome{}, true, agentwire.OperationFailure(ErrCompletionRejected, "CONNECTION_TEST_RESULT_UNCONFIRMED", "连接测试已执行，控制面未确认结果", err)
 	}
+	if state != outcome.Status {
+		return Outcome{}, true, agentwire.OperationFailure(ErrCompletionRejected, "CONNECTION_TEST_RECEIPT_STATE_MISMATCH", "控制面回执状态与本机连接测试结果不一致", nil)
+	}
+	recordConnectionOutcome(ctx, outcome)
 	return outcome, true, nil
 }
 
-// claimFailureReason 只输出本机认可的固定分类，未知错误不展开，避免泄漏地址、身份或协议正文。
-func claimFailureReason(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "CANCELED"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "TIMEOUT"
-	case errors.Is(err, agentwire.ErrControlPlaneUnavailable):
-		return "CONTROL_PLANE_UNAVAILABLE"
-	case errors.Is(err, agentwire.ErrAgentAuthenticationDenied):
-		return "AUTHENTICATION_DENIED"
-	case errors.Is(err, agentwire.ErrProtocolRejected):
-		return "PROTOCOL_REJECTED"
-	case errors.Is(err, agentwire.ErrEnrollmentPending):
-		return "ENROLLMENT_PENDING"
-	case errors.Is(err, agentwire.ErrIdentityUnavailable):
-		return "IDENTITY_UNAVAILABLE"
-	default:
-		return "UNKNOWN"
+func recordConnectionOutcome(ctx context.Context, outcome Outcome) {
+	if outcome.Status == agentwire.DataSourceConnectionTestFailed || outcome.Status == agentwire.DataSourceConnectionTestUnknown {
+		messages := map[string]string{
+			"DATABASE_HOST_UNRESOLVABLE":      "数据库主机名无法解析",
+			"DATABASE_TCP_REFUSED":            "数据库端点拒绝了 TCP 连接",
+			"DATABASE_TCP_TIMEOUT":            "数据库 TCP 连接尝试超时",
+			"DATABASE_TCP_UNREACHABLE":        "未能建立数据库 TCP 连接",
+			"DATABASE_CONNECTION_FAILED":      "JDBC 探针未能建立数据库会话",
+			"DATABASE_CONNECTION_UNAVAILABLE": "固定 JDBC 探针未能提供有效连接结果",
+		}
+		message := messages[outcome.EvidenceCode]
+		if message == "" {
+			message = "固定连接或元数据探针未取得可用结果"
+		}
+		servicelog.Event(ctx, slog.LevelWarn, "connection_test", "connection_test.result_rejected", message+"，回执已确认",
+			slog.String("connection_test_id", outcome.ConnectionTestID), slog.String("state", string(outcome.Status)), slog.String("error_code", outcome.EvidenceCode))
 	}
 }
 

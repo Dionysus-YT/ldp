@@ -14,6 +14,7 @@ import (
 	"ob-data-orch/internal/agentstate"
 	"ob-data-orch/internal/credential"
 	"ob-data-orch/internal/jdbcprobe"
+	"ob-data-orch/internal/servicelog"
 )
 
 const (
@@ -133,7 +134,7 @@ func (p *PrecheckProbe) Probe(ctx context.Context, check agentpreflight.CheckID,
 
 func (p *PrecheckProbe) databaseResult(ctx context.Context, request agentpreflight.Request) agentpreflight.Result {
 	if p == nil || p.Resolver == nil || strings.TrimSpace(p.WorkspaceRoot) == "" {
-		slog.Warn("导出预检查数据库探针未完成", "stage", "configuration")
+		recordPrecheckDiagnostic(ctx, request.PrecheckID, "configuration", "")
 		return unavailableDatabaseResult()
 	}
 	identity := newJdbcRequestIdentity(request)
@@ -181,12 +182,12 @@ func (p *PrecheckProbe) objectResult(request agentpreflight.Request) agentprefli
 func (p *PrecheckProbe) runPreflight(ctx context.Context, request agentpreflight.Request) (databaseResult agentpreflight.Result, objectResult agentpreflight.Result) {
 	workspace, err := credential.CreateWorkspace(p.WorkspaceRoot, request.PrecheckID)
 	if err != nil {
-		slog.Warn("导出预检查数据库探针未完成", "stage", "workspace_create")
+		recordPrecheckDiagnostic(ctx, request.PrecheckID, "workspace_create", "")
 		return unavailableDatabaseResult(), unavailableObjectResult()
 	}
 	defer func() {
 		if cleanupErr := workspace.Cleanup(); cleanupErr != nil {
-			slog.Warn("导出预检查数据库探针未完成", "stage", "workspace_cleanup")
+			recordPrecheckDiagnostic(ctx, request.PrecheckID, "workspace_cleanup", "")
 			databaseResult = unavailableDatabaseResult()
 			objectResult = unavailableObjectResult()
 		}
@@ -198,7 +199,7 @@ func (p *PrecheckProbe) runPreflight(ctx context.Context, request agentpreflight
 	defer credential.Zero(connection.SysUsername)
 	defer credential.Zero(connection.SysPassword)
 	if resolveErr != nil {
-		slog.Warn("导出预检查数据库探针未完成", "stage", "secret_resolution")
+		recordPrecheckDiagnostic(ctx, request.PrecheckID, "secret_resolution", "")
 		return unavailableDatabaseResult(), unavailableObjectResult()
 	}
 	jdbcConnection := jdbcprobe.Request{
@@ -231,7 +232,7 @@ func (p *PrecheckProbe) runPreflight(ctx context.Context, request agentpreflight
 			if errors.Is(runErr, jdbcprobe.ErrConnectionFailed) {
 				return failedDatabaseResult(), unavailableObjectResult()
 			}
-			slog.Warn("导出预检查数据库探针未完成", "stage", "connection_probe", "category", probeErrorCategory(runErr))
+			recordPrecheckDiagnostic(ctx, request.PrecheckID, "connection_probe", probeErrorCategory(runErr))
 			return unavailableDatabaseResult(), unavailableObjectResult()
 		}
 		return connectedDatabaseResult(), agentpreflight.Result{Check: agentpreflight.CheckObjectAccess, Status: agentpreflight.StatusPassed, EvidenceCode: EvidenceObjectAccessible}
@@ -259,7 +260,7 @@ func (p *PrecheckProbe) runPreflight(ctx context.Context, request agentpreflight
 		if errors.Is(runErr, jdbcprobe.ErrConnectionFailed) {
 			return failedDatabaseResult(), unavailableObjectResult()
 		}
-		slog.Warn("导出预检查数据库探针未完成", "stage", "batch_object_probe", "category", probeErrorCategory(runErr))
+		recordPrecheckDiagnostic(ctx, request.PrecheckID, "batch_object_probe", probeErrorCategory(runErr))
 		return unavailableDatabaseResult(), unavailableObjectResult()
 	}
 	switch result.ObjectAccess {
@@ -276,6 +277,34 @@ func (p *PrecheckProbe) runPreflight(ctx context.Context, request agentpreflight
 	default:
 		return connectedDatabaseResult(), unavailableObjectResult()
 	}
+}
+
+func recordPrecheckDiagnostic(ctx context.Context, id, stage, category string) {
+	if ctx.Err() == nil {
+		message := jdbcPrecheckStages[stage]
+		if reason := jdbcPrecheckReasons[category]; reason != "" {
+			message += "，" + reason
+		}
+		servicelog.Event(ctx, slog.LevelWarn, "precheck", "precheck.database_probe_unavailable", message,
+			slog.String("precheck_id", id), slog.String("stage", stage), slog.String("category", category),
+			slog.String("error_code", "PRECHECK_JDBC_"+strings.ToUpper(stage)+"_FAILED"))
+	}
+}
+
+var jdbcPrecheckStages = map[string]string{
+	"configuration":      "固定数据库预检查的运行配置未准备完成",
+	"workspace_create":   "固定数据库预检查无法创建私有探针目录",
+	"workspace_cleanup":  "固定数据库预检查无法清理私有探针目录",
+	"secret_resolution":  "固定数据库预检查未确认解析凭据槽位",
+	"connection_probe":   "固定 JDBC 连接探针未提供有效结果",
+	"batch_object_probe": "固定 JDBC 对象批量核验未提供有效结果",
+}
+
+var jdbcPrecheckReasons = map[string]string{
+	"invalid_runtime":    "探针运行时未通过校验",
+	"invalid_request":    "探针输入不符合固定请求约束",
+	"driver_unavailable": "固定 JDBC 驱动未能加载",
+	"probe_failed":       "探针执行未返回可核验的响应",
 }
 
 // probeErrorCategory 只输出固定错误类别，避免将 JDBC 异常、连接输入或对象名称写入服务日志。

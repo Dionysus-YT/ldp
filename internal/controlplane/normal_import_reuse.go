@@ -18,7 +18,7 @@ func (s *Server) prepareNormalImportReuse(ctx context.Context, p identity.Princi
 		return importdomain.Config{}, "", store.ErrDataSourceNotFound
 	}
 	source, err := s.dataSource.GetDataSourceSummary(ctx, sourceID)
-	if err != nil || source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || source.ConnectionKind != "ODP" {
+	if err != nil || source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || !store.ValidLocalConnectionKind(source.ConnectionKind, source.ClusterName) {
 		return importdomain.Config{}, "", store.ErrDataSourceNotFound
 	}
 	node, err := s.nodes.GetExecutionNodeFact(ctx, nodeID)

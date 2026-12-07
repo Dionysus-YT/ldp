@@ -1,8 +1,10 @@
 package agentexecution
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +14,103 @@ import (
 	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/logstream"
 )
+
+func Test旧账本写满后可后台补传(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	queue, err := agentlogqueue.Open(root, agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol := &queueTestProtocol{}
+	uploader := newLogUploader(ctx, protocol, "boot-test", queueTestGrant(), queue, nil)
+	if err := uploader.append(queueTestRecord()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "queue-evidence.jsonl")
+	row, err := os.ReadFile(path)
+	if err != nil || len(row) == 0 {
+		t.Fatal("无法读取旧账本行", err)
+	}
+	full := bytes.Repeat(row, int(agentlogqueue.DefaultEvidenceMaxBytes)/len(row))
+	if err := os.WriteFile(path, full, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := agentlogqueue.Open(root, agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayPendingLogs(ctx, reopened, protocol, "boot-restarted"); err != nil {
+		t.Fatal(err)
+	}
+	worker := Worker{
+		Protocol: protocol, Clock: time.Now, BootID: "boot-restarted",
+		Runtime: Runtime{
+			TargetPlatform: testNativePlatform(root), JavaPath: filepath.Join(root, "java.exe"),
+			ToolHome: root, WorkspaceRoot: root, SharedLogQueue: reopened,
+			Environment: []string{"SYNTHETIC=1"}, AllowedRoots: []string{root},
+		},
+	}
+	if _, found, err := worker.RunNext(ctx); err != nil || found || !protocol.claimedAfterReplay {
+		t.Fatalf("旧队列恢复后未领取: found=%t err=%v", found, err)
+	}
+	if pending, err := reopened.PendingFiles(); err != nil || len(pending) != 0 {
+		t.Fatalf("确认后仍有待传条目: %d, err=%v", len(pending), err)
+	}
+}
+
+func Test本地队列无法恢复时仍拒绝领取(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "corrupt.json"), []byte("synthetic-invalid-queue-entry"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := agentlogqueue.Open(root, agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol := &queueTestProtocol{}
+	worker := Worker{
+		Protocol: protocol, Clock: time.Now, BootID: "boot-test",
+		Runtime: Runtime{TargetPlatform: testNativePlatform(root), JavaPath: filepath.Join(root, "java.exe"),
+			ToolHome: root, WorkspaceRoot: root, SharedLogQueue: queue, Environment: []string{"SYNTHETIC=1"}, AllowedRoots: []string{root}},
+	}
+	if _, found, err := worker.RunNext(context.Background()); found || !errors.Is(err, ErrExecutionRejected) || protocol.claims != 0 {
+		t.Fatalf("损坏本地队列仍允许领取: found=%t claims=%d err=%v", found, protocol.claims, err)
+	}
+}
+
+func Test合批一次上传并记录三条证据(t *testing.T) {
+	queue, err := agentlogqueue.Open(t.TempDir(), agentlogqueue.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	protocol := &queueTestProtocol{}
+	uploader := newLogUploader(ctx, protocol, "boot-test", queueTestGrant(), queue, nil)
+	records := make([]logstream.Record, 128)
+	for index := range records {
+		records[index] = queueTestRecord()
+		records[index].SourceSeq = int64(index + 1)
+	}
+	if err := uploader.append(records...); err != nil {
+		t.Fatal(err)
+	}
+	if err := uploader.flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(protocol.batches) != 1 || len(protocol.batches[0].Batch.Records) != len(records) {
+		t.Fatal("合批上传未保留全部记录")
+	}
+	evidence, err := queue.EvidenceSnapshot()
+	if err != nil || len(evidence) != 3 {
+		t.Fatalf("合批账本记录数=%d, err=%v", len(evidence), err)
+	}
+	for _, item := range evidence {
+		if item.FirstSeq != 1 || item.LastSeq != int64(len(records)) || item.BatchDigest != protocol.batches[0].Batch.Digest {
+			t.Fatal("合批账本未覆盖完整来源范围")
+		}
+	}
+}
 
 // TestWorker启动前取消不解析秘密也不启动工具验证领取后的最小取消闭环。
 func TestWorker启动前取消不解析秘密也不启动工具(t *testing.T) {
@@ -164,7 +263,7 @@ func Test日志上传器记录失败重试和确认且不删除待确认批次(t
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("上传失败后必须保留待确认批次: entries=%d err=%v", len(entries), err)
 	}
-	if err := flushQueuedLogs(context.Background(), queue, protocol, "boot-restarted", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, protocol, "boot-restarted"); err != nil {
 		t.Fatalf("重启补传失败: %v", err)
 	}
 	entries, _, err = queue.Pending()
@@ -208,7 +307,7 @@ func Test日志上传器在连续不可达后保留批次并重放(t *testing.T)
 	// 采集与网络发送已解耦，显式驱动一次发送以验证既有回执与重放负例。
 	_ = uploader.flush(context.Background())
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := flushQueuedLogs(context.Background(), queue, protocol, "boot-test", ""); err == nil {
+		if err := ReplayPendingLogs(context.Background(), queue, protocol, "boot-test"); err == nil {
 			t.Fatalf("第 %d 次持续不可达意外确认批次", attempt+2)
 		}
 		entries, _, pendingErr := queue.Pending()
@@ -216,7 +315,7 @@ func Test日志上传器在连续不可达后保留批次并重放(t *testing.T)
 			t.Fatalf("第 %d 次不可达后队列不应清空: entries=%d err=%v", attempt+2, len(entries), pendingErr)
 		}
 	}
-	if err := flushQueuedLogs(context.Background(), queue, protocol, "boot-restarted", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, protocol, "boot-restarted"); err != nil {
 		t.Fatalf("恢复后的重放失败: %v", err)
 	}
 	entries, _, err := queue.Pending()
@@ -321,11 +420,15 @@ func (p *executionWorkerTestProtocol) AppendExecutionLogGap(context.Context, age
 }
 
 type queueTestProtocol struct {
-	batches      []agentwire.ExecutionLogBatch
-	appendErrors []error
+	batches            []agentwire.ExecutionLogBatch
+	appendErrors       []error
+	claims             int
+	claimedAfterReplay bool
 }
 
 func (p *queueTestProtocol) ClaimNextExecution(context.Context, agentwire.ExecutionClaimNext) (agentwire.ExecutionGrant, bool, error) {
+	p.claims++
+	p.claimedAfterReplay = len(p.batches) == 1
 	return agentwire.ExecutionGrant{}, false, nil
 }
 

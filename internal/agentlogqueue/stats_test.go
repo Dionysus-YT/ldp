@@ -14,6 +14,9 @@ func Test队列统计覆盖确认失败重启且不携带正文标识(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	if queue.HasPending() {
+		t.Fatal("空队列启动了不必要的补传")
+	}
 	entry := queueTestEntry(t, "synthetic-private-log-content")
 	if err := queue.Enqueue(entry); err != nil {
 		t.Fatal(err)
@@ -46,14 +49,14 @@ func Test队列统计覆盖确认失败重启且不携带正文标识(t *testing
 		t.Fatal(err)
 	}
 	items, err := queue.PendingItems()
-	if err != nil || len(items) != 1 {
+	if err != nil || len(items) != 1 || !queue.HasPending() {
 		t.Fatal("缺口统计丢失")
 	}
 	if err := queue.Acknowledge(items[0].Token); err != nil {
 		t.Fatal(err)
 	}
 	stats, _ = queue.Stats()
-	if stats.PendingBatches != 0 || stats.PendingBytes != 0 || stats.LastUploadResult != "SUCCEEDED" {
+	if stats.PendingBatches != 0 || stats.PendingBytes != 0 || stats.LastUploadResult != "SUCCEEDED" || queue.HasPending() {
 		t.Fatal("确认删除后没有释放统计")
 	}
 	encoded, _ := json.Marshal(stats)

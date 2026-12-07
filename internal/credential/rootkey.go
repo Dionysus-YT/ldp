@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"ob-data-orch/internal/servicelog"
 )
 
 type rootKeyFile struct {
@@ -62,16 +64,20 @@ func LoadOrCreateRootKey(path, keyID string) ([]byte, error) {
 func decodeRootKey(content []byte, expectedKeyID string) ([]byte, error) {
 	var record rootKeyFile
 	if err := json.Unmarshal(content, &record); err != nil {
-		return nil, errors.New("protected root key file is invalid")
+		return nil, servicelog.WithCause(errors.New("protected root key file is invalid"), "ROOT_KEY_FORMAT_INVALID", "受保护根密钥文件无法解析，请恢复原密钥文件")
 	}
 	if record.FormatVersion != "root-key-v1" || record.KeyID != expectedKeyID || len(record.ProtectedKey) == 0 {
-		return nil, errors.New("protected root key identity is invalid")
+		return nil, servicelog.WithCause(errors.New("protected root key identity is invalid"), "ROOT_KEY_METADATA_INVALID", "根密钥文件的版本、用途标识或受保护内容无效")
 	}
 	key, err := unprotectRootKey(record.ProtectedKey)
 	Zero(record.ProtectedKey)
 	if err != nil || len(key) != 32 {
 		Zero(key)
-		return nil, errors.New("protected root key cannot be recovered")
+		cause := servicelog.Diagnose(err, servicelog.Cause{}).ForOperation("ROOT_KEY_UNPROTECT_FAILED", "根密钥恢复失败")
+		if err == nil {
+			cause.Message = "恢复的根密钥长度无效"
+		}
+		return nil, cause.Wrap(errors.New("protected root key cannot be recovered"))
 	}
 	return key, nil
 }

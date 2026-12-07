@@ -9,12 +9,8 @@ import (
 
 func TestLoadAgentRuntimeRequiresLocalAbsoluteInstallationPaths(t *testing.T) {
 	javaPath, toolHome := agentRuntimePaths()
-	config, err := LoadAgentRuntime(func(key string) (string, bool) {
+	config, err := LoadAgentRuntimeFromLocalConfiguration(javaPath, toolHome, func(key string) (string, bool) {
 		switch key {
-		case AgentJavaPathEnvironmentVariable:
-			return javaPath, true
-		case AgentToolHomeEnvironmentVariable:
-			return toolHome, true
 		case "ProgramData":
 			return `C:\ProgramData`, true
 		case "SystemRoot":
@@ -28,7 +24,7 @@ func TestLoadAgentRuntimeRequiresLocalAbsoluteInstallationPaths(t *testing.T) {
 		}
 	})
 	if err != nil {
-		t.Fatalf("LoadAgentRuntime() 错误 = %v", err)
+		t.Fatalf("LoadAgentRuntimeFromLocalConfiguration() 错误 = %v", err)
 	}
 	if config.JavaPath != filepath.Clean(javaPath) || config.ToolHome != filepath.Clean(toolHome) || config.WorkspaceRoot == "" || len(config.Environment) == 0 {
 		t.Fatalf("Agent 运行时配置不完整: %#v", config)
@@ -42,13 +38,10 @@ func TestLoadAgentRuntimeRequiresLocalAbsoluteInstallationPaths(t *testing.T) {
 }
 
 func TestLoadAgentRuntimeRejectsMissingOrRelativePath(t *testing.T) {
+	_, toolHome := agentRuntimePaths()
 	for _, value := range []string{"", "relative/java"} {
-		_, err := LoadAgentRuntime(func(key string) (string, bool) {
+		_, err := LoadAgentRuntimeFromLocalConfiguration(value, toolHome, func(key string) (string, bool) {
 			switch key {
-			case AgentJavaPathEnvironmentVariable:
-				return value, true
-			case AgentToolHomeEnvironmentVariable:
-				return agentRuntimePathsSecond(), true
 			case "ProgramData":
 				return `C:\ProgramData`, true
 			case "SystemRoot":
@@ -70,12 +63,8 @@ func TestLoadAgentRuntimeWindowsRejectsMissingHadoopHome(t *testing.T) {
 		t.Skip("仅 Windows 使用 Hadoop 本地库")
 	}
 	javaPath, toolHome := agentRuntimePaths()
-	_, err := LoadAgentRuntime(func(key string) (string, bool) {
+	_, err := LoadAgentRuntimeFromLocalConfiguration(javaPath, toolHome, func(key string) (string, bool) {
 		switch key {
-		case AgentJavaPathEnvironmentVariable:
-			return javaPath, true
-		case AgentToolHomeEnvironmentVariable:
-			return toolHome, true
 		case "ProgramData":
 			return `C:\ProgramData`, true
 		case "SystemRoot":
@@ -124,11 +113,6 @@ func agentRuntimePaths() (string, string) {
 		return `C:\agent\java.exe`, `C:\agent\ob-loader-dumper`
 	}
 	return "/opt/agent/java", "/opt/agent/ob-loader-dumper"
-}
-
-func agentRuntimePathsSecond() string {
-	_, toolHome := agentRuntimePaths()
-	return toolHome
 }
 
 func agentHadoopHome() string {

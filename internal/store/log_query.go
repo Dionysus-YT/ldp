@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"ob-data-orch/internal/accesscontrol"
@@ -171,12 +172,17 @@ func (s *Store) LogQueryBatches(ctx context.Context, w logquery.Window) ([]logqu
 			args = append(args, timeQueryKey(w.Filter.From), timeQueryKey(w.Filter.To))
 		}
 		if w.BeforeKey != "" {
+			beforeTime, _, ok := strings.Cut(w.BeforeKey, "|")
+			if !ok || len(beforeTime) != 28 {
+				return nil, logquery.ErrCursor
+			}
 			op := "<"
 			if w.Include {
 				op = "<="
 			}
-			predicate += ` AND ` + logQueryKey + op + `?`
-			args = append(args, w.BeforeKey)
+			// 先用时间索引缩小候选，再沿既有复合游标处理相同时间的批次。
+			predicate += ` AND ` + logQueryTimeKey + `<=? AND ` + logQueryKey + op + `?`
+			args = append(args, beforeTime, w.BeforeKey)
 		}
 		if w.Filter.Source != "" {
 			physical := ""
@@ -211,7 +217,7 @@ func (s *Store) LogQueryBatches(ctx context.Context, w logquery.Window) ([]logqu
         COALESCE((SELECT prior.batch_digest FROM log_batches prior WHERE prior.stream_id=b.stream_id AND prior.gap_summary_json IS NULL AND prior.last_sequence<b.first_sequence ORDER BY prior.last_sequence DESC LIMIT 1),''),
         COALESCE(b.gap_summary_json,''),b.policy_version,b.parser_version,b.segment_id,segment.segment_ordinal,
         segment.storage_key,segment.state,segment.byte_length,b.segment_offset_start,b.segment_offset_end,b.record_count,b.received_at
-        `+logQueryFrom+` WHERE `+predicate+` ORDER BY `+logQueryKey+` DESC LIMIT ?`, append(args, limit)...)
+        `+logQueryFrom+` WHERE `+predicate+` ORDER BY `+logQueryTimeKey+` DESC,`+logQueryKey+` DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

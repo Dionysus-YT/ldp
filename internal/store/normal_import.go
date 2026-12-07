@@ -165,7 +165,7 @@ func (s *Store) SaveNormalImportDraft(ctx context.Context, input NormalImportDra
 			}
 		}
 		var eligible int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM data_sources WHERE data_source_id=? AND state='ENABLED' AND connection_kind='ODP' AND last_test_status='SUCCEEDED'`, input.DataSourceID).Scan(&eligible); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM data_sources WHERE data_source_id=? AND state='ENABLED' AND (connection_kind='ODP' OR (connection_kind='OBSERVER_DIRECT' AND cluster_name='')) AND last_test_status='SUCCEEDED'`, input.DataSourceID).Scan(&eligible); err != nil {
 			return err
 		}
 		if eligible != 1 {

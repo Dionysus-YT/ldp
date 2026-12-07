@@ -1,5 +1,7 @@
 # SQLite 迁移
 
+> `0044_task_read_performance.sql` 前向回填尚未关联执行的任务索引。提交与执行事务同步维护索引，领取仍复验任务、凭据、预检查和当前权限。另增加任务列表、草稿关联、活动执行和日志接收时间索引。完整源码链为 44 项迁移、44 张 STRICT 表。隔离回归与性能对照见[模块整改记录](../docs/03-technical/evidence/module-performance-2026-11-05.md)。
+
 > `0043_export_oracle_catalog_types.sql` 为导出目录增加独立受约束列 `catalog_oracle_object_type`，仅允许 PACKAGE/TRIGGER/SYNONYM/PUBLIC_SYNONYM/TYPE；现有 TABLE/VIEW 和 FUNCTION/PROCEDURE/SEQUENCE 编码保留，应用层拒绝类型列冲突和非 Oracle 模式。完整源码链为 43 项迁移、43 张 STRICT 表。只验证隔离 SQLite，不修改现役库或历史迁移。
 
 > `0040_log_query_positions.sql` 为日志中心固定快照新增批次顺序索引；仅回填 batch_id，正文、历史任务和旧迁移不变。新登记与序号同事务，清理级联且水位不重用。当前完整链 40 项迁移、42 张 STRICT 表；2026-10-25 经一致备份后按本机二进制流程安装并验证现役库，身份/授权/配置和原业务数量保留。见[日志查询契约](../docs/03-technical/log-center-task-query-contract.md)。

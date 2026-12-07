@@ -6,8 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
+	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/nodefacts"
 	"ob-data-orch/internal/outputpath"
 )
@@ -24,6 +27,10 @@ func (c *Collector) InstalledVersions() *nodefacts.RuntimeVersions {
 	if err != nil || configuration.Digest == "" {
 		return nil
 	}
+	return c.installedVersions(configuration)
+}
+
+func (c *Collector) installedVersions(configuration agentwire.RuntimeConfiguration) *nodefacts.RuntimeVersions {
 	versions := &nodefacts.RuntimeVersions{}
 	javaPath, javaOK := outputpath.LocalFilesystemPath(configuration.Platform, configuration.JavaPath)
 	toolHome, toolOK := outputpath.LocalFilesystemPath(configuration.Platform, configuration.ToolHome)
@@ -31,7 +38,7 @@ func (c *Collector) InstalledVersions() *nodefacts.RuntimeVersions {
 		versions.Java = javaInstalledVersion(javaPath)
 	}
 	if toolOK {
-		versions.OBLoader, versions.OBDumper = toolInstalledVersions(toolHome)
+		versions.OBLoader, versions.OBDumper = c.toolVersions.read(toolHome)
 	}
 	return versions
 }
@@ -85,24 +92,74 @@ func readMetadataFile(path string) ([]byte, error) {
 	return content, err
 }
 
-func toolInstalledVersions(toolHome string) (*nodefacts.InstalledVersion, *nodefacts.InstalledVersion) {
+type toolArchiveStamp struct {
+	name     string
+	size     int64
+	modified int64
+}
+
+// 安装版本只用于遥测。目录变化立即重读，固定时限兜底复核保留原时间戳的替换。
+type toolVersionCache struct {
+	home           string
+	archives       []toolArchiveStamp
+	checkedAt      time.Time
+	loader, dumper *nodefacts.InstalledVersion
+}
+
+func (c *toolVersionCache) read(toolHome string) (*nodefacts.InstalledVersion, *nodefacts.InstalledVersion) {
+	archives, complete := toolArchives(toolHome)
+	now := time.Now()
+	if complete && toolHome == c.home && now.Before(c.checkedAt.Add(5*time.Minute)) && slices.Equal(archives, c.archives) {
+		return copyInstalledVersion(c.loader), copyInstalledVersion(c.dumper)
+	}
+	loader, dumper, readable := toolInstalledVersions(toolHome, archives)
+	*c = toolVersionCache{}
+	if complete && readable {
+		*c = toolVersionCache{home: toolHome, archives: archives, checkedAt: now, loader: loader, dumper: dumper}
+	}
+	return copyInstalledVersion(loader), copyInstalledVersion(dumper)
+}
+
+func copyInstalledVersion(version *nodefacts.InstalledVersion) *nodefacts.InstalledVersion {
+	if version == nil {
+		return nil
+	}
+	result := *version
+	return &result
+}
+
+func toolArchives(toolHome string) ([]toolArchiveStamp, bool) {
 	files, err := os.ReadDir(filepath.Join(toolHome, "lib"))
 	if err != nil || len(files) > 512 {
-		return nil, nil
+		return nil, false
 	}
-	var loader, dumper *nodefacts.InstalledVersion
-	loaderConflict, dumperConflict := false, false
+	archives := make([]toolArchiveStamp, 0, len(files))
+	complete := true
 	for _, file := range files {
 		if file.IsDir() || file.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(file.Name(), ".jar") {
 			continue
 		}
-		path := filepath.Join(toolHome, "lib", file.Name())
 		info, err := file.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 512<<20 {
+		if err != nil {
+			complete = false
 			continue
 		}
+		if !info.Mode().IsRegular() || info.Size() > 512<<20 {
+			continue
+		}
+		archives = append(archives, toolArchiveStamp{file.Name(), info.Size(), info.ModTime().UnixNano()})
+	}
+	return archives, complete
+}
+
+func toolInstalledVersions(toolHome string, archives []toolArchiveStamp) (*nodefacts.InstalledVersion, *nodefacts.InstalledVersion, bool) {
+	var loader, dumper *nodefacts.InstalledVersion
+	loaderConflict, dumperConflict, readable := false, false, true
+	for _, stamp := range archives {
+		path := filepath.Join(toolHome, "lib", stamp.name)
 		archive, err := zip.OpenReader(path)
 		if err != nil {
+			readable = false
 			continue
 		}
 		if len(archive.File) > 32768 {
@@ -131,7 +188,7 @@ func toolInstalledVersions(toolHome string) (*nodefacts.InstalledVersion, *nodef
 	if dumperConflict {
 		dumper = nil
 	}
-	return loader, dumper
+	return loader, dumper, readable
 }
 
 func mergeVersion(previous, current *nodefacts.InstalledVersion, conflict bool) (*nodefacts.InstalledVersion, bool) {

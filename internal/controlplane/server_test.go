@@ -7,19 +7,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"ob-data-orch/internal/agentstate"
 	"ob-data-orch/internal/buildinfo"
 	"ob-data-orch/internal/commandgen"
 	"ob-data-orch/internal/credential"
+	"ob-data-orch/internal/exportdomain"
 	"ob-data-orch/internal/identifier"
 	"ob-data-orch/internal/identity"
 	"ob-data-orch/internal/logstream"
+	"ob-data-orch/internal/servicelog"
 	"ob-data-orch/internal/store"
 )
 
@@ -301,8 +304,10 @@ func TestRequestIDIsStableAcrossNodePersistenceAndResponse(t *testing.T) {
 func TestRequestIDGenerationFailureStopsBeforeAuthenticationAndPersistence(t *testing.T) {
 	provider := &countingIdentityProvider{}
 	manager := &countingNodeManagementStore{}
+	var output bytes.Buffer
 	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
 		Identity: provider, Roles: allowedRoleAuthorizer{}, NodeManagement: manager, CSRF: allowedCSRF{},
+		Logger: servicelog.New(&output, buildinfo.ServerName, slog.LevelInfo),
 		RequestIDGenerator: func() (string, error) {
 			return "", errors.New("synthetic request ID failure")
 		},
@@ -325,6 +330,10 @@ func TestRequestIDGenerationFailureStopsBeforeAuthenticationAndPersistence(t *te
 	}
 	if provider.browserCalls != 0 || manager.createCalls != 0 {
 		t.Fatalf("request ID failure crossed a protected boundary: browserCalls=%d createCalls=%d", provider.browserCalls, manager.createCalls)
+	}
+	if line := output.String(); !strings.Contains(line, "error_code=REQUEST_ID_UNAVAILABLE cause_code=UNCLASSIFIED") ||
+		strings.Contains(line, "synthetic request ID failure") || strings.Contains(line, " request_id=") {
+		t.Fatalf("请求标识生成失败的诊断不符\n%s", line)
 	}
 }
 
@@ -858,13 +867,9 @@ func TestExportDraftCreateAndPreviewStayWithinSyntheticCSVSlice(t *testing.T) {
 	drafts := &recordingDraftStore{}
 	prechecks := &recordingPrecheckStore{}
 	tasks := &recordingTaskStore{}
-	coordinator, err := agentstate.NewCoordinator(testClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
-	}
 	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
 		Identity: browserOnlyIdentityProvider{}, Authorizer: sliceAuthorizer{}, DataSources: staticDataSourceReader{},
-		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, Drafts: drafts, Prechecks: prechecks, Tasks: tasks, Generator: generator, PrecheckTTL: time.Minute, Coordinator: coordinator, CSRF: allowedCSRF{},
+		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, Drafts: drafts, Prechecks: prechecks, Tasks: tasks, Generator: generator, PrecheckTTL: time.Minute, AgentPrechecks: unreachableAgentPrecheckStore{}, RealExecutionEnabled: true, CSRF: allowedCSRF{},
 	})
 	body := `{"dataSourceId":"source-allowed","nodeId":"node-1","database":"synthetic_db","table":"synthetic_table","format":"CSV","filePath":"/E:/workespace/ob-data-orch/tmp/synthetic-output"}`
 	create := httptest.NewRequest(http.MethodPost, "/api/v1/export-drafts", bytes.NewBufferString(body))
@@ -1039,6 +1044,25 @@ func Test任务详情读取拆分为授权安全投影(t *testing.T) {
 	if unsafeCommand.Code != http.StatusServiceUnavailable || bytes.Contains(unsafeCommand.Body.Bytes(), []byte("synthetic-password")) {
 		t.Fatalf("unsafe command response=%d body=%s", unsafeCommand.Code, unsafeCommand.Body.String())
 	}
+	tasks.summary.PlannedCommandRedacted = "obloader -p '******' -f '/synthetic/import data' --csv"
+	linuxCommand := httptest.NewRecorder()
+	handler.ServeHTTP(linuxCommand, httptest.NewRequest(http.MethodGet, "/api/v1/tasks/task-read-1/command-evidence", nil))
+	if linuxCommand.Code != http.StatusOK || !bytes.Contains(linuxCommand.Body.Bytes(), []byte(`"redaction":"PASSWORD_ONLY"`)) {
+		t.Fatal("Linux 唯一生成器的精确密码占位符不能读取")
+	}
+}
+
+func Test计划命令只接受精确密码占位符(t *testing.T) {
+	for _, command := range []string{"obloader -p ****** --csv", "obloader -p '******' --csv"} {
+		if !safePlannedCommandEvidence(command) {
+			t.Fatal("平台生成的密码占位符被拒绝")
+		}
+	}
+	for _, command := range []string{"obloader -p synthetic-password", "obloader -p 'synthetic-password'", "obloader -p '******suffix'", "obloader -p '******'suffix", "obloader -p", "obloader -psynthetic-password", "obloader --password=synthetic-password", "obloader -p '******' --password synthetic-password"} {
+		if safePlannedCommandEvidence(command) {
+			t.Fatal("非精确占位符或额外密码形式未被拒绝")
+		}
+	}
 }
 
 func TestExportDraftRejectsEnabledSourceWithoutSuccessfulConnectionTest(t *testing.T) {
@@ -1086,13 +1110,9 @@ func TestExportDraftV6SingleTableCSVFollowsVerifiedSlice(t *testing.T) {
 	drafts := &recordingDraftStore{}
 	prechecks := &recordingPrecheckStore{}
 	tasks := &recordingTaskStore{}
-	coordinator, err := agentstate.NewCoordinator(testClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
-	}
 	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
 		Identity: browserOnlyIdentityProvider{}, Authorizer: sliceAuthorizer{}, DataSources: staticDataSourceReader{},
-		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, Drafts: drafts, Prechecks: prechecks, Tasks: tasks, Generator: generator, PrecheckTTL: time.Minute, Coordinator: coordinator, CSRF: allowedCSRF{},
+		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, Drafts: drafts, Prechecks: prechecks, Tasks: tasks, Generator: generator, PrecheckTTL: time.Minute, AgentPrechecks: unreachableAgentPrecheckStore{}, RealExecutionEnabled: true, CSRF: allowedCSRF{},
 	})
 	create := httptest.NewRequest(http.MethodPost, "/api/v1/export-drafts", bytes.NewBufferString(syntheticV6CSVBody))
 	create.Header.Set("Idempotency-Key", "synthetic-v6-draft-idempotency-key")
@@ -1220,14 +1240,10 @@ func newGeneralizedFlowHandlerWithDataSources(t *testing.T, drafts *recordingDra
 	if err != nil {
 		t.Fatalf("NewGeneralized() error = %v", err)
 	}
-	coordinator, err := agentstate.NewCoordinator(testClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
-	}
 	return NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
 		Identity: browserOnlyIdentityProvider{}, Authorizer: sliceAuthorizer{}, DataSources: sources,
 		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, Drafts: drafts, Prechecks: prechecks, Tasks: tasks,
-		StorageCredentials: storageCredentials, Generator: generator, GeneralizedGenerator: generalized, PrecheckTTL: time.Minute, Coordinator: coordinator, CSRF: allowedCSRF{},
+		StorageCredentials: storageCredentials, Generator: generator, GeneralizedGenerator: generalized, PrecheckTTL: time.Minute, AgentPrechecks: unreachableAgentPrecheckStore{}, RealExecutionEnabled: true, CSRF: allowedCSRF{},
 	})
 }
 
@@ -1662,7 +1678,7 @@ func TestNormalizeExportConfigV6AllowsOrdinaryQuerySQL(t *testing.T) {
 		OutputConfig:     store.OutputConfig{OutputKind: "LOCAL", FilePath: "/E:/tmp/out"},
 		FilterConfig:     store.FilterConfig{QuerySql: "select 1"},
 	}
-	normalized, err := normalizeExportConfigV6(config, "source-allowed", "node-1")
+	normalized, err := exportdomain.NormalizeConfig(config, "source-allowed", "node-1")
 	if err != nil || normalized.QuerySql != "select 1" {
 		t.Fatalf("query-sql normalized=%#v err=%v", normalized, err)
 	}
@@ -2412,103 +2428,16 @@ func TestExportDraftV5PersistenceRemainsByteIdentical(t *testing.T) {
 	}
 }
 
-func TestSyntheticAgentPrecheckRequiresMachineIdentityAndLease(t *testing.T) {
-	t.Parallel()
-	coordinator, err := agentstate.NewCoordinator(testClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
-	}
-	binding := agentstate.PrecheckBinding{PrecheckID: "precheck-agent", NodeID: "node-1", DraftRevision: 1, ConfigFingerprint: strings.Repeat("a", 64), CredentialRevision: 1, NodeFactsVersion: 1}
-	if err := coordinator.SchedulePrecheck(binding); err != nil {
-		t.Fatalf("SchedulePrecheck() error = %v", err)
-	}
-	prechecks := &recordingPrecheckStore{created: store.PrecheckRun{PrecheckID: binding.PrecheckID, Status: "PENDING"}}
-	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{Identity: dualIdentityProvider{}, Coordinator: coordinator, Prechecks: prechecks, PrecheckTTL: time.Minute})
-	claimBody := `{"requestId":"claim-1","precheckId":"precheck-agent","nodeId":"node-1","leaseId":"lease-1"}`
-	claimed := httptest.NewRecorder()
-	handler.ServeHTTP(claimed, httptest.NewRequest(http.MethodPost, "/agent/v1/prechecks:claim", bytes.NewBufferString(claimBody)))
-	if claimed.Code != http.StatusOK {
-		t.Fatalf("claim status=%d body=%s", claimed.Code, claimed.Body.String())
-	}
-	var claim struct {
-		Grant struct {
-			LeaseEpoch int64 `json:"leaseEpoch"`
-		} `json:"grant"`
-	}
-	if err := json.Unmarshal(claimed.Body.Bytes(), &claim); err != nil {
-		t.Fatalf("decode claim: %v", err)
-	}
-	completeBody := fmt.Sprintf(`{"requestId":"complete-1","leaseId":"lease-1","leaseEpoch":%d,"succeeded":true}`, claim.Grant.LeaseEpoch)
-	completed := httptest.NewRecorder()
-	handler.ServeHTTP(completed, httptest.NewRequest(http.MethodPost, "/agent/v1/prechecks/precheck-agent:complete", bytes.NewBufferString(completeBody)))
-	if completed.Code != http.StatusOK || prechecks.created.Status != "SUCCEEDED" {
-		t.Fatalf("complete status=%d run=%#v", completed.Code, prechecks.created)
-	}
-}
-
-func TestSyntheticAgentExecutionClaimAndEventStayWithinG2(t *testing.T) {
-	t.Parallel()
-	coordinator, err := agentstate.NewCoordinator(testClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
-	}
-	if err := coordinator.Schedule(agentstate.TaskSchedule{TaskID: "task-agent", NodeID: "node-1"}); err != nil {
-		t.Fatalf("Schedule() error = %v", err)
-	}
-	executions := &recordingExecutionStore{}
-	tasks := &recordingTaskStore{input: store.TaskSubmission{TaskID: "task-agent", CreatorSubjectID: "synthetic-subject", PlannedCommandRedacted: "obdumper --password ******", SubmittedAt: time.Now().UTC()}}
-	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{Identity: dualIdentityProvider{}, Coordinator: coordinator, Executions: executions, Tasks: tasks, LogLedger: logstream.NewBatchLedger(), PrecheckTTL: time.Minute})
-	claim := httptest.NewRecorder()
-	handler.ServeHTTP(claim, httptest.NewRequest(http.MethodPost, "/agent/v1/executions:claim", bytes.NewBufferString(`{"requestId":"claim-execution-1","taskId":"task-agent","executionId":"execution-agent","nodeId":"node-1","leaseId":"lease-agent"}`)))
-	if claim.Code != http.StatusOK || executions.claim.ExecutionID != "execution-agent" || executions.claim.EventID != "scheduled-execution-agent" {
-		t.Fatalf("claim response=%d record=%#v", claim.Code, executions.claim)
-	}
-	var grant struct {
-		Grant agentstate.LeaseGrant `json:"grant"`
-	}
-	if err := json.Unmarshal(claim.Body.Bytes(), &grant); err != nil {
-		t.Fatalf("decode claim grant: %v", err)
-	}
-	renew := httptest.NewRecorder()
-	renewBody := fmt.Sprintf(`{"requestId":"renew-execution-1","leaseId":"lease-agent","leaseEpoch":%d}`, grant.Grant.LeaseEpoch)
-	handler.ServeHTTP(renew, httptest.NewRequest(http.MethodPost, "/agent/v1/executions/execution-agent:renew", bytes.NewBufferString(renewBody)))
-	if renew.Code != http.StatusOK || executions.renew.ExecutionID != "execution-agent" {
-		t.Fatalf("renew response=%d record=%#v", renew.Code, executions.renew)
-	}
-	eventBody := fmt.Sprintf(`{"eventId":"event-started","leaseId":"lease-agent","leaseEpoch":%d,"sequence":2,"type":"PROCESS_STARTED"}`, grant.Grant.LeaseEpoch)
-	event := httptest.NewRecorder()
-	handler.ServeHTTP(event, httptest.NewRequest(http.MethodPost, "/agent/v1/executions/execution-agent:events:append", bytes.NewBufferString(eventBody)))
-	if event.Code != http.StatusOK || executions.event.EventSeq != 2 || executions.event.PayloadJSON != `{"mode":"synthetic"}` {
-		t.Fatalf("event response=%d record=%#v", event.Code, executions.event)
-	}
-	eventGap := httptest.NewRecorder()
-	eventGapBody := fmt.Sprintf(`{"eventId":"event-gap","leaseId":"lease-agent","leaseEpoch":%d,"sequence":5,"type":"PROCESS_EXITED"}`, grant.Grant.LeaseEpoch)
-	handler.ServeHTTP(eventGap, httptest.NewRequest(http.MethodPost, "/agent/v1/executions/execution-agent:events:append", bytes.NewBufferString(eventGapBody)))
-	if eventGap.Code != http.StatusConflict {
-		t.Fatalf("event gap response=%d body=%s", eventGap.Code, eventGap.Body.String())
-	}
-	logBody := fmt.Sprintf(`{"leaseId":"lease-agent","leaseEpoch":%d,"batch":{"streamId":"execution-agent","sourceEpoch":1,"firstSeq":1,"lastSeq":1,"previousDigest":"","policyVersion":"policy-v1","records":[{"streamId":"execution-agent","sourceEpoch":1,"sourceSeq":1,"kind":"LOG","message":"safe synthetic log","policyVersion":"policy-v1"}]}}`, grant.Grant.LeaseEpoch)
-	logged := httptest.NewRecorder()
-	handler.ServeHTTP(logged, httptest.NewRequest(http.MethodPost, "/agent/v1/executions/execution-agent:logs:append", bytes.NewBufferString(logBody)))
-	if logged.Code != http.StatusAccepted {
-		t.Fatalf("log response=%d body=%s", logged.Code, logged.Body.String())
-	}
-	unsafeLogBody := fmt.Sprintf(`{"leaseId":"lease-agent","leaseEpoch":%d,"batch":{"streamId":"execution-agent","sourceEpoch":1,"firstSeq":2,"lastSeq":2,"previousDigest":"","policyVersion":"policy-v1","records":[{"streamId":"execution-agent","sourceEpoch":1,"sourceSeq":2,"kind":"LOG","message":"password=unsafe-value","policyVersion":"policy-v1"}]}}`, grant.Grant.LeaseEpoch)
-	unsafeLogged := httptest.NewRecorder()
-	handler.ServeHTTP(unsafeLogged, httptest.NewRequest(http.MethodPost, "/agent/v1/executions/execution-agent:logs:append", bytes.NewBufferString(unsafeLogBody)))
-	if unsafeLogged.Code != http.StatusBadRequest || bytes.Contains(unsafeLogged.Body.Bytes(), []byte("unsafe-value")) {
-		t.Fatalf("unsafe log response=%d body=%s", unsafeLogged.Code, unsafeLogged.Body.String())
-	}
-	gapBody := fmt.Sprintf(`{"leaseId":"lease-agent","leaseEpoch":%d,"gap":{"streamId":"execution-agent","sourceKind":"OBDUMPER_STDOUT","sourceEpoch":1,"firstSeq":2,"lastSeq":3,"reasonCode":"SYNTHETIC_GAP","policyVersion":"policy-v1","parserVersion":"synthetic-parser-v1"}}`, grant.Grant.LeaseEpoch)
-	gapped := httptest.NewRecorder()
-	handler.ServeHTTP(gapped, httptest.NewRequest(http.MethodPost, "/agent/v1/executions/execution-agent:logs:gap", bytes.NewBufferString(gapBody)))
-	if gapped.Code != http.StatusAccepted {
-		t.Fatalf("log gap response=%d body=%s", gapped.Code, gapped.Body.String())
-	}
-	logs := httptest.NewRecorder()
-	handler.ServeHTTP(logs, httptest.NewRequest(http.MethodGet, "/api/v1/tasks/task-agent/logs", nil))
-	if logs.Code != http.StatusOK || !bytes.Contains(logs.Body.Bytes(), []byte("safe synthetic log")) || !bytes.Contains(logs.Body.Bytes(), []byte("SYNTHETIC_MEMORY")) || !bytes.Contains(logs.Body.Bytes(), []byte(`"sourceSeq":1`)) || bytes.Contains(logs.Body.Bytes(), []byte(`"SourceSeq"`)) {
-		t.Fatalf("logs response=%d body=%s", logs.Code, logs.Body.String())
+func Test旧合成领取路由已退役(t *testing.T) {
+	handler := NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
+		Identity: dualIdentityProvider{}, AgentProtocol: &recordingAgentProtocol{}, RealExecutionEnabled: true,
+	})
+	for _, path := range []string{"/agent/v1/executions:claim", "/agent/v1/prechecks:claim"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}")))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("旧路由 %s 状态 = %d，正文 %s", path, response.Code, response.Body)
+		}
 	}
 }
 
@@ -2641,15 +2570,18 @@ func Test任务日志流通过最后事件标识续传新增记录(t *testing.T)
 	}
 }
 
-func appendReconnectLogBatch(t *testing.T, persistent *logstream.PersistentStore, sequence int64, previousDigest, message string) string {
+func appendReconnectLogBatch(t *testing.T, persistent *logstream.PersistentStore, sequence int64, previousDigest string, messages ...string) string {
 	t.Helper()
-	result, err := persistent.Append(context.Background(), "execution-running", logstream.Batch{
-		StreamID: "synthetic-stream", SourceEpoch: 1, FirstSeq: sequence, LastSeq: sequence,
-		PreviousDigest: previousDigest, PolicyVersion: "policy-v1",
-		Records: []logstream.Record{{
-			StreamID: "synthetic-stream", SourceKind: logstream.SourceStdout, SourceEpoch: 1, SourceSeq: sequence,
+	records := make([]logstream.Record, 0, len(messages))
+	for index, message := range messages {
+		records = append(records, logstream.Record{
+			StreamID: "synthetic-stream", SourceKind: logstream.SourceStdout, SourceEpoch: 1, SourceSeq: sequence + int64(index),
 			Kind: logstream.RecordLog, Message: message, PolicyVersion: "policy-v1", ParserVersion: "synthetic-parser-v1", ReceivedAt: nodeFixtureTime,
-		}},
+		})
+	}
+	result, err := persistent.Append(context.Background(), "execution-running", logstream.Batch{
+		StreamID: "synthetic-stream", SourceEpoch: 1, FirstSeq: sequence, LastSeq: sequence + int64(len(records)) - 1,
+		PreviousDigest: previousDigest, PolicyVersion: "policy-v1", Records: records,
 	})
 	if err != nil || result.Decision != logstream.BatchAccepted {
 		t.Fatalf("追加合成日志批次 result=%#v error=%v", result, err)
@@ -3479,16 +3411,6 @@ func (s *recordingPrecheckStore) GetPrecheckRun(context.Context, string) (store.
 	return s.created, nil
 }
 
-func (s *recordingPrecheckStore) CompletePrecheck(_ context.Context, input store.PrecheckCompletion) error {
-	if input.Succeeded {
-		s.created.Status = "SUCCEEDED"
-	} else {
-		s.created.Status = "FAILED"
-	}
-	s.created.IntegrityStatus = input.IntegrityStatus
-	return nil
-}
-
 type recordingTaskStore struct {
 	submitCount             int
 	submitKey, submitDigest string
@@ -3511,7 +3433,9 @@ type emptyLogBatchIndex struct{}
 
 // reconnectLogBatchIndex 仅模拟已登记的持久日志索引，覆盖 SSE 续传而不依赖 SQLite 或 Agent。
 type reconnectLogBatchIndex struct {
-	batches []logstream.IndexedBatch
+	mu         sync.RWMutex
+	batches    []logstream.IndexedBatch
+	emptyReads chan struct{}
 }
 
 func (emptyLogBatchIndex) PrepareLogAppend(context.Context, logstream.IndexedBatch) (logstream.AppendPlan, error) {
@@ -3543,6 +3467,8 @@ func (emptyLogBatchIndex) SealLogSegment(context.Context, logstream.IndexedSegme
 }
 
 func (index *reconnectLogBatchIndex) PrepareLogAppend(_ context.Context, entry logstream.IndexedBatch) (logstream.AppendPlan, error) {
+	index.mu.RLock()
+	defer index.mu.RUnlock()
 	segmentLength := int64(0)
 	expectedSequence := int64(1)
 	lastDigest := ""
@@ -3557,11 +3483,13 @@ func (index *reconnectLogBatchIndex) PrepareLogAppend(_ context.Context, entry l
 	}
 	return logstream.AppendPlan{
 		Decision: logstream.BatchAccepted, ExpectedSequence: expectedSequence, LastDigest: lastDigest,
-		SegmentID: strings.Repeat("a", 64), SegmentOrdinal: 1, SegmentByteLength: segmentLength,
+		TaskID: "task-running", SegmentID: strings.Repeat("a", 64), SegmentOrdinal: 1, SegmentByteLength: segmentLength,
 	}, nil
 }
 
 func (index *reconnectLogBatchIndex) CommitLogAppend(_ context.Context, entry logstream.IndexedBatch) (logstream.BatchResult, error) {
+	index.mu.Lock()
+	defer index.mu.Unlock()
 	entry.SegmentState = "OPEN"
 	entry.SegmentStorageKey = entry.SegmentID + ".open"
 	index.batches = append(index.batches, entry)
@@ -3569,7 +3497,16 @@ func (index *reconnectLogBatchIndex) CommitLogAppend(_ context.Context, entry lo
 }
 
 func (index *reconnectLogBatchIndex) LatestTaskLogPosition(_ context.Context, taskID string) (logstream.BatchPosition, bool, error) {
-	if taskID != "task-running" || len(index.batches) == 0 {
+	index.mu.RLock()
+	defer index.mu.RUnlock()
+	if taskID != "task-running" {
+		return logstream.BatchPosition{}, false, nil
+	}
+	if len(index.batches) == 0 {
+		select {
+		case index.emptyReads <- struct{}{}:
+		default:
+		}
 		return logstream.BatchPosition{}, false, nil
 	}
 	last := index.batches[len(index.batches)-1]
@@ -3577,6 +3514,8 @@ func (index *reconnectLogBatchIndex) LatestTaskLogPosition(_ context.Context, ta
 }
 
 func (index *reconnectLogBatchIndex) NextTaskLogBatch(_ context.Context, taskID string, snapshot, after logstream.BatchPosition, includeAfter bool) (logstream.IndexedBatch, bool, error) {
+	index.mu.RLock()
+	defer index.mu.RUnlock()
 	if taskID != "task-running" {
 		return logstream.IndexedBatch{}, false, nil
 	}
@@ -3597,6 +3536,8 @@ func (index *reconnectLogBatchIndex) NextTaskLogBatch(_ context.Context, taskID 
 }
 
 func (index *reconnectLogBatchIndex) ListLogSegmentBatches(_ context.Context, segmentID string) ([]logstream.IndexedBatch, error) {
+	index.mu.RLock()
+	defer index.mu.RUnlock()
 	batches := make([]logstream.IndexedBatch, 0, len(index.batches))
 	for _, batch := range index.batches {
 		if batch.SegmentID == segmentID {
@@ -3684,27 +3625,6 @@ func (w *nonStreamingResponseWriter) Write(value []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	return w.Body.Write(value)
-}
-
-type recordingExecutionStore struct {
-	claim store.Claim
-	renew store.LeaseRenewal
-	event store.ExecutionEvent
-}
-
-func (s *recordingExecutionStore) ClaimTask(_ context.Context, input store.Claim) error {
-	s.claim = input
-	return nil
-}
-
-func (s *recordingExecutionStore) RenewExecutionLease(_ context.Context, input store.LeaseRenewal) error {
-	s.renew = input
-	return nil
-}
-
-func (s *recordingExecutionStore) AppendExecutionEvent(_ context.Context, input store.ExecutionEvent) error {
-	s.event = input
-	return nil
 }
 
 func (s *recordingTaskStore) GetPrecheckRun(context.Context, string) (store.PrecheckRun, error) {
@@ -3833,10 +3753,6 @@ func (s *recordingTaskStore) CountAuthorizedTaskSummaries(_ context.Context, sub
 	}
 	return len(s.listItems), nil
 }
-
-type testClock struct{}
-
-func (testClock) Now() time.Time { return time.Now().UTC() }
 
 func TestVersion(t *testing.T) {
 	t.Parallel()
@@ -4339,13 +4255,9 @@ func newHandlerWithTemplates(t *testing.T, drafts *recordingDraftStore, precheck
 	if err != nil {
 		t.Fatalf("NewGeneralized() error = %v", err)
 	}
-	coordinator, err := agentstate.NewCoordinator(testClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
-	}
 	return NewHandlerWithDependencies(buildinfo.Info{Version: "test"}, Dependencies{
 		Identity: browserOnlyIdentityProvider{}, Authorizer: sliceAuthorizer{}, DataSources: staticDataSourceReader{},
 		CredentialRefs: staticCredentialReferenceReader{}, Nodes: staticNodeReader{}, Drafts: drafts, Prechecks: prechecks, Tasks: tasks,
-		Templates: templates, Generator: generator, GeneralizedGenerator: generalized, PrecheckTTL: time.Minute, Coordinator: coordinator, CSRF: allowedCSRF{},
+		Templates: templates, Generator: generator, GeneralizedGenerator: generalized, PrecheckTTL: time.Minute, AgentPrechecks: unreachableAgentPrecheckStore{}, RealExecutionEnabled: true, CSRF: allowedCSRF{},
 	})
 }

@@ -98,8 +98,11 @@ func dataRootUsage(root string) (uint64, uint64, error) {
 		return 0, 0, errors.New("data root path is invalid")
 	}
 	var available, total, free uint64
-	result, _, _ := getDiskFreeSpaceEx.Call(uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&available)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&free)))
+	result, _, callErr := getDiskFreeSpaceEx.Call(uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&available)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&free)))
 	if result == 0 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return 0, 0, callErr
+		}
 		return 0, 0, errors.New("data root usage is unavailable")
 	}
 	return total, available, nil

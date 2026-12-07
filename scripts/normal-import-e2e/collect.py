@@ -30,7 +30,7 @@ def main():
     if set(records) != expected:
         raise ValueError('CASE_MATRIX_INCOMPLETE')
     supplemental, contents = load('supplemental.json'), load('content.json')
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     tables = {'NI-E2E-01': 'nivt_csv', 'NI-E2E-02': 'nivt_cut', 'NI-E2E-03': 'nivt_sql', 'NI-E2E-04': 'nivt_ddl', 'NI-E2E-05': 'nivt_both', 'NI-E2E-13': 'nivt_quoted', 'NI-E2E-21': 'nivt_trim', 'NI-E2E-22': 'nivt_both_quoted', 'NI-E2E-23': 'nivt_strict_false'}
     try:
         for record in records.values():

@@ -1476,7 +1476,7 @@ func readEncryptedDataSourceConnectionTestDatabaseConnection(ctx context.Context
 		connection.Destroy()
 		return EncryptedDataSourceConnectionTestDatabaseConnection{}, fmt.Errorf("read encrypted data source connection test database connection: %w", err)
 	}
-	if !validLocalConnectionKind(connectionKind, clusterName) {
+	if !ValidLocalConnectionKind(connectionKind, clusterName) {
 		connection.Destroy()
 		return EncryptedDataSourceConnectionTestDatabaseConnection{}, ErrDataSourceConnectionTestLeaseRejected
 	}
@@ -1488,6 +1488,7 @@ func readEncryptedDataSourceConnectionTestDatabaseConnection(ctx context.Context
 	}
 	connection.DataSourceID = run.Binding.DataSourceID
 	connection.NodeID = run.Binding.NodeID
+	connection.OperationKind = run.Binding.OperationKind
 	connection.CredentialID = run.Binding.CredentialID
 	connection.Revision = run.Binding.CredentialRevision
 	if connection.Host == "" || connection.Port < 1 || connection.Port > 65535 || len(connection.Username) == 0 ||

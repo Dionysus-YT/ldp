@@ -15,7 +15,7 @@ const owned = JSON.parse(await readFile(path.join(work, 'run.json'), 'utf8'))
 if (!/^[a-f0-9]{32}$/.test(owned.runId) || !/^odo_e2e_[0-9]{8}_[a-f0-9]{12}$/.test(owned.database) || !owned.database.endsWith(owned.runId.slice(0, 12)) || !work.endsWith(owned.runId.slice(0, 12))) throw new Error('RUN_OWNER_INVALID')
 // 新批次才可启动；失败后保留回执，通过单独核对决定后续动作，不能重放提交。
 await writeFile(path.join(work, 'api-started.json'), JSON.stringify({ startedAt: new Date().toISOString() }), { flag: 'wx' })
-const client = new ApiClient(await readFile(path.join(root, 'var/dev/control-plane/data/control-plane-ca.pem')))
+const client = new ApiClient(await readFile(path.join(root, 'var/dev/ldp_server/data/ldp_server-ca.pem')))
 const execute = promisify(execFile)
 const state = { scope: 'LIVE_AUTHENTICATED_API', runId: owned.runId, records: [], drafts: [], checks: [], tasksSubmitted: 0, realImportVerified: false }
 let createdFixture = false

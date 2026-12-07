@@ -1,6 +1,6 @@
 # 旁路导入真实验证辅助入口
 
-仅用于本次明确授权的既有 TEST MySQL / Oracle 数据源、Windows AMD64、固定 Java 8 / Connector/J 2.4.14。不是产品 SQL/命令入口，不接受任意 SQL、主类、连接字符串或数据库来源。
+仅用于本次明确授权的既有 TEST MySQL / Oracle 数据源、Windows x86_64、固定 Java 8 / Connector/J 2.4.14。不是产品 SQL/命令入口，不接受任意 SQL、主类、连接字符串或数据库来源。
 
 - `scripts/export-e2e/fixture` 复用现有只读凭据解析，新增 `direct-probe/create/inspect/cleanup/jdbc` 固定动作。密码只在内存及子进程匿名 stdin 中短时传递，运行输出不包含原值或可恢复编码。
 - `fixture.py` 只接受 `odo_e2e_YYYYMMDD_<run前12位>` 独立库及对应 `dlvt-direct-<run前12位>` 目录；创建冲突即拒绝，检查/清理核对 `odo_owner`。清理先确认库已不存在，再验证精确绝对目录后删除，不接管历史数据。

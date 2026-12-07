@@ -8,7 +8,8 @@ export interface ImportReferenceFacts { source?: DataSourceSummary; node?: Execu
 function containsControl(value: string) { return Array.from(value).some(character => character.charCodeAt(0) < 32) }
 
 export function isNormalImportSource(source: DataSourceSummary): boolean {
-  return source.state === 'ENABLED' && source.lastTestStatus === 'SUCCEEDED' && source.connectionKind === 'ODP'
+  return source.state === 'ENABLED' && source.lastTestStatus === 'SUCCEEDED'
+    && (source.connectionKind === 'ODP' || (source.connectionKind === 'OBSERVER_DIRECT' && !source.clusterName))
     && ['MYSQL', 'ORACLE'].includes(source.compatibilityMode)
 }
 
@@ -102,7 +103,7 @@ export function validateNormalImport(form: NormalImportForm, facts: ImportRefere
   const config = projectNormalImport(form, facts)
   const traits = importTraits(form)
   if (config.compatMysql && !['mysql56', 'mysql57', 'mysql80'].includes(config.compatMysqlVersion)) add(normalImportSteps.execution, 'compatMysqlVersion', '请选择源 MySQL 版本：5.6、5.7 或 8.0。')
-  if (!facts.source || !isNormalImportSource(facts.source)) add(normalImportSteps.source, 'dataSourceId', '请选择已启用、基础连接测试成功的 ODP 数据源。')
+  if (!facts.source || !isNormalImportSource(facts.source)) add(normalImportSteps.source, 'dataSourceId', '请选择已启用且基础连接测试成功的数据源。')
   if (!form.database.trim() || containsControl(form.database)) add(normalImportSteps.source, 'database', '请填写有效的目标数据库 / Schema。')
   if (!facts.node?.acceptsNewTasks) add(normalImportSteps.input, 'nodeId', '请选择当前可接收任务的执行节点；普通导入资格仍待任务预检查。')
   if (!isImportAbsolutePath(form.filePath, facts.node?.platform)) add(normalImportSteps.input, 'filePath', '请填写与执行节点平台匹配的本地绝对路径。')

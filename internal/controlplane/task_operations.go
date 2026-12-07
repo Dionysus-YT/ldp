@@ -64,7 +64,7 @@ func (s *Server) listTaskOperations(w http.ResponseWriter, r *http.Request, prin
 	}
 	items, err := reader.ListTaskOperations(r.Context(), store.TaskListQuery{TaskID: taskID, SubjectID: principal.ID, GlobalRead: s.hasGlobalTaskRead(r.Context(), principal)}, before, beforeID)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_OPERATIONS_UNAVAILABLE", "操作记录暂时不可读取", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_OPERATIONS_UNAVAILABLE", "操作记录暂时不可读取", true, err)
 		return
 	}
 	cursor := ""

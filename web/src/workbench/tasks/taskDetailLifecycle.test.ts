@@ -21,18 +21,19 @@ const scopes: ReturnType<typeof effectScope>[] = []
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
 async function settle() { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
-function setup(overrides: Partial<BrowserApi> = {}) {
+function setup(overrides: Partial<BrowserApi> = {}, showLogs = true) {
   vi.useFakeTimers()
   const id = ref('A')
-  const streams: Array<{ id: string; record: (record: TaskLog, cursor?: string) => void; disconnect: () => void; close: ReturnType<typeof vi.fn> }> = []
+  const logsVisible = ref(showLogs)
+  const streams: Array<{ id: string; record: (record: TaskLog, cursor?: string) => void; disconnect: () => void; connect: () => void; close: ReturnType<typeof vi.fn> }> = []
   const api = {
     getTaskOverview: vi.fn(async (id: string) => overview(id)),
     getTaskExecution: vi.fn(async (id: string) => execution(id)),
     getTaskSnapshot: vi.fn(async (id: string) => snapshot(id)),
     getTaskCommandEvidence: vi.fn(async (id: string) => command(id)),
     getTaskLogs: vi.fn(async (id: string) => logPage(id)),
-    streamTaskLogs: vi.fn((id, _cursor, record, disconnect) => {
-      const stream = { id, record, disconnect, close: vi.fn() }
+    streamTaskLogs: vi.fn((id, _cursor, record, disconnect, connect) => {
+      const stream = { id, record, disconnect, connect: () => connect?.(), close: vi.fn() }
       streams.push(stream)
       return stream
     }),
@@ -47,13 +48,44 @@ function setup(overrides: Partial<BrowserApi> = {}) {
   const scope = effectScope()
   scopes.push(scope)
   const state = scope.run(() => {
-    const detail = useTaskDetail(id, createApi)
+    const detail = useTaskDetail(id, logsVisible, createApi)
     return { ...detail, ...useTaskActions(detail.session, router, detail.execution) }
   })!
-  return { id, state, api, scope, router, streams, signals }
+  return { id, state, api, scope, router, streams, signals, logsVisible }
 }
 
 describe('任务详情会话与读取隔离', () => {
+  it('概览不读取日志，打开日志先显示首批，补页不阻塞状态核对，切回继续原快照', async () => {
+    const held = deferred<TaskLogPage>()
+    const read = vi.fn<BrowserApi['getTaskLogs']>()
+      .mockResolvedValueOnce({ ...logPage('首批'), nextCursor: 'page-2' })
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(logPage('末批'))
+    const s = setup({ getTaskLogs: read }, false)
+    await settle()
+    expect(s.state.loading.value).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    s.logsVisible.value = true
+    await settle()
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['首批'])
+    expect(s.state.logsLoading.value).toBe(true)
+    expect(s.streams).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskExecution).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenCalledTimes(2)
+    s.logsVisible.value = false
+    held.resolve({ ...logPage('第二批'), nextCursor: 'page-3' })
+    await settle()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(s.state.logsLoading.value).toBe(false)
+    s.logsVisible.value = true
+    await settle()
+    expect(read).toHaveBeenLastCalledWith('A', 'page-3', undefined)
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['首批', '第二批', '末批'])
+    expect(s.api.streamTaskLogs).toHaveBeenCalledOnce()
+    expect(s.state.logCursor.value).toBe('cursor-末批')
+  })
+
   it('终态日志自动补齐 200 条后的固定快照，再使用增量游标刷新', async () => {
     const records = Array.from({ length: 201 }, (_, index) => ({ ...log(`合成记录 ${index + 1}`), sourceSeq: index + 1 }))
     const read = vi.fn<BrowserApi['getTaskLogs']>()
@@ -179,16 +211,14 @@ describe('任务详情会话与读取隔离', () => {
     expect(vi.getTimerCount()).toBe(1)
   })
 
-  it('A 四类详情成功响应迟到，不能覆盖 B 的任一事实、游标或流', async () => {
+  it('A 执行、快照和命令迟到不能覆盖 B 或启动旧任务日志', async () => {
     const e = deferred<TaskExecution>()
     const sn = deferred<TaskSnapshot>()
     const c = deferred<TaskCommandEvidence>()
-    const l = deferred<TaskLogPage>()
     const s = setup({
       getTaskExecution: vi.fn(id => id === 'A' ? e.promise : Promise.resolve(execution(id))),
       getTaskSnapshot: vi.fn(id => id === 'A' ? sn.promise : Promise.resolve(snapshot(id))),
       getTaskCommandEvidence: vi.fn(id => id === 'A' ? c.promise : Promise.resolve(command(id))),
-      getTaskLogs: vi.fn(id => id === 'A' ? l.promise : Promise.resolve(logPage(id))),
     })
     await settle()
     s.id.value = 'B'
@@ -196,12 +226,12 @@ describe('任务详情会话与读取隔离', () => {
     e.resolve(execution('A', 'FAILED'))
     sn.resolve(snapshot('A'))
     c.resolve(command('A'))
-    l.resolve(logPage('A'))
     await settle()
     expect(s.state.execution.value?.executionId).toBe('B')
     expect(s.state.snapshot.value?.dataSourceId).toBe('B')
     expect(s.state.commandEvidence.value?.command).toBe('B')
     expect(s.state.logs.value.map(l => l.message)).toEqual(['B'])
+    expect(s.api.getTaskLogs).toHaveBeenCalledExactlyOnceWith('B', undefined, undefined)
     expect(s.state.logCursor.value).toBe('cursor-B')
     expect(s.streams.map(stream => stream.id)).toEqual(['B'])
   })
@@ -278,14 +308,63 @@ describe('任务详情会话与读取隔离', () => {
 })
 
 describe('任务日志的会话与连接代隔离', () => {
+  it('实时连通后降低日志补查频率，初连、断开、手动刷新和终态及时补读', async () => {
+    const s = setup()
+    await settle()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(2)
+
+    s.streams[0]!.connect()
+    await vi.advanceTimersByTimeAsync(28_000)
+    expect(s.api.getTaskExecution).toHaveBeenCalledTimes(16)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(3)
+
+    await s.state.refresh(true)
+    await settle()
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(4)
+    s.streams[0]!.record(log('实时记录'), 'cursor-live')
+    s.streams[0]!.disconnect()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(5)
+    expect(s.api.getTaskLogs).toHaveBeenLastCalledWith('A', undefined, 'cursor-live')
+
+    s.streams[1]!.connect()
+    s.api.getTaskExecution = vi.fn(async () => execution('A', 'SUCCEEDED'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(6)
+    expect(s.streams[1]!.close).toHaveBeenCalledOnce()
+  })
+
+  it('实时突发先保留可靠位置，批量显示时去重并保留错误和缺口证据', async () => {
+    const s = setup()
+    await settle()
+    const stream = s.streams[0]!
+    for (const message of ['后续', '[ERROR] 合成首条错误', '[ERROR] 合成末条错误', '[ERROR] System exit 1']) {
+      stream.record(log(message), 'burst')
+      stream.record(log(message), 'burst')
+    }
+    stream.record({ ...log('合成缺口'), integrityCode: 'INCOMPLETE' }, 'burst-end')
+    expect(s.state.logCursor.value).toBe('burst-end')
+    expect(s.state.logs.value).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['A', '后续', '[ERROR] 合成首条错误', '[ERROR] 合成末条错误', '[ERROR] System exit 1', '合成缺口'])
+    expect(s.state.firstLogErrorIndex.value).toBe(2)
+    expect(s.state.lastLogError.value?.message).toBe('[ERROR] 合成末条错误')
+    expect(s.state.logGap.value).toBe(true)
+  })
+
   it('A 迟到事件与断开回调不能进入或关闭 B 的流', async () => {
     const s = setup()
     await settle()
     const old = s.streams[0]!
+    old.record(log('合成旧批次'), 'cursor-buffered-A')
     s.id.value = 'B'
     await settle()
     old.record(log('late-A'), 'cursor-late-A')
     old.disconnect()
+    await vi.advanceTimersByTimeAsync(100)
     expect(s.state.logs.value.map(l => l.message)).toEqual(['B'])
     expect(s.state.logCursor.value).toBe('cursor-B')
     expect(s.streams[1]!.close).not.toHaveBeenCalled()
@@ -301,23 +380,49 @@ describe('任务日志的会话与连接代隔离', () => {
     old.record(log('late-disconnected'))
     expect(s.state.logStreamStatus.value).toBe('interrupted')
     await s.state.refresh()
+    await settle()
     expect(s.api.getTaskLogs).toHaveBeenLastCalledWith('A', undefined, 'cursor-live-A')
     old.record(log('late-replaced'))
     s.streams[1]!.record(log('live-A'), 'cursor-live-A')
+    await vi.advanceTimersByTimeAsync(100)
     expect(s.state.logs.value.map(l => l.message)).toEqual(['A', 'live-A'])
     expect(s.streams).toHaveLength(2)
   })
 
-  it('流已推进可靠游标时，迟到的 HTTP 补读不得回退游标', async () => {
+  it('流已推进可靠游标时，迟到的 HTTP 快照及后页均不得回退游标', async () => {
     const s = setup()
     await settle()
     const late = deferred<TaskLogPage>()
-    s.api.getTaskLogs = vi.fn(() => late.promise)
-    void s.state.loadLogs()
-    s.streams[0]!.record(log('new-live'), 'new-cursor')
-    late.resolve({ ...logPage('old-http'), lastReliableCursor: 'old-cursor' })
+    s.api.getTaskLogs = vi.fn<BrowserApi['getTaskLogs']>()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ ...logPage('old-http-2'), lastReliableCursor: 'old-cursor-2' })
+    const reading = s.state.loadLogs()
     await settle()
+    s.streams[0]!.record(log('new-live'), 'new-cursor')
+    late.resolve({ ...logPage('old-http'), lastReliableCursor: 'old-cursor', nextCursor: 'old-page-2' })
+    await reading
     expect(s.state.logCursor.value).toBe('new-cursor')
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['A', 'new-live', 'old-http', 'old-http-2'])
+  })
+
+  it('补页中任务转为终态，补完原快照后再读取最新持久化尾部', async () => {
+    const held = deferred<TaskLogPage>()
+    const read = vi.fn<BrowserApi['getTaskLogs']>()
+      .mockResolvedValueOnce({ ...logPage('首批'), nextCursor: 'snapshot-2' })
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(logPage('终态尾部'))
+    const s = setup({ getTaskLogs: read })
+    await settle()
+    s.api.getTaskExecution = vi.fn(async () => execution('A', 'SUCCEEDED'))
+    await s.state.refresh()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(s.state.loading.value).toBe(false)
+    held.resolve(logPage('原快照末条'))
+    await settle()
+    expect(read).toHaveBeenLastCalledWith('A', undefined, 'cursor-原快照末条')
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['首批', '原快照末条', '终态尾部'])
+    expect(s.streams).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('终态关闭实时流，迟到事件拒绝，后续轮询不再建流', async () => {

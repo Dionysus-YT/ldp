@@ -37,8 +37,10 @@ function Initialize-Agent([string]$ExecutablePath, [string]$ServiceStatus, [swit
         if ($Register) { throw 'Agent 服务尚未停止，未替换身份；请检查服务状态后重试。' }
         return
     }
+    & $ExecutablePath -migrate-trust
+    if ($LASTEXITCODE -ne 0) { throw 'Agent 信任名称迁移未完成，原身份已保留，未启动服务。' }
     if ($Register) { & $ExecutablePath -register -initialize } else { & $ExecutablePath -initialize }
-    if ($Register -and $LASTEXITCODE -ne 0) { throw '重新注册未完成，服务保持停止；已保存的待关联材料可选择“1 启动”继续重试。请查看上方错误或 service.log，不要删除身份目录。' }
+    if ($Register -and $LASTEXITCODE -ne 0) { throw '重新注册未完成，服务保持停止；已保存的待关联材料可选择“1 启动”继续重试。请查看上方错误或 logs\ldp_agent.log，不要删除身份目录。' }
     if ($LASTEXITCODE -ne 0) { throw 'Agent 关联或身份核验未完成，未启动服务；请检查注册提示后再次启动。' }
 }
 
@@ -50,6 +52,180 @@ function Update-Launchers([string]$SourceDirectory, [string]$TargetDirectory) {
         Copy-Item -LiteralPath $inputPath -Destination $targetPath -Force
         if ((Get-FileHash -LiteralPath $inputPath).Hash -ne (Get-FileHash -LiteralPath $targetPath).Hash) {
             throw '启动入口安装校验失败，未声明升级成功。'
+        }
+    }
+}
+
+function Convert-ServiceCommand([string]$CommandLine, [string]$OldPath, [string]$NewPath) {
+    # 仅替换已核验的程序参数，原启动参数和数据目录逐字保留。
+    if (-not (Test-ServiceExecutable $CommandLine $OldPath)) { throw '原服务程序路径不匹配，未迁移。' }
+    $match = [regex]::Match($CommandLine, '^\s*(?:"([^"\r\n]+)"|([^\s"]+))(?=\s|$)')
+    return '"' + $NewPath + '"' + $CommandLine.Substring($match.Length)
+}
+
+function Resolve-ServiceInstallation([string]$NewName, [string]$OldName, [string]$Action) {
+    $current = Get-Service -Name $NewName -ErrorAction SilentlyContinue
+    $previous = Get-Service -Name $OldName -ErrorAction SilentlyContinue
+    if ($current -and $previous) { throw '新旧服务同时存在，未操作任何服务；请核对安装状态。' }
+    if ($previous) {
+        if ($Action -notin @('Upgrade', 'Stop', 'Status')) {
+            throw '检测到旧名称服务，请从原安装目录选择“3 升级”完成命名迁移。'
+        }
+        return [pscustomobject]@{ Name=$OldName; IsLegacy=$true; Service=$previous }
+    }
+    return [pscustomobject]@{ Name=$NewName; IsLegacy=$false; Service=$current }
+}
+
+function Set-ServiceStartMode($Registration, [string]$Mode) {
+    if ($Mode -eq 'Auto') { $Mode = 'Automatic' }
+    $result = Invoke-CimMethod -InputObject $Registration -MethodName ChangeStartMode -Arguments @{ StartMode=$Mode }
+    if ($result.ReturnValue -ne 0) { throw '服务启动方式更新失败。' }
+}
+
+function Install-AppService([string]$ExecutablePath, [Security.SecureString]$Password) {
+    # 与首次安装共用标准输入通道，密码不进入 argv、服务配置或恢复目录。
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)
+    try {
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+        $plain | & $ExecutablePath -install-service
+        if ($LASTEXITCODE -ne 0) { throw '服务安装失败，请检查原账户密码与系统权限。' }
+    } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer); $plain=$null }
+}
+
+function Assert-ListenerReleased([string]$ExecutablePath, [string]$DataDirectory) {
+    & $ExecutablePath -check-stopped -data-dir $DataDirectory
+    if ($LASTEXITCODE -ne 0) { throw '控制面监听地址核验失败，未允许替换程序。请查看上方诊断。' }
+}
+
+function Copy-ServiceRuntimeSettings([string]$OldName, [string]$NewName) {
+    # 服务级环境只在本机注册表之间传递，不打印、不进入恢复目录或进程参数。
+    $oldKey = Get-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$OldName"
+    try {
+        $environment = $oldKey.GetValue('Environment',$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $delayed = $oldKey.GetValue('DelayedAutoStart',$null)
+        $newKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$NewName"
+        if ($null -ne $environment) { New-ItemProperty -LiteralPath $newKey -Name Environment -PropertyType MultiString -Value $environment -Force | Out-Null }
+        if ($null -ne $delayed) { New-ItemProperty -LiteralPath $newKey -Name DelayedAutoStart -PropertyType DWord -Value $delayed -Force | Out-Null }
+    } finally { $environment=$null; $oldKey.Dispose() }
+}
+
+function Start-AppService([string]$ServiceName, [string]$ExecutablePath, [bool]$Agent) {
+    Start-Service -Name $ServiceName
+    $controller = Get-Service -Name $ServiceName
+    try { $controller.WaitForStatus('Running',[TimeSpan]::FromSeconds(30)) } finally { $controller.Dispose() }
+    Start-Sleep -Seconds 3
+    if ((Get-Service -Name $ServiceName).Status -ne 'Running') { throw '服务启动后退出。' }
+    if (-not $Agent) {
+        & $ExecutablePath -health-check
+        if ($LASTEXITCODE -ne 0) { throw '控制面健康检查未通过，不能视为启动成功。' }
+    }
+}
+
+function Remove-AppService([string]$ServiceName) {
+    $controller = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $controller) { return }
+    try {
+        if ($controller.Status -ne 'Stopped') {
+            Stop-Service -Name $ServiceName
+            $controller.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(60))
+        }
+    } finally { $controller.Dispose() }
+    & sc.exe delete $ServiceName | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '服务注册删除失败，请保留恢复材料。' }
+}
+
+function Invoke-ServiceNameMigration([string]$SourceDirectory, [string]$InstallDirectory,
+    [string]$OldName, [string]$NewName, [string]$OldExecutable, [string]$NewExecutable,
+    $Registration, [bool]$Agent) {
+    if (Test-Path -LiteralPath $NewExecutable) { throw '新旧程序同时存在，无法确认安装状态，未迁移。' }
+    if ($Registration.StartMode -notin @('Auto','Manual')) { throw '原服务已禁用或启动方式未知，未迁移。' }
+    $commandLine = Convert-ServiceCommand $Registration.PathName $OldExecutable $NewExecutable
+    if ([IO.Path]::GetFullPath($InstallDirectory) -ne $InstallDirectory -or
+        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OldExecutable)) -ne $InstallDirectory -or
+        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($NewExecutable)) -ne $InstallDirectory) { throw '迁移程序路径越界。' }
+    $originalStatus = (Get-Service -Name $OldName).Status
+    if ($originalStatus -notin @('Running','Stopped')) { throw '原服务状态未知或正在转换，未迁移。' }
+    $wasRunning = $originalStatus -eq 'Running'
+    $backup = Join-Path $InstallDirectory ('.ldp-migration-' + [guid]::NewGuid().ToString('N'))
+    $files = @([IO.Path]::GetFileName($OldExecutable),'启动.cmd','manage.ps1')
+    if (-not $Agent) { $files += @('web','agents') }
+    $sourceExecutable = Join-Path $SourceDirectory ([IO.Path]::GetFileName($NewExecutable))
+    $password = Read-Host '命名迁移需以原 Windows 账户重建服务，请输入该账户密码（不是 PIN）' -AsSecureString
+    $stopped = $false
+    $committed = $false
+    $restored = $false
+    try {
+        # 快照仅包含程序资源；配置、数据库、身份、信任根和日志始终留在原位置。
+        New-Item -ItemType Directory -Path $backup | Out-Null
+        foreach ($file in $files) {
+            $original = Join-Path $InstallDirectory $file
+            if (Test-Path -LiteralPath $original) { Copy-Item -LiteralPath $original -Destination (Join-Path $backup $file) -Recurse }
+        }
+        if ((Get-FileHash -LiteralPath $OldExecutable).Hash -ne (Get-FileHash -LiteralPath (Join-Path $backup ([IO.Path]::GetFileName($OldExecutable)))).Hash) { throw '原程序恢复副本校验失败，未停服。' }
+        Stop-App
+        $stopped = $true
+        if (-not $Agent) {
+            Assert-ListenerReleased $sourceExecutable (Join-Path $InstallDirectory 'data')
+        }
+        # 原服务暂时禁用，迁移中断也不能让两个自动服务同时使用同一份状态。
+        Set-ServiceStartMode $Registration 'Disabled'
+        Remove-Item -LiteralPath $OldExecutable
+        Copy-Item -LiteralPath $sourceExecutable -Destination $NewExecutable
+        if ((Get-FileHash -LiteralPath $sourceExecutable).Hash -ne (Get-FileHash -LiteralPath $NewExecutable).Hash) { throw '新版程序安装校验失败。' }
+        if (-not $Agent) {
+            foreach ($directory in @('web','agents')) {
+                $target = Join-Path $InstallDirectory $directory
+                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse }
+                Copy-Item -LiteralPath (Join-Path $SourceDirectory $directory) -Destination $target -Recurse
+            }
+        }
+        Update-Launchers $SourceDirectory $InstallDirectory
+        Install-AppService $NewExecutable $password
+        $newRegistration = Get-CimInstance Win32_Service -Filter "Name='$NewName'"
+        $startMode = if ($Registration.StartMode -eq 'Auto') { 'Automatic' } else { $Registration.StartMode }
+        $change = Invoke-CimMethod -InputObject $newRegistration -MethodName Change -Arguments @{ PathName=$commandLine; StartMode=$startMode }
+        if ($change.ReturnValue -ne 0) { throw '原启动参数恢复失败。' }
+        Copy-ServiceRuntimeSettings $OldName $NewName
+        if ($wasRunning) {
+            Start-AppService $NewName $NewExecutable $Agent
+        } elseif ((Get-Service -Name $NewName).Status -ne 'Stopped') {
+            throw '原服务处于停止状态，迁移不得隐式启动新服务。'
+        }
+        # 删除旧注册是提交点；此后清理失败只保留恢复副本，不回退已成功的新服务。
+        if ($service -is [IDisposable]) { $service.Dispose() }
+        Remove-AppService $OldName
+        $committed = $true
+    } catch {
+        $migrationError = $_
+        if ($stopped) {
+            try {
+                Remove-AppService $NewName
+                if (-not $Agent) {
+                    Assert-ListenerReleased $sourceExecutable (Join-Path $InstallDirectory 'data')
+                }
+                if (Test-Path -LiteralPath $NewExecutable) { Remove-Item -LiteralPath $NewExecutable }
+                foreach ($file in $files) {
+                    $target = Join-Path $InstallDirectory $file
+                    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse }
+                    $saved = Join-Path $backup $file
+                    if (Test-Path -LiteralPath $saved) { Copy-Item -LiteralPath $saved -Destination $target -Recurse }
+                }
+                Set-ServiceStartMode $Registration $Registration.StartMode
+                if ($wasRunning) { Start-AppService $OldName $OldExecutable $Agent }
+                $restored = $true
+            } catch { throw "命名迁移失败，原服务恢复也未完成；恢复材料位于 $backup。请保留配置和身份。" }
+        } else {
+            # 停服后的端口核验也可能失败，此时资源未动，只恢复原运行状态。
+            if ($wasRunning -and (Get-Service -Name $OldName).Status -eq 'Stopped') { Start-AppService $OldName $OldExecutable $Agent }
+            $restored = $true
+        }
+        throw [InvalidOperationException]::new('命名迁移未完成，原安装已恢复；请检查失败原因后重试。', $migrationError.Exception)
+    } finally {
+        $password.Dispose()
+        if (($committed -or $restored) -and (Test-Path -LiteralPath $backup)) {
+            # backup 由本次调用在明确安装目录内创建，只清理该次资源快照。
+            if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($backup)) -ne $InstallDirectory) { throw '恢复目录越界。' }
+            try { Remove-Item -LiteralPath $backup -Recurse } catch { Write-Warning "服务状态已确认，恢复副本暂留：$backup" }
         }
     }
 }
@@ -72,9 +248,10 @@ $OutputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = [IO.Path]::GetFullPath($PSScriptRoot)
 $isAgent = Test-Path -LiteralPath (Join-Path $root 'agent-config.json')
-$name = if ($isAgent) { 'OBDataOrchAgent' } else { 'OBDataOrch' }
-$binary = if ($isAgent) { 'agent.exe' } else { 'control-plane.exe' }
-$executable = Join-Path $root $binary
+$canonicalName = if ($isAgent) { 'ldp_agent' } else { 'ldp_server' }
+$legacyName = if ($isAgent) { 'OBDataOrchAgent' } else { 'OBDataOrch' }
+$binary = "$canonicalName.exe"
+$legacyBinary = if ($isAgent) { 'agent.exe' } else { 'control-plane.exe' }
 if (-not $Action) {
     Write-Host '1 启动（首次自动安装）  2 停止  3 升级  4 查看状态'
     if ($isAgent) { Write-Host '5 重新注册（关联到新节点）' }
@@ -88,7 +265,11 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw '请右键“启动.cmd”，选择“以管理员身份运行”；安装与服务操作需要本机管理员权限。'
 }
-$service = Get-Service -Name $name -ErrorAction SilentlyContinue
+$installation = Resolve-ServiceInstallation $canonicalName $legacyName $Action
+$service = $installation.Service
+$isLegacy = $installation.IsLegacy
+$name = $installation.Name
+$executable = Join-Path $root $(if ($isLegacy) { $legacyBinary } else { $binary })
 if ($service) {
     $registration = Get-CimInstance Win32_Service -Filter "Name='$name'"
     if (-not (Test-ServiceExecutable $registration.PathName $executable)) {
@@ -128,7 +309,7 @@ if ($Action -eq 'Register') {
 if ($Action -eq 'Upgrade') {
     if (-not $service) { throw '请先完成首次安装。' }
     $source = [IO.Path]::GetFullPath((Read-Host '输入新版安装包解压目录'))
-    if ($source -eq $root) { throw '新版安装包须位于独立目录。' }
+    if ($source -eq $root -or $source.StartsWith($root + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw '新版安装包须位于原安装目录之外。' }
     $newBinary = Join-Path $source $binary
     if (-not (Test-Path -LiteralPath $newBinary -PathType Leaf)) { throw '新版安装包缺少程序。' }
     & $newBinary -version
@@ -137,16 +318,26 @@ if ($Action -eq 'Upgrade') {
         if (-not (Test-Path -LiteralPath (Join-Path $source $launcher) -PathType Leaf)) { throw '新版安装包缺少启动入口，未停止原服务。' }
     }
     if (-not $isAgent) {
-        foreach ($required in @('web\index.html','agents\windows-x86_64\agent.exe','agents\linux-x86_64\agent','agents\linux-aarch64\agent')) {
+        foreach ($required in @('web\index.html','agents\windows-x86_64\ldp_agent.exe','agents\linux-x86_64\ldp_agent','agents\linux-aarch64\ldp_agent')) {
             if (-not (Test-Path -LiteralPath (Join-Path $source $required) -PathType Leaf)) { throw "新版安装包缺少 $required，未停止原服务。" }
         }
     }
+    if ($isLegacy) {
+        Invoke-ServiceNameMigration $source $root $name $canonicalName $executable (Join-Path $root $binary) $registration $isAgent
+        Write-Host "命名迁移完成：$canonicalName。配置与身份已保留；Agent 请在原节点页面核对心跳。"
+        exit
+    }
     Stop-App
+    if (-not $isAgent) { Assert-ListenerReleased $newBinary (Join-Path $root 'data') }
     # 精确替换当前安装目录的程序，保留全部 data、连接配置和信任材料。
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($executable)) -ne $root) { throw '程序目标越界。' }
     Remove-Item -LiteralPath $executable -Force
     Copy-Item -LiteralPath $newBinary -Destination $executable
     if ((Get-FileHash -LiteralPath $newBinary).Hash -ne (Get-FileHash -LiteralPath $executable).Hash) { throw '新版程序安装校验失败，未声明升级成功。' }
+    if ($isAgent) {
+        & $executable -migrate-trust -trust-source $source
+        if ($LASTEXITCODE -ne 0) { throw 'Agent 升级包信任不匹配或名称迁移失败，服务保持停止。' }
+    }
     if (-not $isAgent) {
         foreach ($directory in @('web','agents')) {
             $target = Join-Path $root $directory
@@ -190,16 +381,17 @@ try {
     Start-Sleep -Seconds 3
     if ((Get-Service $name).Status -ne 'Running') { throw '服务启动后退出。' }
 } catch {
-    $serviceLogHint = if ($isAgent) { 'Agent 身份目录中的 service.log（默认 data\agent-security\service.log）' } else { 'data\service.log' }
+    $serviceLogHint = if ($isAgent) { 'logs\ldp_agent.log' } else { 'logs\ldp_server.log' }
     throw [InvalidOperationException]::new("后台服务未成功启动，请检查 $serviceLogHint。", $_.Exception)
 }
 if (-not $isAgent) {
     & $executable -health-check
     if ($LASTEXITCODE -ne 0) { throw '控制面健康检查未通过，不能视为启动成功。' }
-    $caPath = Join-Path $root 'data\control-plane-ca.pem'
-    Import-Certificate -FilePath $caPath -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+    $caPath = Join-Path $root 'data\ldp_server-ca.pem'
+    $installedCA = Import-Certificate -FilePath $caPath -CertStoreLocation Cert:\LocalMachine\Root
+    $installedCA.FriendlyName = 'LDP Server CA'
     $settings = Get-Content -Raw -LiteralPath (Join-Path $root 'data\settings.json') | ConvertFrom-Json
-    Write-Host "已启动：$($settings.publicUrl)。本机已安装服务信任；其他浏览器首次需信任 data\control-plane-ca.pem，Agent 包已自动带入。"
+    Write-Host "已启动：$($settings.publicUrl)。本机已安装服务信任；其他浏览器首次需信任 data\ldp_server-ca.pem，Agent 包已自动带入。"
 } elseif ($Action -eq 'Register') {
     Write-Host '重新注册完成，Agent 服务已启动；请在新节点页面确认心跳、完成环境检查并启用节点。'
 } else { Write-Host 'Agent 服务已启动；请在节点页面确认在线状态。正常重启与升级无需注册码。' }

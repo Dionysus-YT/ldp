@@ -73,7 +73,7 @@ Feature Pages
 | UI Font | `"Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | Technical Font | `"JetBrains Mono", "Cascadia Mono", Consolas, "SFMono-Regular", ui-monospace, monospace` |
 | Component System | Ant Design Vue |
-| Icons | `@ant-design/icons-vue`；操作图标采用 Outlined，导航按已确认 OCP 风格优先 Filled，无对应实心图标时保留 Outlined |
+| Icons | `@ant-design/icons-vue`。操作图标采用 Outlined，导航按已确认 OCP 风格优先 Filled。导出任务与普通导入沿用 Ant Icon 容器和实心文件轮廓，以向外和向内的镂空箭头区分。其他无对应实心图标的导航保留 Outlined。 |
 | Visual Mode | Light-first |
 | Density | Medium-high |
 | Motion | Low |

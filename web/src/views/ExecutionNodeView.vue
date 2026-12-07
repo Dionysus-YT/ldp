@@ -13,7 +13,6 @@ import { useNodeList } from '@/workbench/nodes/useNodeList'
 import { useNodeListActions } from '@/workbench/nodes/useNodeListActions'
 import NodeResourceUsage from '@/workbench/nodes/NodeResourceUsage.vue'
 import NodeExecutionQuota from '@/workbench/nodes/NodeExecutionQuota.vue'
-import { useNodeResourceSnapshots } from '@/workbench/nodes/useNodeResourceSnapshots'
 import {
   nodeCategoryStates, nodeEnvironmentLabel, nodePlatformLabel,
   nodeUnavailableReasonLabel,
@@ -24,7 +23,6 @@ const list = useNodeList()
 const { nodes, keyword, management, heartbeat, environment, acceptance, loading, refreshing, refreshCompleted, restricted, failure, lastLoadedAt, refreshInterval, refreshIntervals, hasFilters, visibleNodes, loadNodes, clearFilters } = list
 const { actionFailure, notice, actionBusy, deletionTarget, deleteNode } = useNodeListActions(list)
 const { MessageContext } = useOperationMessage(notice)
-const { disks } = useNodeResourceSnapshots(nodes)
 let editorSaving = false
 // 抽屉写事务使列表旧读取失效，周期刷新沿用列表唯一所有者，避免写后事实被旧响应覆盖。
 function setEditorSaving(value: boolean) {
@@ -105,7 +103,7 @@ function rowAction(node: ExecutionNodeSummary, action: string) {
                 </ASpace>
                 <ATooltip v-if="!node.acceptsNewTasks" :title="node.unavailableReasons.map(reason => nodeUnavailableReasonLabel(reason)).join('；')"><span class="node-secondary node-blocked-reason">{{ nodeUnavailableReasonLabel(node.unavailableReasons[0] ?? '') }}</span></ATooltip>
               </template>
-              <template v-else-if="column.key === 'resources'"><NodeResourceUsage :node="node" :disk-usage="disks[node.id]?.usage" /></template>
+              <template v-else-if="column.key === 'resources'"><NodeResourceUsage :node="node" /></template>
               <template v-else-if="column.key === 'quota'"><NodeExecutionQuota :quota="node.executionQuota" /></template>
               <template v-else-if="column.key === 'tasks'">
                 <ASpace direction="vertical" :size="8"><ATooltip :title="`包含启动中、运行中和取消中的${node.taskSummary?.scope === 'ALL' ? '全部' : '本人'}任务`"><ABadge :status="node.taskSummary?.running ? 'processing' : 'default'" :text="`运行中 ${node.taskSummary?.running ?? '—'}`" /></ATooltip><ABadge :status="node.taskSummary?.waiting ? 'warning' : 'default'" :text="`等待中 ${node.taskSummary?.waiting ?? '—'}`" /><ABadge v-if="node.taskSummary?.reconciling" status="warning" :text="`核对中 ${node.taskSummary.reconciling}`" /></ASpace>

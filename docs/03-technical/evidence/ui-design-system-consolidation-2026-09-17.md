@@ -54,7 +54,7 @@
 ## Obsolete
 
 - 文档中残留 `OrchField`、`OrchStatus`、`OrchInspectorDrawer`、`OrchDock`、`Workbench*`、`visual-foundation` 旧入口说明；其中多数只应作为历史迁移证据，而不是现役开发入口。
-- `docs/03-technical/evidence/frontend-foundation-audit/*.json` 中的旧 Primitive、旧 CSS 和历史裸色仅供追溯，不应参与本轮现役规范搜索。
+- 旧 Primitive、旧 CSS 和历史裸色可从 Git 中的前端样式迁移清单追溯，见[历史资料索引](../../README.md#history)。
 - `enterprise-*`、`style.css`、旧 Workbench Primitive 与 Lucide 迁移描述只作为历史事实保留，不再作为设计系统事实源。
 
 ## 审计结论

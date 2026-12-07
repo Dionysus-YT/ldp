@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ob-data-orch/internal/agentwire"
 )
@@ -62,6 +63,17 @@ func Test安装版本来自固定文件而不执行文件或从名称猜测(t *t
 	versions := collector.InstalledVersions()
 	if versions == nil || versions.Java == nil || versions.Java.Version != "1.8.0_491" || versions.OBLoader == nil || versions.OBDumper == nil || versions.OBDumper.Version != "4.3.5-RELEASE" {
 		t.Fatal("固定安装元数据未进入采集链")
+	}
+	checkedAt := collector.toolVersions.checkedAt
+	versions.OBDumper.Version = "synthetic-test-mutation"
+	versions = collector.InstalledVersions()
+	if checkedAt.IsZero() || collector.toolVersions.checkedAt != checkedAt || versions == nil || versions.OBDumper == nil || versions.OBDumper.Version != "4.3.5-RELEASE" {
+		t.Fatal("未改变的安装文件没有复用独立缓存")
+	}
+	collector.toolVersions.checkedAt = time.Now().Add(-6 * time.Minute)
+	_ = collector.InstalledVersions()
+	if !collector.toolVersions.checkedAt.After(checkedAt) {
+		t.Fatal("超期安装元数据未重新检查")
 	}
 	writeVersionJar(t, filepath.Join(toolHome, "lib", "conflict.jar"), map[string]string{"com/oceanbase/tools/loaddump/cmd/Obdumper.class": "synthetic", "META-INF/MANIFEST.MF": "Implementation-Version: 4.3.6\n"})
 	versions = collector.InstalledVersions()

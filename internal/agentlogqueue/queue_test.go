@@ -190,6 +190,44 @@ func Test队列缺口达到独立上限时失败关闭(t *testing.T) {
 	}
 }
 
+func Test待传位置重开后保持顺序并在读取正文时复验(t *testing.T) {
+	root := t.TempDir()
+	queue, err := Open(root, DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Enqueue(queueTestEntryAt(t, "合成首批", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.EnqueueGap(queueTestGap(2)); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(root, DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := reopened.PendingFiles()
+	if err != nil || len(files) != 2 || files[0].sequence != 1 || files[1].sequence != 2 {
+		t.Fatalf("恢复的待传位置不连续，条数=%d err=%v", len(files), err)
+	}
+	item, err := reopened.ReadPendingFile(files[0])
+	if err != nil || item.Entry == nil {
+		t.Fatal("无法读取选中的已密封正文", err)
+	}
+	if err := reopened.Acknowledge(item.Token); err != nil {
+		t.Fatal(err)
+	}
+	if remaining, err := reopened.PendingFiles(); err != nil || len(remaining) != 1 || remaining[0] != files[1] {
+		t.Fatal("确认未同步位置索引", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, files[1].token), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.ReadPendingFile(files[1]); !errors.Is(err, ErrCorrupt) {
+		t.Fatal("位置缓存掩盖了磁盘损坏", err)
+	}
+}
+
 func Test队列重复批次保持幂等(t *testing.T) {
 	queue, err := Open(t.TempDir(), DefaultMaxBytes)
 	if err != nil {
@@ -256,6 +294,41 @@ func Test队列证据达到上限时失败关闭(t *testing.T) {
 	queue.evidenceMaxBytes = 1
 	if err := queue.RecordEvidence(evidenceForEntry(EvidenceEnqueued, queueTestEntry(t, "容量测试"))); !errors.Is(err, ErrEvidenceFull) {
 		t.Fatalf("RecordEvidence() error = %v, want ErrEvidenceFull", err)
+	}
+}
+
+func Test队列证据连续轮转只保留最近两段(t *testing.T) {
+	root := t.TempDir()
+	queue, err := Open(root, DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := queueTestEntry(t, "轮转期间保留待确认条目")
+	if err := queue.Enqueue(entry); err != nil {
+		t.Fatal(err)
+	}
+	evidence := evidenceForEntry(EvidenceEnqueued, entry)
+	row, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue.evidenceMaxBytes = int64(len(row) + 1)
+	for index := range 3 {
+		evidence.OccurredAt = evidence.OccurredAt.Add(time.Second)
+		if err := queue.RecordEvidence(evidence); err != nil {
+			t.Fatalf("第 %d 次追加失败: %v", index+1, err)
+		}
+	}
+	reopened, err := Open(root, DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent, err := reopened.EvidenceSnapshot()
+	if err != nil || len(recent) != 2 || !recent[0].OccurredAt.Equal(evidence.OccurredAt.Add(-time.Second)) || recent[1] != evidence {
+		t.Fatalf("轮转后证据不一致: %d, err=%v", len(recent), err)
+	}
+	if files, err := reopened.PendingFiles(); err != nil || len(files) != 1 {
+		t.Fatalf("轮转影响待确认批次: %d, err=%v", len(files), err)
 	}
 }
 

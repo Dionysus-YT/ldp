@@ -25,7 +25,7 @@ def canonical(rows):
 state, before, after = load('oracle-execution-api.json'), load('fixture-before.json'), load('fixture-after.json')
 if not state.get('finishedAt') or not before['ownerVerified'] or not after['ownerVerified']:
     raise ValueError('ORACLE_EXECUTION_NOT_FINISHED')
-db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
 backup = sqlite3.connect((ROOT / 'artifacts/direct-load-oracle-repair-20261022/pre-install-backup.db').as_uri() + '?mode=ro', uri=True)
 columns = 'revision,connection_kind,compatibility_mode,state,current_credential_revision'
 original_id = '55208ffb-2171-4e69-bb97-5af53c2f0d81'
@@ -53,7 +53,7 @@ cleanup = load('fixture-cleanup.json')
 untouched = all(value == after['tables'][name] for name, value in before['tables'].items() if name not in targets)
 agent = db.execute('SELECT a.status,a.last_heartbeat_at,a.capacity_used,n.environment_check_status FROM agents a JOIN execution_nodes n ON n.node_id=a.node_id ORDER BY a.last_heartbeat_at DESC LIMIT 1').fetchone()
 result = {'scope': 'ORACLE_MYSCHEMA_FIXED_4_3_5_OBSERVER_4_4_2_3_API_E2E', 'apiPassed': state['apiPassed'], 'records': len(state['records']), 'realTasks': len(targets), 'targetResults': targets, 'originalSharedSourceUnchanged': original_unchanged, 'allFixtureTablesPreserved': set(before['tables']) == set(after['tables']), 'untouchedTablesUnchanged': untouched, 'newTestSourceArchived': source == ('ARCHIVED', 'ORACLE'), 'unsubmittedDraftsRemaining': remaining, 'sourceTaskCount': db.execute('SELECT count(*) FROM tasks WHERE data_source_id=?', (state['sourceId'],)).fetchone()[0], 'fixtureTablesAbsent': cleanup.get('ownerVerified') is True and cleanup.get('tablesAbsent') is True, 'inputAbsent': cleanup.get('inputAbsent') is True and not (ROOT / 'ob-data' / ('dlvt-oracle-' + state['runId'][:12])).exists(), 'uncontrolledRuntimeFiles': after['uncontrolledRuntimeFiles'], 'nonTerminalExecutions': db.execute("SELECT count(*) FROM task_executions WHERE state NOT IN ('SUCCEEDED','FAILED','CANCELLED')").fetchone()[0], 'latestAgent': {'status': agent[0], 'lastHeartbeat': agent[1], 'capacityUsed': agent[2], 'environmentStatus': agent[3]}}
-for name, path in [('controlPlane', 'var/dev/control-plane/control-plane.exe'), ('agent', 'var/dev/agent/agent.exe')]:
+for name, path in [('controlPlane', 'var/dev/ldp_server/ldp_server.exe'), ('agent', 'var/dev/ldp_agent/ldp_agent.exe')]:
     result[name + 'SHA256'] = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
 result['passed'] = bool(targets) and state['apiPassed'] and all(row['passed'] for row in targets.values()) and original_unchanged and untouched and result['allFixtureTablesPreserved'] and result['newTestSourceArchived'] and remaining == 0 and result['sourceTaskCount'] == len(targets) and result['fixtureTablesAbsent'] and result['inputAbsent'] and after['uncontrolledRuntimeFiles'] == [] and result['nonTerminalExecutions'] == 0
 (work / 'independent-verification.json').write_text(json.dumps(result, ensure_ascii=True, indent=2) + '\n', encoding='utf-8')

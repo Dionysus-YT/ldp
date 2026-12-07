@@ -1,10 +1,10 @@
-# OB Data Orch 项目协作约束
+# LDP 项目协作约束
 
 本文件补充全局规则，只保留项目特有边界和权威资料入口；通用的自主执行、澄清、批准与完成规则沿用全局 `AGENTS.md`。
 
 ## 1. 项目定位与事实来源
 
-OB Data Orch 是 **OB Loader/Dumper 4.3.5 的轻量可视化编排平台**：降低官方命令行工具的使用门槛，但不扩展官方能力，也不是通用数据迁移平台。
+LDP（Loader & Dumper Platform，原 OB Data Orch）是 **OB Loader/Dumper 4.3.5 的轻量可视化编排平台**：降低官方命令行工具的使用门槛，但不扩展官方能力，也不是通用数据迁移平台。
 
 - 阶段、开发顺序和门禁以 [开发任务地图](docs/03-technical/development-task-map.md) 为唯一权威；需要定位其他资料时查 [文档中心](docs/README.md)，不得凭 README 摘要、旧对话或历史实现推断当前状态。
 - 规则优先级：用户当轮明确指令 → 路径更近的 `AGENTS.md` → 本文件 → 已确认的产品/技术契约 → 一般工程习惯。
@@ -52,7 +52,7 @@ CodeGraph 使用条件沿用全局规则；查询前检查索引新鲜度，结�
 
 ## 6. 平台与路径边界
 
-正式支持范围仅为 Windows AMD64，以及 [技术栈](docs/03-technical/technology-stack.md) 列明的三个麒麟 Linux AMD64/ARM64 目标。交叉编译只证明可构建，不替代目标环境原生验证；不得外推支持其他系统或架构。
+首版交付目标为 Windows x86_64、Linux x86_64、Linux aarch64。各目标的正式支持范围以[技术栈](docs/03-technical/technology-stack.md)和发布验收实际记录的系统、版本及任务组合为准。交叉编译只证明可构建，不替代原生运行；麒麟兼容性单独取证。
 
 - Go 控制面和 Agent 保持 `CGO_ENABLED=0` 可构建，除非已有书面决策和目标平台验证允许例外。
 - 平台差异集中在平台适配层，业务层不得散落 `runtime.GOOS` 或架构判断。

@@ -162,7 +162,7 @@ func TestGenerateFailsClosedOnRequestAndFieldErrors(t *testing.T) {
 		field string
 	}{
 		{name: "metadata version", edit: func(r *Request) { r.MetadataVersion = "other" }, code: "METADATA_VERSION_MISMATCH", field: "metadataVersion"},
-		{name: "non ODP connection", edit: func(r *Request) { r.ConnectionKind = ConnectionObserverDirect }, code: "CONNECTION_KIND_NOT_IN_SLICE", field: "connectionKind"},
+		{name: "unsupported connection", edit: func(r *Request) { r.ConnectionKind = ConnectionPublicCloud }, code: "CONNECTION_KIND_NOT_IN_SLICE", field: "connectionKind"},
 		{name: "unknown parameter", edit: func(r *Request) { r.Fields = append(r.Fields, stringField("--unknown", SourceUser, "x")) }, code: "UNKNOWN_PARAMETER", field: "--unknown"},
 		{name: "duplicate parameter", edit: func(r *Request) { r.Fields = append(r.Fields, stringField("--database", SourceUser, "other")) }, code: "DUPLICATE_PARAMETER", field: "--database"},
 		{name: "missing required", edit: func(r *Request) { removeField(r, "--table") }, code: "REQUIRED_PARAMETER_MISSING", field: "--table"},

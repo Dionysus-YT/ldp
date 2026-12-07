@@ -41,7 +41,7 @@ def main():
     assert len(newly_verified) == 19 and sum(bool(r['passedRealCaseIds']) for r in rows.values()) == 72
     task_ids = {r['taskId'] for r in update['initialRecords'] + update['records'] if r.get('taskId')}
     prior_ids = {r['taskId'] for r in read(EVIDENCE / 'normal-import-remaining-2026-10-20-results.json')['oracleRecords']}
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     try:
         states, identities = collections.Counter(), set()
         for task_id in task_ids | prior_ids:

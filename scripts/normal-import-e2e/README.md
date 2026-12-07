@@ -20,7 +20,7 @@ pwsh -NoProfile -File ./scripts/normal-import-e2e/api-test.ps1
 
 本 run 的库和输入目录已经按所有权删除并确认不存在，旧日记仅供复核，不能重新提交固定场景或复用旧回执声称重读结果。新批次需先建立新的独立所有权夹具并调整固定批次路径。无凭据只读认证边界入口仍为 `node scripts/normal-import-e2e/api-runner.mjs --auth-check`；401 或健康 200 不能计入功能通过。
 
-2026-10-19 本轮固定范围：现有 TEST / ODP / MySQL 数据源、Windows AMD64、OBLOADER 4.3.5、本地 CSV/CUT/SQL。结果见 [真实验证记录](../../docs/03-technical/evidence/normal-import-mysql-e2e-2026-10-19.md)。这些脚本不能作为生产导入或任意 SQL 入口。
+2026-10-19 本轮固定范围：现有 TEST / ODP / MySQL 数据源、Windows x86_64、OBLOADER 4.3.5、本地 CSV/CUT/SQL。结果见 [真实验证记录](../../docs/03-technical/evidence/normal-import-mysql-e2e-2026-10-19.md)。这些脚本不能作为生产导入或任意 SQL 入口。
 
 - `fixture.py` 只接受固定动作，在随机独立库内写入 `odo_owner`；创建、扩展、检查、清理都由现有 `scripts/export-e2e/fixture` 短进程提供本轮授权的测试源连接。密码只经匿名 stdin 进入短生命周期进程，不输出到命令、环境或文件。复用已安装的 PyMySQL 1.2.3 测试依赖，不增加产品依赖。
 - `browser.mjs` 的 `run(input)` 在已登录应用源中运行普通草稿、预检查、提交、执行、快照和日志 API；无路由拦截、假 Agent 或伪造检查。`input` 包含 `runId/database/inputRoot/sourceId/nodeId`，可用 `ids` 选择独立用例；真实五步页面创建的 CSV 任务通过 `uiTaskId` 读取。`window.__normalImportE2E` 只保存固定安全结果。

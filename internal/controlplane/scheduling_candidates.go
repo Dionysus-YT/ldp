@@ -170,10 +170,10 @@ func candidatePolicyHTTPError(w http.ResponseWriter, r *http.Request, err error)
 		writeError(w, 409, "IDEMPOTENCY_CONFLICT", "请求标识已用于不同变更。", false)
 	default:
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/execution-nodes" {
-			writeError(w, 503, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点候选暂不可用，请稍后重试。", true)
+			writeDependencyError(w, 503, "EXECUTION_NODE_QUERY_UNAVAILABLE", "执行节点候选暂不可用，请稍后重试。", true, err)
 			return
 		}
-		writeError(w, 503, "CANDIDATE_ORDER_UNAVAILABLE", "候选顺序暂不可用，未确认变更成功。", true)
+		writeDependencyError(w, 503, "CANDIDATE_ORDER_UNAVAILABLE", "候选顺序暂不可用，未确认变更成功。", true, err)
 	}
 }
 

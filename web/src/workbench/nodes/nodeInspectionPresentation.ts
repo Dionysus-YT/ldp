@@ -1,4 +1,4 @@
-import type { ExecutionNodeDetail, NodeInspectionItem, NodeRuntimeInspection, NodeActivityItem } from '@/api/browser'
+import type { ExecutionNodeDetail, NodeInspectionItem, NodeRuntimeInspection } from '@/api/browser'
 
 export const inspectionLabels: Record<NodeInspectionItem['kind'], string> = { JAVA_RUNTIME: 'Java 环境', OBDUMPER_RUNTIME: '导出工具', OBLOADER_RUNTIME: '导入工具', CONNECTOR: '数据库连接组件', WORKSPACE: '工作目录', LOG_QUEUE: '日志缓存目录', TOOL_LOG: '工具日志目录', DIRECT_LOAD_CONFIG: '旁路导入配置', RESOURCES: '系统资源', RUNTIME_LAYOUT: '工具安装完整性' }
 export const inspectionStatusLabels: Record<NodeInspectionItem['status'], string> = { PASSED: '通过', FAILED: '未通过', UNKNOWN: '未确认', NOT_APPLICABLE: '不适用' }
@@ -56,8 +56,3 @@ export function inspectionEmptyMessage(check: ExecutionNodeDetail['environmentCh
   if (check?.status === 'PASSED') return '上次检查通过，但未提供逐项明细；可重新检查以取得明细。'
   return '还没有环境检查结果。Agent 在线后可点击「检查节点环境」。'
 }
-
-export const activityLabels: Record<string, string> = { EXECUTION_NODE_CREATED: '注册节点', EXECUTION_NODE_UPDATED: '编辑节点', EXECUTION_NODE_ENABLED: '启用节点', EXECUTION_NODE_ARCHIVED: '历史归档', EXECUTION_NODE_DELETED: '删除节点', AGENT_ENROLLMENT_ISSUED: '签发关联材料', AGENT_ENROLLED: 'Agent 完成关联', EXECUTION_NODE_ENVIRONMENT_CHECK_REQUESTED: '请求环境检查', EXECUTION_NODE_ENVIRONMENT_CHECK_REQUEUED: '重新排队环境检查', EXECUTION_NODE_ENVIRONMENT_CHECK_COMPLETED: '环境检查回传' }
-
-export function activitySourceLabel(source: NodeActivityItem['source'] | 'UNKNOWN' | undefined): string { return source === 'SUBJECT' ? '用户操作' : source === 'AGENT' ? 'Agent 上报' : source === 'SYSTEM' ? '系统' : '尚无来源记录' }
-export function activityResultLabel(result: NodeActivityItem['result']): string { return result === 'SUCCEEDED' ? '完成' : result === 'FAILED' ? '失败' : '拒绝' }

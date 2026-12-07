@@ -26,7 +26,7 @@ def main():
     if content.get('ownerVerified') is not True or before.get('ownerVerified') is not True or not all(row['beforeMatched'] for row in before['records']):
         raise ValueError('PARAMETER_FIXTURE_OWNERSHIP_INVALID')
     contents = {row['id']: row for row in content['records']}
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     records = []
     try:
         for raw in browser['records']:

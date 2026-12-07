@@ -65,6 +65,8 @@
 
 - 工具栏：关键字过滤、来源过滤（标准输出 / 标准错误 / Agent 事件）、跳转首条错误、暂停自动滚动 / 跳到最新、实时连接状态、刷新。过滤只作用于当前任务已加载日志。
 - 日志区为 technical evidence surface，每行时间、来源、内容；错误行有非颜色标识。完整性缺口在区内用 warning Alert 说明，不清空已加载内容。
+- 日志逐批显示，底部标明已加载数量和补读状态。每个显示页最多 100 条，关键字与来源过滤覆盖全部已加载记录。翻页、过滤或定位错误后暂停跟随，便于停在正在查看的内容。跳到最新定位已加载末页，恢复自动滚动后跟随新增日志。
+- 失败横幅优先使用服务端安全摘要，其次使用已读取日志中的最后一条具体错误。“查看错误日志”打开日志页并定位首条明确错误，仍在补读时先聚焦日志区，发现错误且用户仍聚焦该区才完成定位。
 - 不提供日志下载；跨任务检索链接到日志中心并带入任务 ID。
 
 ### 4.5 操作记录
@@ -73,7 +75,7 @@
 
 ## 5. 刷新与生命周期
 
-- 非终态时每 2 秒核对执行事实与增量日志；终态后停止轮询，实时流关闭。页面不可见时暂停。快照与命令成功读取后不再重复请求。
+- 非终态时每 2 秒核对执行事实。执行日志仅在对应 Tab 与浏览器页面均可见时请求，补读不阻塞概览或状态核对。离开日志 Tab 后结束实时连接并暂停后续页，返回后从已保留游标继续。终态关闭实时流，并在原快照补完后核对最后持久化的尾部。快照与命令成功读取后不再重复请求。
 - 路由 ID 变化、授权失效、卸载时清除事实、日志、操作输入与提示；沿用 [任务维护索引](../../web/src/workbench/tasks/README.md) 的会话与连接代隔离。
 - 状态文案与列表共用同一映射，覆盖八种状态；不得出现列表与详情对同一状态说法不同。
 
@@ -94,6 +96,7 @@
 | 对象头、五个 Ant Tab、query 与返回列表 | [TaskDetailView.vue](../../web/src/views/TaskDetailView.vue) |
 | 单一事实、授权失败关闭、可见性与终态停刷 | [useTaskDetail.ts](../../web/src/workbench/tasks/useTaskDetail.ts) |
 | 日志补读、流、过期与会话隔离 | [useTaskLogs.ts](../../web/src/workbench/tasks/useTaskLogs.ts) |
+| 日志分屏显示、过滤与定位 | [TaskExecutionLogs.vue](../../web/src/workbench/tasks/TaskExecutionLogs.vue) |
 | 操作记录及加载更多 | [useTaskOperations.ts](../../web/src/workbench/tasks/useTaskOperations.ts) |
 | 操作与共用确认 | [useTaskListActions.ts](../../web/src/workbench/tasks/useTaskListActions.ts)、[TaskActionDialogs.vue](../../web/src/workbench/tasks/TaskActionDialogs.vue) |
 | 五步快照白名单、创建者路径裁剪 | [task_snapshot.go](../../internal/store/task_snapshot.go) |

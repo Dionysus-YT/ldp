@@ -4,20 +4,23 @@ package servicehost
 
 import (
 	"context"
-	"golang.org/x/sys/windows/svc"
 	"os"
+
+	"ob-data-orch/internal/servicelog"
+
+	"golang.org/x/sys/windows/svc"
 )
 
 // Run 在 Windows 服务管理器或交互终端中执行同一个入口。
 func Run(name string, run func(context.Context) error) error {
 	service, err := svc.IsWindowsService()
 	if err != nil {
-		return err
+		return servicelog.WithOperationFailure(err, "WINDOWS_SERVICE_CONTEXT_UNAVAILABLE", "无法确认进程是否由 Windows 服务管理器启动")
 	}
 	if !service {
 		return foreground(run)
 	}
-	return svc.Run(name, serviceHandler{run: run})
+	return servicelog.WithOperationFailure(svc.Run(name, serviceHandler{run: run}), "WINDOWS_SERVICE_DISPATCH_FAILED", "Windows 服务调度入口未能完成注册或运行")
 }
 
 type serviceHandler struct{ run func(context.Context) error }

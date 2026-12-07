@@ -1,11 +1,42 @@
 package agentexec
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"ob-data-orch/internal/logstream"
 )
+
+func Test普通导入实际子进程使用专用主类与日志来源(t *testing.T) {
+	launch, workspace := exportRuntimeLaunch(t, "IMPORT")
+	launch.Tool = "OBLOADER"
+	launch.BusinessArguments = []string{"--host", "127.0.0.1", "--port", "2883", "--user", "synthetic", "--database", "synthetic", "--file-path", launch.ToolHome, "--all", "--csv", "--no-sys"}
+	launch.Output.Stdout.SourceKind, launch.Output.Stderr.SourceKind = logstream.SourceLoaderStdout, logstream.SourceLoaderStderr
+	var records []logstream.Record
+	launch.Output.Sink = func(batch []logstream.Record) error {
+		records = append(records, batch...)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	process, err := StartDirectJava(ctx, workspace, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exited, code, err := process.Wait(); !exited || code != 0 || err != nil {
+		t.Fatal("普通导入启动配置未到达合成子进程", exited, code, err)
+	}
+	if len(records) != 2 {
+		t.Fatal("导入日志未完整排空")
+	}
+	for _, record := range records {
+		if record.SourceKind != logstream.SourceLoaderStdout || strings.Contains(record.Message, "synthetic-direct-java-secret") {
+			t.Fatal("导入日志来源或脱敏错误")
+		}
+	}
+}
 
 func Test普通导入固定主类与官方启动属性隔离(t *testing.T) {
 	w, security := directJavaWorkspace(t)

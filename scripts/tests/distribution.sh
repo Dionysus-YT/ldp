@@ -9,11 +9,11 @@ cat > "$test_root/bin/systemctl" <<'EOF'
 #!/bin/sh
 printf 'systemctl %s\n' "$*" >> "$EVENTS"
 case "$1" in
-    cat) exit "${SERVICE_MISSING:-0}" ;;
+    cat) case "$2" in ob-data-orch|ob-data-orch-agent) exit 1 ;; esac; exit "${SERVICE_MISSING:-0}" ;;
     show)
         case "$3" in
             WorkingDirectory) printf 'WorkingDirectory=%s\n' "$SERVICE_ROOT" ;;
-            User) printf 'User=%s\n' "${SERVICE_USER:-ob-data-orch-agent}" ;;
+            User) printf 'User=%s\n' "${SERVICE_USER:-ldp_agent}" ;;
             ActiveState) printf 'ActiveState=%s\n' "${SERVICE_STATE:-inactive}" ;;
         esac ;;
     stop) exit "${STOP_EXIT:-0}" ;;
@@ -27,46 +27,84 @@ printf 'runuser %s\n' "$*" >> "$EVENTS"
 shift 3
 exec "$@"
 EOF
+cat > "$test_root/bin/id" <<'EOF'
+#!/bin/sh
+[ "$1" = -u ] || exit 1
+printf '%s\n' "${USER_ID:-0}"
+EOF
+cat > "$test_root/bin/sleep" <<'EOF'
+#!/bin/sh
+printf 'sleep %s\n' "$*" >> "$EVENTS"
+EOF
+cat > "$test_root/bin/install" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$#" -eq 7 ] && [ "$1" = -d ] && [ "$2" = -m ] && [ "$3" = 700 ] &&
+    [ "$4" = -o ] && [ "$5" = "$SERVICE_USER" ] && [ "$6" = -- ] && [ "$7" = "$SERVICE_ROOT/logs" ]
+printf 'install logs for %s\n' "$5" >> "$EVENTS"
+mkdir -- "$7"
+chmod 700 "$7"
+EOF
 chmod +x "$test_root/bin/"*
 PATH="$test_root/bin:$PATH"
 export PATH
-for scenario in success health-failure missing-launcher agent; do
+for scenario in success health-delayed health-failure missing-launcher invalid-log-directory agent; do
     root="$test_root/$scenario/installed"
     source="$test_root/$scenario/new"
-    mkdir -p "$root/data" "$source/web" "$source/agents"
+    mkdir -p "$root/data" "$source/web" "$source/agents/windows-x86_64" "$source/agents/linux-x86_64" "$source/agents/linux-aarch64"
+    for asset in windows-x86_64/ldp_agent.exe linux-x86_64/ldp_agent linux-aarch64/ldp_agent; do printf synthetic > "$source/agents/$asset"; done
     cp "$script_dir/../distribution/start.sh" "$root/start.sh"
     printf 'original-identity\n' > "$root/data/identity"
-    printf 'original-ca\n' > "$root/control-plane-ca.pem"
-    binary=control-plane
+    printf 'original-ca\n' > "$root/ldp_server-ca.pem"
+    binary=ldp_server
     if [ "$scenario" = agent ]; then
-        binary=agent
+        binary=ldp_agent
         printf 'original-config\n' > "$root/agent-config.json"
     fi
     printf 'old-binary\n' > "$root/$binary"
     cat > "$source/$binary" <<'EOF'
 #!/bin/sh
 printf 'binary %s\n' "$*" >> "$EVENTS"
-if [ "$1" = -health-check ]; then exit "$HEALTH_EXIT"; fi
+if [ "$1" = -health-check ]; then
+    if [ "${HEALTH_DELAYED:-0}" = 1 ] && [ ! -f "$EVENTS.health-ready" ]; then
+        : > "$EVENTS.health-ready"
+        exit 9
+    fi
+    exit "$HEALTH_EXIT"
+fi
 EOF
     chmod +x "$source/$binary"
     printf 'new-page\n' > "$source/web/index.html"
     # 与旧脚本长度不同，验证替换正在运行的入口不会破坏后续解释。
     printf '#!/bin/sh\nprintf "new launcher\\n"\n' > "$source/start.sh"
     if [ "$scenario" = missing-launcher ]; then rm "$source/start.sh"; fi
+    if [ "$scenario" = invalid-log-directory ]; then ln -s "$root/data" "$root/logs"; fi
     EVENTS="$test_root/$scenario/events"
     SERVICE_ROOT="$root"
+    SERVICE_USER=$binary
     SERVICE_STATE=inactive
     HEALTH_EXIT=0
+    HEALTH_DELAYED=0
+    if [ "$scenario" = health-delayed ]; then HEALTH_DELAYED=1; fi
     if [ "$scenario" = health-failure ]; then HEALTH_EXIT=9; fi
-    export EVENTS HEALTH_EXIT SERVICE_ROOT SERVICE_STATE
+    export EVENTS HEALTH_EXIT HEALTH_DELAYED SERVICE_ROOT SERVICE_STATE SERVICE_USER
     status=0
     printf '3\n%s\n' "$source" | sh "$root/start.sh" > "$test_root/$scenario/output" 2>&1 || status=$?
-    if [ "$scenario" = missing-launcher ]; then
+    if [ "$scenario" = health-delayed ]; then
+        [ "$(grep -c '^binary -health-check$' "$EVENTS")" -eq 2 ]
+        [ "$(grep -c '^sleep 1$' "$EVENTS")" -eq 1 ]
+    fi
+    if [ "$scenario" = health-failure ]; then
+        [ "$(grep -c '^binary -health-check$' "$EVENTS")" -eq 6 ]
+    fi
+    if [ "$scenario" = missing-launcher ] || [ "$scenario" = invalid-log-directory ]; then
         [ "$status" -ne 0 ]
         ! grep -q 'systemctl stop' "$EVENTS"
         [ "$(cat "$root/$binary")" = old-binary ]
     else
         cmp "$source/start.sh" "$root/start.sh"
+        [ -d "$root/logs" ]
+        grep -q "^install logs for $SERVICE_USER$" "$EVENTS"
         cmp "$source/$binary" "$root/$binary"
         grep -q 'systemctl start' "$EVENTS"
         if [ "$scenario" = health-failure ]; then [ "$status" -ne 0 ]; else [ "$status" -eq 0 ]; fi
@@ -78,7 +116,7 @@ EOF
         fi
     fi
     [ "$(cat "$root/data/identity")" = original-identity ]
-    [ "$(cat "$root/control-plane-ca.pem")" = original-ca ]
+    [ "$(cat "$root/ldp_server-ca.pem")" = original-ca ]
     printf 'PASS: %s\n' "$scenario"
 done
 
@@ -94,21 +132,22 @@ for scenario in register-success register-failure stop-failure still-active wron
     mkdir -p "$root/data"
     cp "$script_dir/../distribution/start.sh" "$root/start.sh"
     printf 'original-config\n' > "$root/agent-config.json"
-    printf 'original-ca\n' > "$root/control-plane-ca.pem"
+    printf 'original-ca\n' > "$root/ldp_server-ca.pem"
     printf 'original-identity\n' > "$root/data/identity"
-    cat > "$root/agent" <<'EOF'
+    cat > "$root/ldp_agent" <<'EOF'
 #!/bin/sh
 printf 'binary %s\n' "$*" >> "$EVENTS"
 case "$*" in
+    '-migrate-trust') exit 0 ;;
     '-register -initialize') exit "$REGISTER_EXIT" ;;
     '-initialize') exit "$INIT_EXIT" ;;
     *) exit 99 ;;
 esac
 EOF
-    chmod +x "$root/agent"
+    chmod +x "$root/ldp_agent"
     EVENTS="$test_root/$scenario/events"
     SERVICE_ROOT="$root"
-    SERVICE_USER=ob-data-orch-agent
+    SERVICE_USER=ldp_agent
     SERVICE_STATE=inactive
     SERVICE_MISSING=0
     STOP_EXIT=0
@@ -173,7 +212,7 @@ EOF
                 wrong-directory|wrong-account|uninstalled|non-root|control-plane|start-wrong-directory|start-wrong-account) ! grep -q 'systemctl stop' "$EVENTS" ;;
             esac ;;
     esac
-    [ "$(cat "$root/control-plane-ca.pem")" = original-ca ]
+    [ "$(cat "$root/ldp_server-ca.pem")" = original-ca ]
     [ "$(cat "$root/data/identity")" = original-identity ]
     if [ "$scenario" != control-plane ]; then [ "$(cat "$root/agent-config.json")" = original-config ]; fi
     printf 'PASS: %s\n' "$scenario"
@@ -192,7 +231,7 @@ for scenario in audit-success audit-failure audit-active audit-unknown audit-dir
     cp "$script_dir/../distribution/start.sh" "$root/start.sh"
     printf 'original-identity\n' > "$root/data/identity"
     if [ "$scenario" = audit-agent ]; then printf 'original-agent-config\n' > "$root/agent-config.json"; fi
-    cat > "$root/control-plane" <<'EOF'
+    cat > "$root/ldp_server" <<'EOF'
 #!/bin/sh
 printf 'audit-binary %s\n' "$*" >> "$EVENTS"
 [ "$*" = -bootstrap-audit-access ] || exit 99
@@ -202,10 +241,10 @@ IFS= read -r confirmation
 [ "$confirmation" = 'GRANT_AUDIT_LOG admin' ] || exit 97
 exit "$AUDIT_EXIT"
 EOF
-    chmod +x "$root/control-plane"
+    chmod +x "$root/ldp_server"
     EVENTS="$test_root/$scenario/events"
     SERVICE_ROOT="$root"
-    SERVICE_USER=ob-data-orch
+    SERVICE_USER=ldp_server
     SERVICE_STATE=inactive
     SERVICE_MISSING=0
     USER_ID=0
@@ -227,7 +266,7 @@ EOF
     printf '6\n%s\nsynthetic-audit-password\n' "$confirmation" | sh "$root/start.sh" > "$test_root/$scenario/output" 2>&1 || status=$?
     if [ "$scenario" = audit-success ] || [ "$scenario" = audit-failure ]; then
         grep -q '^audit-binary -bootstrap-audit-access$' "$EVENTS"
-        grep -q 'runuser -u ob-data-orch --' "$EVENTS"
+        grep -q 'runuser -u ldp_server --' "$EVENTS"
         if [ "$scenario" = audit-success ]; then [ "$status" -eq 0 ]; else [ "$status" -ne 0 ]; fi
     else
         [ "$status" -ne 0 ]

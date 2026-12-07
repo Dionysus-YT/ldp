@@ -89,7 +89,7 @@ func (s *Server) directLoadEntry(w http.ResponseWriter, r *http.Request, p ident
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/direct-load-parameter-metadata" {
 		catalog, err := parammeta.LoadDirectLoad()
 		if err != nil {
-			writeError(w, 503, "DIRECT_LOAD_METADATA_UNAVAILABLE", "旁路参数目录暂时不可用", false)
+			writeDependencyError(w, 503, "DIRECT_LOAD_METADATA_UNAVAILABLE", "旁路参数目录暂时不可用", false, err)
 			return true
 		}
 		writeJSON(w, 200, map[string]any{"tool": catalog.Tool(), "toolVersion": catalog.ToolVersion(), "metadataVersion": catalog.MetadataVersion(), "capabilityVersion": catalog.CapabilityVersion(), "definitions": catalog.Definitions()})
@@ -117,7 +117,7 @@ func (s *Server) directLoadEntry(w http.ResponseWriter, r *http.Request, p ident
 		case http.MethodGet:
 			items, err := s.directLoads.ListDirectLoadDrafts(r.Context(), p.ID)
 			if err != nil {
-				writeError(w, 503, "DIRECT_LOAD_UNAVAILABLE", "旁路导入草稿暂时不可用", true)
+				writeDependencyError(w, 503, "DIRECT_LOAD_UNAVAILABLE", "旁路导入草稿暂时不可用", true, err)
 				return true
 			}
 			visible := []store.DirectLoadDraft{}
@@ -313,7 +313,7 @@ func (s *Server) saveDirectLoad(w http.ResponseWriter, r *http.Request, p identi
 		return
 	}
 	if err != nil {
-		writeError(w, 503, "DIRECT_LOAD_SAVE_UNAVAILABLE", "旁路导入草稿保存失败", true)
+		writeDependencyError(w, 503, "DIRECT_LOAD_SAVE_UNAVAILABLE", "旁路导入草稿保存失败", true, err)
 		return
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"rev-%d"`, item.Revision))

@@ -3,6 +3,7 @@ package controlplane
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,24 @@ type nodeObservationTaskStore struct {
 	recordingTaskStore
 	global bool
 	failed bool
+}
+
+func Test节点列表磁盘摘要只使用当前配置的完整容量对(t *testing.T) {
+	node := store.ExecutionNode{NodeID: "synthetic-node", Platform: "WINDOWS_AMD64", ToolHome: `C:\synthetic-tool`, JavaPath: `C:\synthetic-java\bin\java.exe`, AllowedRoots: []string{`E:\synthetic-a`, `E:\synthetic-b`}}
+	node.Agent = &store.ExecutionNodeAgent{EnvironmentFacts: store.AgentEnvironmentFacts{
+		RuntimeConfigurationDigest: store.ExecutionNodeRuntimeConfigurationDigest(node),
+		DataRootUsages: []store.AgentDataRootUsage{
+			{RootDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(node.AllowedRoots[0]))), TotalBytes: 100, AvailableBytes: 25},
+			{RootDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(node.AllowedRoots[1]))), TotalBytes: 1000, AvailableBytes: 0},
+		},
+	}}
+	if usage := executionNodeDiskUsage(node); usage == nil || usage.TotalBytes != 1000 || usage.AvailableBytes != 0 {
+		t.Fatalf("没有使用同一最高用量磁盘采样：%#v", usage)
+	}
+	node.AllowedRoots[1] = `E:\synthetic-new`
+	if usage := executionNodeDiskUsage(node); usage != nil {
+		t.Fatalf("配置变更后仍返回旧磁盘采样：%#v", usage)
+	}
 }
 
 func Test控制面严格心跳接收诊断字段但拒绝新增任意输出(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"ob-data-orch/internal/jdbcprobe"
 	"ob-data-orch/internal/outputpath"
 	"ob-data-orch/internal/precheckcontract"
+	"ob-data-orch/internal/servicelog"
 )
 
 var (
@@ -56,22 +57,28 @@ func (v ToolRuntimeValidator) Validate(ctx context.Context) error {
 		return ErrToolRuntimeUnavailable
 	}
 	if v.TargetPlatform == commandgen.PlatformWindowsAMD64 && !windowsHadoopRuntimeReady(v.Environment) {
-		return ErrToolRuntimeInvalid
+		return servicelog.WithCause(ErrToolRuntimeInvalid, "TOOL_HADOOP_RUNTIME_INVALID", "Windows 本机 Hadoop 目录或所需本地库未通过核验")
 	}
 	if _, err := jdbcprobe.DiscoverRuntime(v.JavaPath, v.ToolHome, v.Environment); err != nil {
-		return ErrToolRuntimeInvalid
+		cause := servicelog.Diagnose(err, servicelog.Cause{Code: "TOOL_JDBC_RUNTIME_INVALID", Message: "Java 与固定 JDBC 驱动的本机布局未通过核验"})
+		return cause.Wrap(ErrToolRuntimeInvalid)
 	}
 	launcher, ok := obdumperLauncher(v.ToolHome, v.TargetPlatform)
 	if !ok {
-		return ErrToolRuntimeInvalid
+		return servicelog.WithCause(ErrToolRuntimeInvalid, "TOOL_LAUNCHER_PLATFORM_UNSUPPORTED", "当前平台没有受支持的 OBDUMPER 启动布局")
 	}
 	info, err := os.Stat(launcher)
-	if err != nil || !info.Mode().IsRegular() {
-		return ErrToolRuntimeInvalid
+	if err != nil {
+		cause := servicelog.Diagnose(err, servicelog.Cause{Code: "TOOL_LAUNCHER_STAT_FAILED", Message: "未能读取启动文件状态"})
+		cause.Message = "OBDUMPER 启动文件不可用，" + cause.Message
+		return cause.Wrap(ErrToolRuntimeInvalid)
+	}
+	if !info.Mode().IsRegular() {
+		return servicelog.WithCause(ErrToolRuntimeInvalid, "TOOL_LAUNCHER_TYPE_INVALID", "OBDUMPER 启动入口须为普通文件")
 	}
 	if v.TargetPlatform == commandgen.PlatformLinuxAMD64 || v.TargetPlatform == commandgen.PlatformLinuxARM64 {
 		if info.Mode().Perm()&0o111 == 0 {
-			return ErrToolRuntimeInvalid
+			return servicelog.WithCause(ErrToolRuntimeInvalid, "TOOL_LAUNCHER_NOT_EXECUTABLE", "OBDUMPER 启动文件未设置执行权限")
 		}
 	}
 	return nil

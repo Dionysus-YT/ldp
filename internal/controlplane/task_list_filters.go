@@ -254,7 +254,7 @@ func (s *Server) listTaskFilterOptions(w http.ResponseWriter, r *http.Request, p
 	query := store.TaskListQuery{SubjectID: principal.ID, GlobalRead: s.hasGlobalTaskRead(r.Context(), principal)}
 	options, err := reader.ListTaskFilterOptions(r.Context(), query)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务筛选候选暂时不可用", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "TASK_QUERY_UNAVAILABLE", "任务筛选候选暂时不可用", true, err)
 		return
 	}
 	project := func(values []store.TaskListFilterOption) []taskFilterOptionResponse {

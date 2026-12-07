@@ -110,6 +110,6 @@ func retentionHTTPError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, logretention.ErrInvalid):
 		writeError(w, 400, "LOG_RETENTION_FIELDS_INVALID", "期限须为 7–365 的整数，原因须为 1–200 字且不含秘密。", false)
 	default:
-		writeError(w, 503, "LOG_RETENTION_UNAVAILABLE", "普通日志策略暂不可用，未确认变更成功。", true)
+		writeDependencyError(w, 503, "LOG_RETENTION_UNAVAILABLE", "普通日志策略暂不可用，未确认变更成功。", true, err)
 	}
 }

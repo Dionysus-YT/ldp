@@ -79,9 +79,11 @@ Oracle结构由绑定OWNER/TABLE_NAME的固定 `ALL_TABLES`、`ALL_TAB_COLS`、`
 
 节点已有 `session.config.json` 诊断只允许三个数值的安全投影指纹、固定来源和观察时间；不公开整文件哈希、未知键名或原文件。当前任务的 `DIRECT_LOAD_CONFIG=PASSED` 必须携带本机新鲜投影 `directLoadConfigFingerprint`，其他状态及 FILES 不得携带。指纹随检查、不可变快照、执行输入和信封摘要冻结，解析秘密前及启动前分别重读比对，配置变化不能沿用旧证明。
 
+两次输入文件复核沿用普通导入的有界读取和全量 SHA-256。多文件集合允许在单轮内并行校验，仍以旁路的独立单表规则验证完整集合与冻结摘要。
+
 ## 独立执行与结果
 
-部署 `directLoadProbeEnabled` 和 `directLoadExecutionEnabled` 缺省为 false；执行同时要求真实总开关及旁路探针开启。Agent 安装配置投影为 `OB_DATA_ORCH_ENABLE_DIRECT_LOAD_PROBE`、`OB_DATA_ORCH_ENABLE_DIRECT_LOAD_EXECUTION`，旧包不继承环境中的旁路许可。控制面停止许可后，新领取及秘密解析继续失败关闭。开启开关本身不能代替 DLV 准入与真实操作授权。
+部署 `directLoadProbeEnabled` 和 `directLoadExecutionEnabled` 在 2026-11-04 后的新安装默认开启；旧配置缺省仍为 false，升级保留原值。三平台执行均要求真实总开关及旁路探针开启。Agent 安装配置投影为 `OB_DATA_ORCH_ENABLE_DIRECT_LOAD_PROBE`、`OB_DATA_ORCH_ENABLE_DIRECT_LOAD_EXECUTION`，不继承环境中的旁路许可。控制面停止许可后，新领取及秘密解析继续失败关闭。三平台运行时装配不等于目标机真实工具验收，详见[三平台记录](evidence/three-platform-execution-2026-11-04.md)。
 
 执行只接受显式 `OBLOADER_DIRECT_LOAD` 能力，普通导出/导入 Worker 不能代领。信封包含单表配置、输入清单、源兼容模式和配置安全投影指纹，复验时拒绝混合 normalImport、存储/sys 材料、额外 argv、旧工具和不匹配场景。固定主类仍为官方 Obloader；旁路类路径以已核验主 JAR 优先并移除当前目录，防止同名 class 覆盖静态核验实现。输入复核不创建结果目录或检查点。
 

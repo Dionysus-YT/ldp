@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,37 @@ func testSettings(t *testing.T) Settings {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 通用浏览器夹具保持合成模式；正式安装默认值由专用场景独立核对。
+	settings.RealExecutionEnabled = false
+	settings.NormalImportExecutionEnabled = false
+	settings.DirectLoadProbeEnabled = false
+	settings.DirectLoadExecutionEnabled = false
 	return settings
+}
+
+func Test新安装启用三类真实能力且升级保留停用配置(t *testing.T) {
+	directory := t.TempDir()
+	settings, err := OpenSettings(directory, strings.NewReader("https://orch.example.test:8080\nsynthetic-password-1234\n"), io.Discard)
+	if err != nil || !settings.RealExecutionEnabled || !settings.NormalImportExecutionEnabled || !settings.DirectLoadProbeEnabled || !settings.DirectLoadExecutionEnabled {
+		t.Fatal("新安装未按正式任务模式初始化", err)
+	}
+	settings.RealExecutionEnabled, settings.NormalImportExecutionEnabled = false, false
+	settings.DirectLoadProbeEnabled, settings.DirectLoadExecutionEnabled = false, false
+	body, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "settings.json")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := OpenSettings(directory, strings.NewReader(""), io.Discard)
+	if err != nil || reloaded.RealExecutionEnabled || reloaded.NormalImportExecutionEnabled || reloaded.DirectLoadProbeEnabled || reloaded.DirectLoadExecutionEnabled {
+		t.Fatal("升级覆盖了原部署的停用选择", err)
+	}
+	if !bytes.Equal(settings.PasswordHash, reloaded.PasswordHash) || !bytes.Equal(settings.PasswordSalt, reloaded.PasswordSalt) {
+		t.Fatal("能力配置读取改变了管理员身份")
+	}
 }
 
 func Test日志保留部署配置兼容默认与边界(t *testing.T) {
@@ -73,7 +104,7 @@ func TestBrowserLoginCSRFAndMachineIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/api/v1/data-sources", "/ob-data-orch-agent-windows-x86_64.zip", "/"} {
+	for _, path := range []string{"/api/v1/data-sources", "/ldp_agent-windows-x86_64.zip", "/"} {
 		request := httptest.NewRequest("GET", settings.PublicURL+path, nil)
 		request.RemoteAddr = "127.0.0.1:12345"
 		response := httptest.NewRecorder()

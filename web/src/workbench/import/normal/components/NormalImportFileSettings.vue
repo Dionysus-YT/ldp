@@ -7,7 +7,7 @@ import type { NormalImportFileSettingsModel } from '../normalImportStepModels'
 
 const props = defineProps<{ model: NormalImportFileSettingsModel }>()
 const { form, fieldPrefix, nodes, selectedNode, nodeFailure, loadingNodes, loadNodes, fieldError } = toRefs(props.model)
-const pathPlaceholder = computed(() => selectedNode.value?.platform === 'WINDOWS_AMD64' ? '例如 E:\\imports\\daily' : '例如 /var/ob-data-orch/imports/daily')
+const pathPlaceholder = computed(() => selectedNode.value?.platform === 'WINDOWS_AMD64' ? '例如 E:\\imports\\daily' : '例如 /var/ldp/imports/daily')
 </script>
 
 <template>

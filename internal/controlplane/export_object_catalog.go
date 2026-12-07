@@ -90,7 +90,7 @@ func (s *Server) startExportObjectCatalogQuery(w http.ResponseWriter, r *http.Re
 		Keyword      string `json:"keyword"`
 	}{"EXPORT_OBJECT_CATALOG", dataSourceID, revision, request.NodeID, request.Database, request.ObjectType, request.Keyword})
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXPORT_OBJECT_CATALOG_UNAVAILABLE", "当前无法创建对象查询", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXPORT_OBJECT_CATALOG_UNAVAILABLE", "当前无法创建对象查询", true, err)
 		return
 	}
 	digest := sha256.Sum256(digestInput)
@@ -123,12 +123,12 @@ func (s *Server) startExportObjectCatalogQuery(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "EXPORT_OBJECT_CATALOG_UNAVAILABLE", "当前无法创建对象查询", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXPORT_OBJECT_CATALOG_UNAVAILABLE", "当前无法创建对象查询", true, err)
 		return
 	}
 	run, err := s.connectionTests.GetDataSourceConnectionTestRun(r.Context(), result.ConnectionTestID)
 	if err != nil || run.OperationKind != "EXPORT_OBJECT_CATALOG" || run.CreatorSubjectID != principal.ID {
-		writeError(w, http.StatusServiceUnavailable, "EXPORT_OBJECT_CATALOG_UNAVAILABLE", "当前无法核对对象查询状态", true)
+		writeDependencyError(w, http.StatusServiceUnavailable, "EXPORT_OBJECT_CATALOG_UNAVAILABLE", "当前无法核对对象查询状态", true, err)
 		return
 	}
 	status := http.StatusAccepted

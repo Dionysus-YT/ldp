@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"errors"
 	"os"
 	"path/filepath"
 
@@ -42,13 +41,4 @@ func Install(workspace credential.Workspace) (string, string, error) {
 	}
 	digest := sha256.Sum256(embeddedProbe)
 	return path, hex.EncodeToString(digest[:]), nil
-}
-
-// EmbeddedDigest 返回内嵌探针的 SHA-256，供 Agent 运行时与释放文件交叉核验。
-func EmbeddedDigest() (string, error) {
-	if len(embeddedProbe) == 0 {
-		return "", errors.New("内嵌 JDBC 探针为空")
-	}
-	digest := sha256.Sum256(embeddedProbe)
-	return hex.EncodeToString(digest[:]), nil
 }

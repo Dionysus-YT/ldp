@@ -31,7 +31,7 @@ func (s *Server) saveEditingExportDraft(w http.ResponseWriter, r *http.Request, 
 		notFound(w, r)
 		return
 	}
-	if err != nil || source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || source.ConnectionKind != "ODP" {
+	if err != nil || source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || !store.ValidLocalConnectionKind(source.ConnectionKind, source.ClusterName) {
 		writeError(w, http.StatusUnprocessableEntity, "EXPORT_DRAFT_REJECTED", "请选择已启用且连接测试成功的数据源", false)
 		return
 	}

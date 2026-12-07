@@ -1,5 +1,5 @@
 import { TableOutlined, EyeOutlined, InboxOutlined, ThunderboltOutlined, CopyOutlined, AppstoreOutlined } from '@ant-design/icons-vue'
-import { type DataSourceSummary, type ExportObjectType } from '@/api/browser'
+import { type ExportObjectType } from '@/api/browser'
 
 export const fileEncodingChoices = [
   { value: '', label: 'UTF8（默认）' },
@@ -82,8 +82,4 @@ export function precheckStatusLabel(status?: string) {
 
 export function environmentLabel(value: string) {
   return { DEVELOPMENT: '开发', TEST: '测试', STAGING: '预生产', PRODUCTION: '生产' }[value] ?? value
-}
-
-export function lastTestLabel(source: DataSourceSummary) {
-  return source.lastTestedAt ? new Date(source.lastTestedAt).toLocaleString() : '已成功测试'
 }

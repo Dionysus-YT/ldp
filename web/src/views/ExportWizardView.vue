@@ -9,6 +9,7 @@ import OrchDangerConfirm from '@/components/OrchDangerConfirm.vue'
 import { useOperationMessage } from '@/composables/useOperationMessage'
 import { useLogoutGuard } from '@/composables/useLogoutGuard'
 import { useExportWizard } from '@/workbench/export/useExportWizard'
+import { createExportObjectsStepModel } from '@/workbench/export/exportStepModels'
 import ExportSourceStep from '@/workbench/export/steps/ExportSourceStep.vue'
 import ExportObjectsStep from '@/workbench/export/steps/ExportObjectsStep.vue'
 import ExportFormatStep from '@/workbench/export/steps/ExportFormatStep.vue'
@@ -22,6 +23,7 @@ const requests = new AbortController()
 onBeforeUnmount(() => requests.abort())
 const route = useRoute()
 const wizard = reactive(useExportWizard({ api: browserApi(requests.signal), route, router: useRouter(), fieldPrefix: useId(), submitCancelID: useId() }))
+const objectsStep = createExportObjectsStepModel(wizard)
 const { MessageContext } = useOperationMessage([{ content: toRef(wizard, 'operationNotice') }, { content: toRef(wizard, 'copyNotice') }])
 const { draftDirty, createdDraftID, activeStep, stepProgressPercent, moveToStep, creatingDraft, createDraft, currentStepAlert, previousStep, loadingSources, loadingNodes, canAdvance, nextStep, footerLabel, canStartPrecheck, submitting, startPrecheck, canSubmit, submitTask } = toRefs(wizard)
 const catalogOpen = ref(false), confirmLeave = ref(false)
@@ -84,7 +86,7 @@ onBeforeUnmount(() => { focusGeneration++; finishLeave(false); window.removeEven
       <template v-if="(!wizard.draftSessionLoading || activeStep === 1 && !route.query.draft) && !wizard.draftLoadFailure && !wizard.draftRouteInvalid">
         <ExportSourceStep v-if="activeStep === 1" :model="wizard" />
 
-        <ExportObjectsStep v-else-if="activeStep === 2" :model="wizard" />
+        <ExportObjectsStep v-else-if="activeStep === 2" :model="objectsStep" />
 
         <ExportFormatStep v-else-if="activeStep === 3" :model="wizard" />
 

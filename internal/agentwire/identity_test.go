@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +52,37 @@ func TestPrepareEnrollmentEncryptsSecretsBeforeExchange(t *testing.T) {
 		if info, err := os.Stat(store.statePath); err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("身份状态权限不安全: %v", err)
 		}
+	}
+}
+
+func Test身份文件损坏或缺少密钥不会进入重新注册(t *testing.T) {
+	for _, test := range []struct{ name, code string }{
+		{"密钥缺失", "AGENT_IDENTITY_ROOT_KEY_MISSING"},
+		{"身份记录损坏", "AGENT_IDENTITY_RECORD_INVALID"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			state, err := OpenStateStore(filepath.Join(t.TempDir(), "agent-security"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := state.PrepareEnrollment(EnrollmentConfig{ControlPlaneURL: "https://127.0.0.1:18443",
+				EnrollmentID: "synthetic-enrollment", NodeID: "synthetic-node", EnrollmentMaterial: []byte("synthetic-enrollment-material-0123456789")}); err != nil {
+				t.Fatal(err)
+			}
+			if test.name == "密钥缺失" {
+				err = os.Remove(state.rootKeyPath)
+			} else {
+				err = os.WriteFile(state.statePath, []byte("synthetic-invalid-state"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = state.HasIdentity()
+			reason := DescribeFailure(err)
+			if !errors.Is(err, ErrIdentityUnavailable) || reason.Code != test.code || strings.Contains(reason.Message, "synthetic-") {
+				t.Fatal("身份损坏未独立分类或允许回退注册")
+			}
+		})
 	}
 }
 
@@ -344,7 +376,7 @@ func writeServerCA(t *testing.T, server *httptest.Server) string {
 	if err != nil {
 		t.Fatalf("parse TLS test certificate: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "control-plane-ca.pem")
+	path := filepath.Join(t.TempDir(), "ldp_server-ca.pem")
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: parsed.Raw}), 0o600); err != nil {
 		t.Fatalf("write CA file: %v", err)
 	}

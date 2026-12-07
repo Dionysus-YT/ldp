@@ -1,14 +1,16 @@
 # 安装、使用与运维手册
 
+首版按 Windows x86_64、Linux x86_64 和 Linux aarch64 交付，支持的实际环境和任务组合见[首版验收](development-task-map.md#首版验收)。候选 `1.0.0-rc.6` 使用 `ldp_server-ca.pem` / `LDP Server CA` 及旧根过渡链，三目标包复用同一套 Agent 成品。三目标新安装默认开启真实能力，升级保留原开关。历史证据见[CA 同步记录](evidence/ca-naming-2026-11-05.md)和[WSL 验收记录](evidence/wsl-real-acceptance-2026-11-05.md)。
+
 ## 普通任务日志保留配置
 
 控制面部署目录的 `settings.json` 可增加非秘密字段 `"logRetentionDays": 30`，允许 7–365 天。旧配置缺省或 0 等同于 30 天；越界值使启动失败，不静默改正。平台设置现已提供普通日志保留策略读写，SQLite 显式覆盖优先；尚无覆盖时继承部署配置。页面保存从后续清理批次生效，无需重启；修改部署默认值须重启且不会覆盖平台设置。只有终态且无需核对的任务在结束时间到期后进入后台清理，任务/结果/操作/审计不删除，详见[保留设置契约](log-retention-settings-contract.md)。新二进制及迁移仍按项目“停止 → 删除旧成品 → 构建安装 → 恢复验证”执行；安装与验证事实查任务地图，不由源码可构建推出。
 
-本文面向安装和使用 OB Data Orch 的人员，适用于当前成品包的统一启动入口。快速概览见 [README](../../README.md)；实现依据为 [DEC-048](../01-product/decisions.md#dec-048-单一启动入口与-agent-运维简化)，准入与可用范围以[开发任务地图](development-task-map.md)为准。
+本文面向安装和使用 LDP 的人员，适用于当前成品包的统一启动入口。快速概览见 [README](../../README.md)；实现依据为 [DEC-048](../01-product/decisions.md#dec-048-单一启动入口与-agent-运维简化)，准入与可用范围以[开发任务地图](development-task-map.md)为准。
 
 ## 源码开发模式
 
-Windows AMD64 日常开发使用仓库根目录的 `scripts/dev.ps1`，不需要安装服务，也不用生成三目标 ZIP。首次执行 `npm --prefix web ci` 安装依赖，然后：
+Windows x86_64 开发机使用仓库根目录的 `scripts/dev.ps1` 直接运行开发实例。首次运行前用 `npm --prefix web ci` 安装依赖。
 
 ```powershell
 # 终端一：控制面及前端 HMR
@@ -18,16 +20,16 @@ Windows AMD64 日常开发使用仓库根目录的 `scripts/dev.ps1`，不需要
 .\scripts\dev.ps1 -Agent -RealExecution
 ```
 
-控制面固定地址为 `https://127.0.0.1:18443`，内部 Vite 使用 `127.0.0.1:15173`。首次启动会隐藏输入开发 `admin` 密码；需在本机信任 `var/dev/control-plane/data/control-plane-ca.pem` 公钥后访问网页。开发入口不修改系统证书库。
+控制面固定地址为 `https://127.0.0.1:18443`，内部 Vite 使用 `127.0.0.1:15173`。首次启动会隐藏输入开发 `admin` 密码；需在本机信任 `var/dev/ldp_server/data/ldp_server-ca.pem` 公钥后访问网页。开发入口不修改系统证书库。
 
-创建 Windows 节点后，在 Agent 终端粘贴注册码，无需下载 Agent 包。节点环境与启用条件仍正常校验。后续启动复用 `var/dev/agent/data/agent-security/` 身份，无需再次注册。监视器使用 `18444`、`18445` 回环端口防止重复运行；端口占用时退出，不接管已有进程。
+创建 Windows 节点后，在 Agent 终端粘贴注册码，无需下载 Agent 包。节点环境与启用条件仍正常校验。后续启动复用 `var/dev/ldp_agent/data/agent-security/` 身份，无需再次注册。监视器使用 `18444`、`18445` 回环端口防止重复运行；端口占用时退出，不接管已有进程。
 
-开发控制面启动及每次重建均按当前源码生成 `var/dev/control-plane/agents/` 下的 Windows x86_64、Linux x86_64 和 Linux aarch64 下载资源。三套二进制与启动入口先在独立目录构建，全部成功后发布；失败时保留上一套完整资源。节点详情页生成的 ZIP 仍由下载处理器绑定本机控制面地址、CA 和原有执行开关，不依赖 `artifacts/` 中的历史成品。此过程不安装或启动分发的 Agent，Linux 交叉构建不等于原生验收。
+开发控制面启动及每次重建均按当前源码生成 `var/dev/ldp_server/agents/` 下的 Windows x86_64、Linux x86_64 和 Linux aarch64 下载资源。三套二进制与启动入口先在独立目录构建，全部成功后发布；失败时保留上一套完整资源。节点详情页生成的 ZIP 仍由下载处理器绑定本机控制面地址、CA 和原有执行开关，不依赖 `artifacts/` 中的历史成品。此过程不安装或启动分发的 Agent，Linux 交叉构建不等于原生验收。
 
 | 修改内容 | 开发反馈 |
 |---|---|
 | `web/src/` 内 Vue、TS、CSS | Vite HMR，无需重编译控制面 |
-| 对应 `cmd/`、`internal/`、`contracts/`、`migrations/` 的 Go、JSON、SQL，以及 `go.mod` / `go.sum`；控制面同时监视 `cmd/agent/` 和 `scripts/distribution/` | 约一秒检测；真实模式只提示，结束测试后输入 `r` 并回车重建重启。合成模式自动重启 |
+| 对应 `cmd/`、`internal/`、`contracts/`、`migrations/` 的 Go、JSON、SQL，以及 `go.mod` / `go.sum`；控制面同时监视 `cmd/ldp_agent/` 和 `scripts/distribution/` | 约一秒检测；真实模式只提示，结束测试后输入 `r` 并回车重建重启。合成模式自动重启 |
 | Go 编译失败 | 保留数据；真实模式修复后输入 `r` 重试，合成模式等待源码变化重试；不运行旧程序冒充新版本 |
 | 控制面重启 | SQLite、CA 和 Agent 身份保留；浏览器重新登录 |
 | 启动器或开发配置变化 | 退出对应终端后重新执行入口 |
@@ -40,13 +42,13 @@ Windows AMD64 日常开发使用仓库根目录的 `scripts/dev.ps1`，不需要
 
 要停止整套开发环境，先结束当前测试任务，在 Agent 终端按 `Ctrl+C`，再在控制面终端按 `Ctrl+C`；后者会同时退出它管理的 Vite。关闭浏览器不等于停止开发服务。开发数据和身份会保留，下次使用相同命令启动即可。
 
-`scripts/dev.ps1` 是开发用户入口；同目录的 `dev.mjs`、`dev-settings.mjs`、`dev-readiness.mjs`、`dev-agent-packages.mjs`、`dev-initialize.ps1` 是它依赖的实现文件，不能单独删除。`build-package.ps1` 用于稳定版本构建，`distribution/` 是安装包启动器，`tests/` 和 `verify*`、`check-secrets*` 属于验证工具；`build-jdbc-probe.ps1` 用于固定 JDBC 探针构建，`visual-regression-diff.ps1` 是通用图片差异工具。
+`scripts/dev.ps1` 是开发用户入口，依赖同目录的 `dev.mjs`、`dev-settings.mjs`、`dev-readiness.mjs`、`dev-agent-packages.mjs`、`dev-initialize.ps1` 和 `build-targets.json`。`build-package.ps1` 用于稳定版本构建，`distribution/` 是安装包启动器。`tests/`、`verify*` 和 `check-secrets*` 属于验证工具。`build-jdbc-probe.ps1` 用于固定 JDBC 探针构建，`visual-regression-diff.ps1` 是通用图片差异工具。
 
 开发控制面启动后最多等待 120 秒就绪，包含 SQLite 校验与迁移；每次 HTTPS 检查最多 2 秒且受剩余总时限约束。进程提前退出或用户取消会终止等待。超时会报告最后一次健康检查错误，再按原流程正常停止进程；随后 SQLite 的 `context canceled` 可能是停止触发，不能单凭该错误判断数据库损坏。不要因此删除数据库、WAL 或根密钥。隔离回归入口为 `node --test scripts/tests/dev-readiness.test.mjs`，覆盖超过旧十秒窗口、持续失败、剩余预算、提前退出与取消。
 
 `var/dev/` 在首次启动后生成。已有 `var/local-mvp.db`（含 WAL/SHM）、根密钥、`local-mvp-logs/` 和 `local-mvp-obdumper-4.3.5/` 仍可能承载旧数据、证据和测试工具，不因名称包含 `local-mvp` 就判定可删；它们不会由开发启动器自动迁移或删除。
 
-开发实例只使用 `var/dev/`。`-RealExecution` 分别将控制面的 `var/dev/control-plane/data/settings.json` 和 Agent 的 `var/dev/agent/agent-config.json` 中 `realExecutionEnabled` 开启；后续启动保留原值，不再强制关闭。需要关闭时先正常退出对应开发进程，将该字段改回 `false`，再不带 `-RealExecution` 启动。全新配置未指定参数时仍为合成模式。
+开发实例只使用 `var/dev/`。`-RealExecution` 分别将控制面的 `var/dev/ldp_server/data/settings.json` 和 Agent 的 `var/dev/ldp_agent/agent-config.json` 中 `realExecutionEnabled` 开启；后续启动保留原值，不再强制关闭。需要关闭时先正常退出对应开发进程，将该字段改回 `false`，再不带 `-RealExecution` 启动。全新配置未指定参数时仍为合成模式。
 
 真实模式下可按当前已授权范围验证数据库、固定 JDBC 探针和官方工具；正常任务授权、环境校验、预检查、命令生成及证据门禁不变。前端 HMR 继续工作，Go 保存不会自动中断测试；输入 `r` 或 `Ctrl+C` 是明确重启/停止动作，执行前应结束当前测试。启动器清除继承的业务环境变量，但读取并保留本机持久化开关。HTTPS、管理员登录、CSRF、浏览器/机器身份隔离继续生效，只有认证后的页面与 HMR 转发给 Vite。
 
@@ -61,7 +63,7 @@ Windows AMD64 日常开发使用仓库根目录的 `scripts/dev.ps1`，不需要
 | 访问地址 | 浏览器和所有 Agent 均可访问的固定 HTTPS 地址，如 `https://orch.example.internal:8080`；不带业务路径 |
 | 网络 | Agent 能向控制面 HTTPS 端口发起连接；控制面无需主动连接 Agent |
 | Windows | AMD64；安装和菜单维护需要管理员权限，并使用同一 Windows 账户 |
-| Linux | 仅限[技术栈指定的麒麟目标](technology-stack.md#51-交付矩阵)；需要 systemd 和入口使用的系统工具，安装目录的父目录须允许专用账户访问 |
+| Linux | x86_64 或 aarch64，实际验证组合见[首版验收](development-task-map.md#首版验收)；需要 systemd 和入口使用的系统工具，安装目录的父目录须允许专用账户访问 |
 | 执行环境 | Agent 机器准备 Java 8、OB Loader/Dumper 4.3.5；运行账户能访问所配置的工具与工作目录 |
 
 控制面与 Agent 分机部署时，不要把访问地址设置成 `localhost` 或 `127.0.0.1`，这些地址在 Agent 上指向 Agent 自己。首次地址会写入证书与下载包，后续更换属于部署迁移。
@@ -76,19 +78,19 @@ Windows AMD64 日常开发使用仓库根目录的 `scripts/dev.ps1`，不需要
 
 Windows 安装时会用到两类密码：`admin` 密码用于网页登录；Windows 账户密码用于安装后台服务，不能用 PIN 替代。已有服务的维护账户不能随意更换，否则原加密身份可能无法读取。启动器按服务账户与当前进程账户的 SID 核验同一身份，接受本机账户 `.\用户` 与 `机器名\用户` 等指向同一 SID 的写法；无法解析账户或 SID 不同时继续拒绝，不按名称相似性放行。
 
-> 服务安装和自启已实现，但 Windows 服务管理器安装、开机自启以及麒麟原生运行尚未完成验收。下面描述当前操作方式，不将这些未验收项视为已验证。
+服务安装、自启和原生运行的验收状态以[任务地图](development-task-map.md#首版验收)为准。下文描述安装操作。
 
 ## 首次安装控制面
 
 ### 选择并解压完整包
 
-按控制面机器选择 `ob-data-orch-windows-x86_64.zip`、`ob-data-orch-linux-x86_64.zip` 或 `ob-data-orch-linux-aarch64.zip`。没有包时，按 [README 的构建步骤](../../README.md#从源码构建)生成。
+按控制面机器选择 `ldp_server-windows-x86_64.zip`、`ldp_server-linux-x86_64.zip` 或 `ldp_server-linux-aarch64.zip`。没有包时，按 [README 的构建步骤](../../README.md#从源码构建)生成。
 
 解压后进入实际包含控制面程序的目录，保持以下内容一起部署：
 
 ```text
 控制面安装目录/
-├── control-plane.exe      Windows 程序；Linux 为 control-plane
+├── ldp_server.exe         Windows 程序；Linux 为 ldp_server
 ├── 启动.cmd               Windows 用户入口；Linux 为 start.sh
 ├── manage.ps1             Windows 入口内部实现
 ├── web/                   已构建网页
@@ -98,7 +100,9 @@ Windows 安装时会用到两类密码：`admin` 密码用于网页登录；Wind
 
 `agents/` 是控制面生成下载包的素材，不是可直接注册的 Agent 安装目录。页面下载的包才包含当前控制面地址和 CA 公钥。
 
-交付目录和 ZIP 使用 `<操作系统>-<CPU 架构>`，CPU 架构采用 `x86_64`、`aarch64`；Go 交叉编译仍分别使用 `GOARCH=amd64`、`GOARCH=arm64`。三个分发目录为 `agents/windows-x86_64/`、`agents/linux-x86_64/`、`agents/linux-aarch64/`，每个完整控制面安装包均包含三套资源。新包的下载入口和升级校验同步使用这些目录，不可只重命名旧 ZIP 或复用旧二进制。
+构建脚本的目标参数、交付目录和 ZIP 都采用 `<操作系统>-<CPU 架构>`。开发构建、打包、验证和 CI 使用同一份目标映射，在调用 Go 时设置 `GOOS` 和 `GOARCH`。[构建目标清单](../../scripts/build-targets.json)
+
+三个分发目录为 `agents/windows-x86_64/`、`agents/linux-x86_64/`、`agents/linux-aarch64/`，每个完整控制面安装包均包含三套资源。新包的下载入口和升级校验同步使用这些目录，不可只重命名旧 ZIP 或复用旧二进制。
 
 ### Windows 启动
 
@@ -114,39 +118,45 @@ Windows 安装时会用到两类密码：`admin` 密码用于网页登录；Wind
 在控制面解压目录执行：
 
 ```sh
-chmod +x control-plane start.sh
+chmod +x ldp_server start.sh
 sudo ./start.sh
 ```
 
-选择 **1 启动**，填写访问地址及 `admin` 密码。入口建立专用账户 `ob-data-orch` 和同名 systemd 服务，随后检查服务与 HTTPS 健康状态。Linux 包的交叉构建不代表目标机器运行已验收。
+选择 **1 启动**，填写访问地址及 `admin` 密码。入口建立专用账户 `ldp_server` 和同名 systemd 服务，随后检查服务与 HTTPS 健康状态。Linux 包的交叉构建不代表目标机器运行已验收。
+
+WSL 用于本轮测试：须启用 systemd，并在测试期间保持一个 WSL 会话运行。[systemd 服务自身不会维持 WSL 实例运行](https://devblogs.microsoft.com/commandline/systemd-support-is-now-available-in-wsl/)，关闭会话后的实例停止可能中断任务。数据库还须从 Agent 所在环境实际可达；Windows 的 VPN 可达不代表 WSL 可达。本轮回环转发及临时服务已在验收后停止，没有提供持续运行的部署实例。
+
+若旧候选入口生成的 unit 报 `WorkingDirectory= path is not absolute`，在确认对应服务的原安装目录后，将该 unit 的 `WorkingDirectory` 改为不带外层引号的绝对路径，再执行 `systemctl daemon-reload`；保留 `ExecStart` 的参数引号及原账户、配置和身份。从 rc.1/rc.2 升级前先把新版 `start.sh` 更新到原目录，再使用菜单 3，避免旧入口在 HTTPS 尚未就绪时误报失败。新包首次安装已包含这些修复。
 
 ### 浏览器证书信任
 
-Windows 控制面入口会处理本机信任；从其他机器访问或在 Linux 上使用浏览器时，需要通过所用系统或浏览器的证书管理功能信任控制面 `data/control-plane-ca.pem`。先核对文件来自这台控制面，随后使用证书对应的配置地址访问。
+Windows 控制面入口会处理本机信任；从其他机器访问或在 Linux 上使用浏览器时，需要通过所用系统或浏览器的证书管理功能信任控制面 `data/ldp_server-ca.pem`。先核对文件来自这台控制面，随后使用证书对应的配置地址访问。
 
-Agent 下载包已经带入相同的 CA 公钥，不需要人工配置 CA 路径。普通重启和升级保留原信任根，叶证书由程序自动续期。不要通过删除证书或私钥来处理信任错误。
+Agent 下载包已经带入同一控制面的 `ldp_server-ca.pem`，包配置的 `controlPlaneCaFile` 使用同名文件，不需要人工指定路径。当前主题及 Windows 友好名称为 `LDP Server CA`。普通重启和升级复用信任材料，叶证书自动续期；本次明确授权的主题更名复用原签名密钥、保留旧根及过渡链，不延长原根有效期。旧文件仅用于兼容，不进入新下载包。不要删除证书、过渡链或私钥来处理信任错误。
+
+Agent 升级须使用平台新下载的绑定包；入口先核对同公钥并迁移公开配置，再由原服务账户更新加密身份路径，无需重新注册。安装目录若曾主动移动，旧路径绑定须在停服后由原账户显式修复：`ldp_agent -migrate-identity-path -previous-state-directory <移动前的 data/agent-security 绝对路径>`；旧目录必须已不存在。该操作不搜索旧目录、不新建机器凭据，失败时保留原材料，不能用删除身份目录代替。
 
 ## 安装与关联 Agent
 
 | 节点分类 | 页面下载包名 |
 |---|---|
-| Windows · x86_64 | `ob-data-orch-agent-windows-x86_64.zip` |
-| Linux · x86_64 | `ob-data-orch-agent-linux-x86_64.zip` |
-| Linux · aarch64 | `ob-data-orch-agent-linux-aarch64.zip` |
+| Windows · x86_64 | `ldp_agent-windows-x86_64.zip` |
+| Linux · x86_64 | `ldp_agent-linux-x86_64.zip` |
+| Linux · aarch64 | `ldp_agent-linux-aarch64.zip` |
 
-分类命名不扩大正式支持范围；Linux 原生运行仍按技术栈中的麒麟目标逐一验证。
+首版按技术栈中的 Linux x86_64 与 Linux aarch64 目标分别核验原生运行，并记录实际系统版本。
 
 1. 登录网页，进入“执行节点”，创建节点。
 2. 按执行机器填写平台、Java 路径、工具路径、允许目录等页面要求的配置。路径属于 Agent 机器，不是浏览器或控制面机器。
 3. 在节点页面取得注册码并下载对应平台的 Agent 包。注册码单次使用、24 小时有效；不要把它保存到日志或命令参数中。
 4. 将包解压到执行机器的固定目录。
 5. Windows 右键 `启动.cmd`，以管理员身份运行；Linux 在目录内执行下方命令。
-6. 选择 **1 启动**，首次按提示粘贴注册码。Windows 首次安装服务还需当前 Windows 账户密码；Linux 使用专用账户 `ob-data-orch-agent`。
+6. 选择 **1 启动**，首次按提示粘贴注册码。Windows 首次安装服务还需当前 Windows 账户密码；Linux 首次安装使用专用账户 `ldp_agent`，旧安装改名后保留原账户。
 7. 回到节点页面检查关联结果、最新心跳和环境检查。新节点环境检查通过后，执行页面“启用”操作。
 
 ```sh
 # 仅用于 Linux Agent 安装目录
-chmod +x agent start.sh
+chmod +x ldp_agent start.sh
 sudo ./start.sh
 ```
 
@@ -154,11 +164,12 @@ Agent 包应包含：
 
 ```text
 Agent 安装目录/
-├── agent.exe              Windows 程序；Linux 为 agent
+├── ldp_agent.exe          Windows 程序；Linux 为 ldp_agent
 ├── 启动.cmd / manage.ps1   Windows 入口；Linux 为 start.sh
 ├── agent-config.json      控制面地址、状态目录与执行开关
-├── control-plane-ca.pem   控制面 CA 公钥
-└── data/agent-security/   运行后生成的身份、状态与日志
+├── ldp_server-ca.pem   控制面 CA 公钥
+├── data/agent-security/   运行后生成的身份、状态与待传任务日志
+└── logs/ldp_agent.log     Agent 运行诊断
 ```
 
 正常重启和升级复用原身份，不需要再次注册。尚未提交的注册码过期时从页面重新取得；已经保存的待关联请求先按下文恢复步骤重试，不用不同注册码覆盖。已有身份损坏时应恢复原材料，不能靠清空身份目录重新关联来处理。
@@ -192,14 +203,14 @@ Agent 安装目录/
 
 ### 开启获授权的真实执行
 
-安装包默认 `realExecutionEnabled=false`。开启前须满足任务地图规定的环境、授权及证据要求；修改开关本身不代替这些条件。
+新安装默认开启真实导出、普通导入及旁路导入。以下用于升级后仍保留停用配置的既有安装；只开启本部署需要的能力，任务仍须满足运行时、权限、预检查和结果证据要求。
 
 1. 从控制面菜单停止服务。
-2. 在原 `data/settings.json` 中仅将 `realExecutionEnabled` 改为 `true`，保留其他设置；通过菜单重新启动并确认健康检查。
-3. 新下载的 **Windows** Agent 包会携带当前设置。已有 Windows Agent 应先从其菜单停止服务，在原 `agent-config.json` 修改同名字段，再启动并确认节点心跳。
+2. 在原 `data/settings.json` 中将 `realExecutionEnabled` 改为 `true`；普通导入另设 `normalImportExecutionEnabled=true`，旁路检查及执行另设 `directLoadProbeEnabled=true`、`directLoadExecutionEnabled=true`。保留其他设置，通过菜单重新启动并确认健康检查。
+3. 新下载的三平台 Agent 包都会携带当前设置。已有 Agent 应先从其菜单停止服务，在原 `agent-config.json` 修改相应字段，再启动并确认节点心跳；升级不覆盖配置与身份。
 4. 完成页面中的连接测试、预检查及提交条件后，再运行已获授权的任务。
 
-普通节点配置同步不会远程开启这个开关。Linux Agent 包保持真实执行关闭；不要通过修改开关外推 Linux 真实执行支持。需要关闭时，在两端停止对应服务、将同名字段改回 `false` 并重新启动。
+普通节点配置同步不会远程开启这些开关。需要关闭时，先停止两端对应服务，再将相应字段改回 `false` 并重新启动；关闭真实总开关时同时关闭其他三项。Linux 安装版运行时将私有 HOME 固定为 Agent 安装目录的 `data/`，工作区位于其下，不依赖专用账户具有可登录家目录。不能把能力已接通或包可构建写成目标机与真实工具已验收。
 
 ## 日常操作
 
@@ -214,7 +225,7 @@ Agent 安装目录/
 | 5 重新注册 | 仅已安装 Agent：停止服务并使用新注册码关联新节点 | 新节点心跳、环境检查和启用状态 |
 | 6 首次授权审计读取 | 仅控制面：停止后为固定 admin 显式授予一次独立审计能力 | 原口令、固定确认、事务审计与使用证据；随后从原入口恢复服务 |
 
-Windows 服务名分别为 `OBDataOrch`、`OBDataOrchAgent`；Linux 为 `ob-data-orch`、`ob-data-orch-agent`。菜单只管理对应服务，不会同时启动另一台机器的组件。关闭浏览器或菜单窗口不会停止已启动的后台服务。服务已配置自动启动及故障重启，实际开机自启仍需目标机验收。
+Windows 服务名分别为 `ldp_server`、`ldp_agent`；Linux unit 为 `ldp_server.service`、`ldp_agent.service`。菜单只管理对应服务，不会同时启动另一台机器的组件。关闭浏览器或菜单窗口不会停止已启动的后台服务。服务已配置自动启动及故障重启，实际开机自启仍需目标机验收。
 
 ### 单管理员首次审计授权
 
@@ -232,12 +243,40 @@ Windows 服务名分别为 `OBDataOrch`、`OBDataOrchAgent`；Linux 为 `ob-data
 
 ## 升级与故障恢复
 
+### 2026-11-04 本地仓库与开发目录更名
+
+用户后续确认仓库根目录和开发运行目录一并更名：目标为 `E:\workespace\ldp`、`var/dev/ldp_server/`、`var/dev/ldp_agent/`。开发模式参数仍使用 `control-plane` / `agent`；实际组件与状态目录由 `scripts/dev-paths.mjs` 唯一映射。启动器发现旧目录或旧链接即停止，避免创建第二份数据或身份。
+
+本机仓库已迁到 `E:\workespace\ldp`，两个运行目录均已更名，旧仓库目录及过渡 junction 已移除。原有 340 个运行文件没有丢失；目录迁移复核时除 Agent 服务日志有后续追加外，其他文件哈希一致。服务路径已指向新仓库和新运行目录，配置、身份、CA 与真实能力开关保留。
+
+本机目录迁移已完成，一次性仓库迁移脚本已退役。其他旧开发目录须在停服后核对原数据及服务配置再迁移。移动 Agent 安装目录后，以原账户显式运行 `-migrate-identity-path` 修复身份绑定。
+
+目录迁移与程序/服务名称升级是两个步骤；本机程序安装状态以[本轮命名收口记录](evidence/ldp-naming-closeout-2026-11-04.md)为准，原始过程见[本地目录迁移记录](evidence/ldp-local-directory-rename-2026-11-04.md)。
+
+### 2026-11-04 LDP 组件命名切换
+
+正式程序名、Windows 服务名与 Linux unit 名统一为 `ldp_server`、`ldp_agent`；Windows 程序追加 `.exe`，Linux unit 追加 `.service`。Go 入口对应 `cmd/ldp_server/`、`cmd/ldp_agent/`。完整包使用 `ldp_server-<平台>-<架构>.zip`，页面生成的 Agent 包使用 `ldp_agent-<平台>-<架构>.zip`，下载仅接受新名称及原有三种平台组合。
+
+既有安装首次采用新命名时：
+
+1. 将当前源码构建的新包解压到原安装目录之外。Windows 控制面为 `ldp_server.exe`，Agent 为 `ldp_agent.exe`；Linux 先为对应新程序和 `start.sh` 添加执行权限。
+2. 关闭旧菜单窗口，仅将新版 `启动.cmd`、`manage.ps1`（Windows）或 `start.sh`（Linux）更新到原安装目录。不要覆盖程序、配置或数据。
+3. 从更新后的原目录入口选择 **3 升级**，输入新版程序目录。入口识别旧服务 `OBDataOrch` / `OBDataOrchAgent` 或 `ob-data-orch` / `ob-data-orch-agent`；新旧服务同时存在、路径/账户不匹配、原服务状态未知时拒绝迁移。检测到旧名称时，入口只提供升级、停止和查看状态。
+4. Windows 按提示短时输入原运行账户密码，重建同一账户运行的新服务，并保留启动参数、启动方式、服务环境及延迟自启设置。Linux 保留旧 unit 的账户、参数、环境和其他设置，仅改程序路径与默认描述；带 drop-in、非标准 unit 位置或无法确认自启状态的布局拒绝自动迁移，须另行制定具体迁移映射。
+5. 入口在独占 `.ldp-migration-*`（Windows）或 `.ldp-migration.*`（Linux）目录暂存原程序和页面/分发资源；停止旧服务、确认端口释放后删除旧程序并安装新程序。保留原运行状态：原来运行的服务恢复并核验，控制面还须通过 HTTPS 检查；原来停止的服务保持停止，不触发隐式执行。完成相应核验后删除旧服务注册。Agent 实际恢复运行后仍须在原节点详情确认心跳，脚本运行状态不能代替此项。
+
+迁移不修改 `data`、`agent-config.json`、CA、密钥、机器身份、日志上传队列或执行开关，不要求重新注册节点。新服务失败时尝试恢复原资源、注册和原运行状态；恢复失败则保留恢复目录并明确报错，不能按成功处理，也不要清空身份目录。自动迁移针对现有安装器的固定数据布局，旧 Local MVP 或自定义数据布局仍按下文单独迁移。
+
+资源恢复目录不包含数据库备份，也不回退 SQLite。命名改造没有新增迁移；如果同时跨越其他版本，新服务仍执行既有的前向迁移，旧程序会拒绝超出自身支持的 schema，恢复可能因此受阻。跨版本升级沿用既有备份与恢复流程，不能把程序资源恢复当成数据库回滚。
+
+此次保留 `go.mod` 模块名、`OB_DATA_ORCH_*` 环境变量、`/api/v1`、`/agent/v1`、JSON/SQLite 格式及已有状态路径。开发入口的程序名更新，`var/dev/ldp_server/`、`var/dev/ldp_agent/` 继续承载原数据和身份；已有开发监视器退出后重新运行 `scripts/dev.ps1` 或 `-Agent`，不会将目录名推导为程序名。
+
 ### 普通安装包升级
 
 1. 准备与原组件、平台和架构匹配的新版包，解压到**独立目录**。控制面使用完整控制面包；Agent 使用由控制面页面下载的 Agent 包。
 2. 确认当前任务状态，安排允许短暂不可用的维护时段。控制面和每台 Agent 分别升级。
 3. 在**原安装目录**运行启动入口，选择 **3 升级**，填写新版包解压后的实际程序目录，不是 ZIP 文件路径。
-4. 入口核验新版程序及必需文件后停止旧服务，再删除旧程序、安装新版并更新启动器。Windows 控制面还检查监听端口已关闭；Linux 当前实现依赖 systemd 停服，不具备同等的独立端口关闭复核。
+4. 入口核验新版程序及必需文件后停止旧服务；两平台控制面均使用新版程序的 `-check-stopped` 确认原监听地址可重新绑定，再删除旧程序、安装新版并更新启动器。配置损坏、非数值监听地址或端口占用均阻断替换。
 5. 等待恢复检查：控制面须通过 HTTPS 健康检查并能登录，Agent 须在节点页面恢复心跳。服务状态为运行中不单独证明 Agent 已连接。
 
 升级保留原 `data`、`agent-config.json` 和 CA，不将新版下载包中的配置覆盖到现有 Agent。升级遇到复制或健康检查失败时，不能视为完成，也不要假定已自动回滚；保留原身份材料，按下方日志定位后从原目录恢复服务。
@@ -272,14 +311,18 @@ Windows 服务名分别为 `OBDataOrch`、`OBDataOrchAgent`；Linux 为 `ob-data
 | 控制面 | `data/settings.json` | 访问地址、登录校验配置和真实执行开关 |
 | 控制面 | `data/local-mvp.db` | SQLite 业务数据；文件名兼容历史 |
 | 控制面 | `data/local-mvp-root-key.json` | 原数据解密依赖的根密钥 |
-| 控制面 | `data/control-plane-ca.pem` | 可分发给浏览器与 Agent 的 CA 公钥 |
-| 控制面 | `data/service.log` | 服务启动与故障诊断 |
+| 控制面 | `data/ldp_server-ca.pem` | 可分发给浏览器与 Agent 的 CA 公钥 |
+| 控制面 | `logs/ldp_server.log` | 服务启动、调度与故障诊断 |
 | 控制面 | `data/local-mvp-logs/` | 持久化任务日志 |
-| Agent | `agent-config.json`、`control-plane-ca.pem` | 连接配置与信任 |
+| Agent | `agent-config.json`、`ldp_server-ca.pem` | 连接配置与信任 |
 | Agent | `data/agent-security/` | 加密身份、状态与恢复材料 |
-| Agent | `data/agent-security/service.log` | Agent 服务诊断 |
+| Agent | `logs/ldp_agent.log` | Agent 关联、执行与补传诊断 |
 
 维护时保留完整 `data` 目录，不能只保留数据库而遗漏密钥或 TLS 私钥。除 CA 公钥外，不分发身份和密钥材料；也不通过删除 `settings.json`、数据库或身份目录来“重置”故障。
+
+运行日志目录与 `data/` 并列。两端默认 `INFO`，可在对应服务进程的环境中设置 `OB_DATA_ORCH_LOG_LEVEL=DEBUG` 临时排障。环境配置在下次启动读取，有效值为 `DEBUG`、`INFO`、`WARN` 和 `ERROR`。升级前的历史 `service.log` 可在原位置查看。
+
+Linux 新版启动入口为原服务账户预建私有 `logs/`。如果使用旧版入口升级，先在原安装根目录创建 `logs/` 并赋予原 unit 的运行账户所有权和 `0700` 权限，再执行升级。日志文件位置和字段定义见[运行日志契约](log-collection-evidence-contract.md#服务端与-agent-的本机运行日志)。
 
 ## 常见问题
 
@@ -287,9 +330,9 @@ Windows 服务名分别为 `OBDataOrch`、`OBDataOrchAgent`；Linux 为 `ob-data
 |---|---|
 | Windows 提示需要管理员或原账户 | 以原安装账户运行，并选择“以管理员身份运行”；服务安装输入 Windows 密码，不是 PIN |
 | 同一账户仍提示更换身份保护账户 | 旧启动器按名称字符串比较，可能误拒绝 `.\用户` 与 `机器名\用户`。关闭菜单后将修复后的 `manage.ps1` 同步到原安装目录，再以同一账户提升管理员权限运行；保留配置、身份和 CA，无需重新注册 |
-| Agent 启动即退出，系统记录 1066 / 服务特定错误 1 | 查看身份目录中的 `service.log`，默认 `data/agent-security/service.log`。身份已删除但服务仍存在时，更新启动器后选择启动，在前台完成重新关联；身份损坏时恢复原材料，初始化失败不得继续后台启动 |
+| Agent 启动即退出，系统记录 1066 / 服务特定错误 1 | 查看安装目录下的 `logs/ldp_agent.log`。身份已删除但服务仍存在时，更新启动器后选择启动，在前台完成重新关联。身份损坏时恢复原材料 |
 | 提示服务安装在其他目录 | 返回原安装目录；若使用 2026-09-14 旧入口，先按上文更新启动器 |
-| 控制面健康检查失败 | 检查 `data/service.log`、配置的地址和端口、CA 与私钥是否完整；不要跳过证书验证 |
+| 控制面健康检查失败 | 检查 `logs/ldp_server.log`、配置的地址和端口以及 CA 与私钥是否完整 |
 | 浏览器提示证书不受信任 | 信任这台控制面的 CA 公钥，并使用配置地址访问，不能任意改成另一个主机名 |
 | Agent 下载提示包缺失 | 安装版须部署完整 `agents/` 分发资源，通过菜单升级完整包；开发版须使用当前开发入口启动或重建，检查三平台 Agent 构建结果 |
 | Agent 注册失败 | 检查注册码时效、下载包是否来自当前控制面、目标机能否访问配置地址；查看 Agent 日志 |

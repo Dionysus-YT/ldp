@@ -1,11 +1,13 @@
 package agentexecution
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,24 +21,33 @@ import (
 	"ob-data-orch/internal/agentlogqueue"
 	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/logstream"
+	"ob-data-orch/internal/logstream/logstreamtest"
+	"ob-data-orch/internal/servicelog"
 )
 
 func Test真实Agent队列在持续不可达后按序重放(t *testing.T) {
 	fixture := new受控日志故障夹具(t)
 	fixture.设置模式(日志持续不可达)
 	queue := fixture.打开队列(t, agentlogqueue.DefaultMaxBytes)
-	uploader := newLogUploader(context.Background(), fixture.store, "boot-fixture", 受控测试任务信封(), queue, nil)
+	var output bytes.Buffer
+	ctx := servicelog.Context(context.Background(), servicelog.New(&output, "ldp_agent", slog.LevelInfo))
+	uploader := newLogUploader(ctx, fixture.store, "boot-fixture", 受控测试任务信封(), queue, nil)
 	if err := uploader.append(受控测试日志(1)); err != nil {
 		t.Fatalf("首批日志入队失败: %v", err)
 	}
 	// 采集与网络发送已解耦，显式驱动一次发送以验证既有回执与重放负例。
-	_ = uploader.flush(context.Background())
+	_ = uploader.flush(ctx)
 	if err := uploader.append(受控测试日志(2)); err != nil {
 		t.Fatalf("第二批日志入队失败: %v", err)
 	}
 	// 采集与网络发送已解耦，显式驱动一次发送以验证既有回执与重放负例。
-	_ = uploader.flush(context.Background())
-	if err := flushQueuedLogs(context.Background(), queue, fixture.store, "boot-fixture", ""); err == nil {
+	_ = uploader.flush(ctx)
+	if logs := output.String(); !strings.Contains(logs, "日志批次上传未确认，控制面返回 HTTP 503，本地条目待重试 |") ||
+		!strings.Contains(logs, "error_code=CONTROL_PLANE_HTTP_ERROR cause_code=UNCLASSIFIED status_code=503") ||
+		strings.Count(logs, "event=log.upload_retry_scheduled") != 1 {
+		t.Fatalf("连续上传故障应保留实际状态并汇总重试\n%s", logs)
+	}
+	if err := ReplayPendingLogs(context.Background(), queue, fixture.store, "boot-fixture"); err == nil {
 		t.Fatal("持续不可达不能被当作控制面确认")
 	}
 	待确认批次(t, queue, 2)
@@ -46,7 +57,7 @@ func Test真实Agent队列在持续不可达后按序重放(t *testing.T) {
 
 	fixture.设置模式(日志正常确认)
 	重启后的协议 := fixture.重开已关联协议(t)
-	if err := flushQueuedLogs(context.Background(), queue, 重启后的协议, "boot-restarted", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, 重启后的协议, "boot-restarted"); err != nil {
 		t.Fatalf("控制面恢复后重放失败: %v", err)
 	}
 	待确认批次(t, queue, 0)
@@ -75,7 +86,7 @@ func Test真实Agent队列对重复确认按幂等重放且拒绝错位回执(t 
 	_ = uploader.flush(context.Background())
 	待确认批次(t, queue, 1)
 	fixture.设置模式(日志错位确认)
-	if err := flushQueuedLogs(context.Background(), queue, fixture.store, "boot-fixture", ""); !errors.Is(err, agentwire.ErrProtocolRejected) {
+	if err := ReplayPendingLogs(context.Background(), queue, fixture.store, "boot-fixture"); !errors.Is(err, agentwire.ErrProtocolRejected) {
 		t.Fatalf("错位确认 error = %v, want ErrProtocolRejected", err)
 	}
 	待确认批次(t, queue, 1)
@@ -84,7 +95,7 @@ func Test真实Agent队列对重复确认按幂等重放且拒绝错位回执(t 
 	}
 
 	fixture.设置模式(日志正常确认)
-	if err := flushQueuedLogs(context.Background(), queue, fixture.重开已关联协议(t), "boot-restarted", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, fixture.重开已关联协议(t), "boot-restarted"); err != nil {
 		t.Fatalf("重复批次的幂等重放失败: %v", err)
 	}
 	待确认批次(t, queue, 0)
@@ -108,19 +119,25 @@ func Test真实Agent队列达到缩小上限时保留先前批次并失败关闭
 		t.Fatalf("编码次批队列条目失败: %v", err)
 	}
 	queue := fixture.打开队列(t, int64(len(首批编码)+len(次批编码)-1))
-	uploader := newLogUploader(context.Background(), fixture.store, "boot-fixture", 任务信封, queue, nil)
+	var output bytes.Buffer
+	ctx := servicelog.Context(context.Background(), servicelog.New(&output, "ldp_agent", slog.LevelInfo))
+	uploader := newLogUploader(ctx, fixture.store, "boot-fixture", 任务信封, queue, nil)
 	if err := uploader.append(受控测试日志(1)); err != nil {
 		t.Fatalf("首批日志入队失败: %v", err)
 	}
 	// 采集与网络发送已解耦，显式驱动一次发送以验证既有回执与重放负例。
 	_ = uploader.flush(context.Background())
-	if err := uploader.append(受控测试日志(2)); err != nil {
+	if err := uploader.append(受控测试日志(2), 受控测试日志(3)); err != nil {
 		t.Fatalf("队列达到缩小上限后持久化无正文缺口失败: %v", err)
+	}
+	if line := output.String(); !strings.Contains(line, "日志队列容量不足，缺口已登记待补传 |") || !strings.Contains(line, "first_seq=2 last_seq=3 error_code=LOCAL_SPOOL_LIMIT") {
+		t.Fatalf("队列容量日志缺少实际缺口范围\n%s", line)
 	}
 	// 采集与网络发送已解耦，显式驱动一次发送以验证既有回执与重放负例。
 	_ = uploader.flush(context.Background())
 	items, err := queue.PendingItems()
-	if err != nil || len(items) != 2 || items[0].Entry == nil || items[1].Gap == nil || items[1].Gap.Gap.ReasonCode != "LOCAL_SPOOL_LIMIT" {
+	if err != nil || len(items) != 2 || items[0].Entry == nil || items[1].Gap == nil || items[1].Gap.Gap.ReasonCode != "LOCAL_SPOOL_LIMIT" ||
+		items[1].Gap.Gap.FirstSeq != 2 || items[1].Gap.Gap.LastSeq != 3 {
 		t.Fatalf("容量失败后未保留批次和无正文缺口: %#v, error=%v", items, err)
 	}
 	if fixture.不可达请求数() != 4 {
@@ -130,13 +147,13 @@ func Test真实Agent队列达到缩小上限时保留先前批次并失败关闭
 	if err := uploader.flush(context.Background()); err != nil {
 		t.Fatal("容量恢复前必须先确认旧批次和缺口", err)
 	}
-	if err := uploader.append(受控测试日志(3)); err != nil {
+	if err := uploader.append(受控测试日志(4)); err != nil {
 		t.Fatalf("控制面恢复后继续接收日志失败: %v", err)
 	}
 	// 采集与网络发送已解耦，显式驱动一次发送以验证既有回执与重放负例。
 	_ = uploader.flush(context.Background())
 	待确认批次(t, queue, 0)
-	if got := fixture.确认顺序(); strings.Join(got, ",") != "LOG:1,GAP:2,LOG:3" {
+	if got := fixture.确认顺序(); strings.Join(got, ",") != "LOG:1,GAP:2,LOG:4" {
 		t.Fatalf("恢复后未按来源序号先确认缺口: %v", got)
 	}
 }
@@ -155,7 +172,7 @@ func Test真实Agent队列拒绝错位缺口确认并接受幂等重放(t *testi
 		t.Fatalf("持久化受控缺口失败: %v", err)
 	}
 	fixture.设置模式(日志错位确认)
-	if err := flushQueuedLogs(context.Background(), queue, fixture.store, "boot-fixture", ""); !errors.Is(err, agentwire.ErrProtocolRejected) {
+	if err := ReplayPendingLogs(context.Background(), queue, fixture.store, "boot-fixture"); !errors.Is(err, agentwire.ErrProtocolRejected) || agentwire.DiagnosticCode(err) != "LOG_GAP_CONFIRMATION_MISMATCH" {
 		t.Fatalf("错位缺口确认 error = %v, want ErrProtocolRejected", err)
 	}
 	items, err := queue.PendingItems()
@@ -163,11 +180,11 @@ func Test真实Agent队列拒绝错位缺口确认并接受幂等重放(t *testi
 		t.Fatalf("错位缺口确认后本地条目未保留: %#v, error=%v", items, err)
 	}
 	fixture.设置模式(日志已持久化但响应丢失)
-	if err := flushQueuedLogs(context.Background(), queue, fixture.store, "boot-fixture", ""); err == nil {
+	if err := ReplayPendingLogs(context.Background(), queue, fixture.store, "boot-fixture"); err == nil {
 		t.Fatal("缺口响应丢失不能被当作确认")
 	}
 	fixture.设置模式(日志正常确认)
-	if err := flushQueuedLogs(context.Background(), queue, fixture.重开已关联协议(t), "boot-restarted", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, fixture.重开已关联协议(t), "boot-restarted"); err != nil {
 		t.Fatalf("缺口幂等重放失败: %v", err)
 	}
 	items, err = queue.PendingItems()
@@ -191,7 +208,7 @@ type 受控日志故障夹具 struct {
 	身份目录   string
 	mu     sync.Mutex
 	模式     受控日志故障模式
-	账本     *logstream.BatchLedger
+	账本     *logstreamtest.BatchLedger
 	已确认的序号 []int64
 	确认的顺序  []string
 	不可达请求  int
@@ -233,7 +250,7 @@ type 受控日志缺口请求 struct {
 
 func new受控日志故障夹具(t *testing.T) *受控日志故障夹具 {
 	t.Helper()
-	夹具 := &受控日志故障夹具{t: t, 模式: 日志正常确认, 账本: logstream.NewBatchLedger()}
+	夹具 := &受控日志故障夹具{t: t, 模式: 日志正常确认, 账本: logstreamtest.NewBatchLedger()}
 	服务 := httptest.NewTLSServer(http.HandlerFunc(夹具.处理请求))
 	t.Cleanup(服务.Close)
 	身份目录 := filepath.Join(t.TempDir(), "agent-identity")
@@ -521,7 +538,7 @@ func 写入受控服务CA(t *testing.T, 服务 *httptest.Server) string {
 	if err != nil {
 		t.Fatalf("解析受控 TLS 证书失败: %v", err)
 	}
-	路径 := filepath.Join(t.TempDir(), "controlled-control-plane-ca.pem")
+	路径 := filepath.Join(t.TempDir(), "controlled-ldp_server-ca.pem")
 	if err := os.WriteFile(路径, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: 解析后的证书.Raw}), 0o600); err != nil {
 		t.Fatalf("写入受控 TLS CA 失败: %v", err)
 	}

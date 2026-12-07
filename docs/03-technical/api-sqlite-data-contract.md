@@ -1,5 +1,7 @@
 # 首条切片 API 与 SQLite 数据模型最小契约
 
+> 2026-11-05 数据源列表及详情在同一查询内读取操作资格。任务中心、首页、节点任务统计和草稿查询使用 `0044` 的等待任务与读取索引。执行节点列表提供可选 `diskUsage`，只返回已核验的磁盘总量和可用量，目录及摘要仍留在原授权范围内。见[模块整改记录](evidence/module-performance-2026-11-05.md)。
+
 2026-11-02 当前账户由部署认证适配器提供 `GET /api/v1/session` 与 `POST /api/v1/session/password`，协议以 OpenAPI 和[账户安全契约](credential-access-security-contract.md#当前账户与修改密码)为准。修改原部署配置中的盐和派生校验值，不增加 SQLite 表、迁移、主体选择或密码字段；成功撤销全部浏览器会话，业务归属保持不变。
 
 > 2026-11-02 模板中心实施在现役列表安全摘要中新增只读 availableActions（CREATE_DRAFT、RENAME、DELETE），分别复验当前使用与管理职责；不授予底层数据源/节点或来源任务权限。旧服务缺失时前端只读，未知或重复资格拒绝。OpenAPI 同步该投影，不新增路由、表或迁移。保存/创建的请求摘要统一包含精确名称或目标绑定，浏览器会话保留原键、30 秒等待上限与结果未知状态，已创建后的导航失败只重开草稿；不生成新键盲补写。历史版本的未决键发生冲突时先核对，不改写旧回执。范围及本地验收见[模板中心](../02-design/template-center-module.md)与[证据](evidence/template-center-2026-11-02.md)，没有安装服务、升级现役 SQLite 或新增真实验证。
@@ -28,7 +30,7 @@
 
 > 2026-10-22 旁路三项修复：同一完整预检在串行写事务中只允许冻结一个任务，不新增迁移。原幂等键与原请求可读取已提交结果，换键或异内容返回 409；所有者 GET 预检增加可选 submittedTaskId，原任务名称/原键只供服务端内部比较。结构原因码仅限对应检查与 FAILED/UNKNOWN 状态，旧通用码保持读取兼容；详见[旁路契约](direct-load-contract.md#2026-10-22-提交与诊断修复)。
 
-> 2026-10-22 DEC-058：数据源创建/更新接受 `ODP` 或 `OBSERVER_DIRECT`；直连必须为空集群，两者均保留结构化租户。沿用既有枚举存储，不回写历史记录、不新增迁移。基础 Agent JDBC 与旁路专用连接槽位接受直连；导出、普通导入资格仍限定 ODP。修订、凭据版本、幂等、CSRF 和对象授权不变，详见[旁路契约](direct-load-contract.md)。
+> 数据源创建和更新接受 `ODP` 或 `OBSERVER_DIRECT`，两者都保存结构化租户，直连的集群字段须为空。2026-11-18，导出和普通导入的候选、草稿、命令和预检查使用同一连接范围。预检查取密仍要求 Agent JDBC 成功事实，并核对当前凭据修订、用途、租约和对象授权。见 [DEC-058](../01-product/decisions.md#dec-058-单机旁路直连链路与数据源登记)。
 
 > 2026-10-19 旁路开发：独立草稿、参数目录、命令预览、FILES/PREFLIGHT、受独立开关门控的提交及配置派生接口沿用浏览器身份、对象范围、CSRF、幂等与修订。0034 前向重建封闭枚举，保留历史记录及索引/触发器/外键；统一草稿分页增加旁路，旧导出端点隔离。冻结只接受独立配置、输入清单、安全配置投影指纹和当前九项绑定证明，RERUN 配置只读。真实开关默认关闭，本轮未升级现役 SQLite 或做真实 DLV，详见[旁路技术契约](direct-load-contract.md)。
 
@@ -249,7 +251,7 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 ## 6. Agent 协议 API
 
-所有请求使用机器凭据认证和 AS 通用信封。路径中的 ID 不能替代信封内 nodeId、agentId、bootId、requestId、租约和摘要交叉校验。
+首次关联交换后，Agent 请求使用机器凭据认证和 AS 通用信封。执行与预检查均通过 SQLite 持久租约领取。路径中的 ID 不能替代信封内 nodeId、agentId、bootId、requestId、租约和摘要交叉校验。历史预检查结果仍按原格式读取，新任务冻结要求现行完整证明。
 
 ### 6.1 既有执行协议落点
 
@@ -257,13 +259,14 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 |---|---|
 | `POST /agent/v1/enrollments:exchange` | `EnrollAgent`，单次关联材料换取绑定结果；无既有 Bearer，材料与机器凭据只允许请求写入，响应不回显 |
 | `POST /agent/v1/heartbeats` | `Heartbeat`；仅有效 Agent Bearer，严格 `agent-v1/HEARTBEAT` 信封和最小环境事实 |
-| `POST /agent/v1/executions:claim` | `ClaimExecution` 长轮询 |
+| `POST /agent/v1/executions:claim-next` | 按固定能力和当前机器租约事实在 SQLite 事务内领取。无候选返回 204 |
 | `POST /agent/v1/executions/{executionId}:acknowledge-lease` | `AcknowledgeLease` |
 | `POST /agent/v1/executions/{executionId}:renew-lease` | `RenewLease` |
 | `POST /agent/v1/executions/{executionId}:poll-control` | 在同一有效租约内轮询固定取消意图；校验 execution、Agent、lease epoch、冻结信封摘要和租约有效期 |
 | `POST /agent/v1/executions/{executionId}/secret-slots:resolve` | 有效租约内解析固定秘密槽位，响应 `no-store` |
-| `POST /agent/v1/executions/{executionId}/events:append` | `AppendExecutionEvents` |
-| `POST /agent/v1/executions/{executionId}/logs:append` | LG 日志批次或 GapNotice |
+| `POST /agent/v1/executions/{executionId}:events:append` | `AppendExecutionEvents` |
+| `POST /agent/v1/executions/{executionId}:logs:append` | LG 已脱敏日志批次 |
+| `POST /agent/v1/executions/{executionId}:logs:gap` | 无正文的日志序号缺口 |
 | `POST /agent/v1/executions/{executionId}:reconcile` | `ReconcileExecution` |
 | `POST /agent/v1/executions/{executionId}:release` | `ReleaseTerminalExecution` |
 

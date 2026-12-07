@@ -136,5 +136,3 @@ export function useNormalImportParameters(form: NormalImportForm, refs: Paramete
     pendingContent, selectContent, confirmContentChange, cancelContentChange,
   }
 }
-
-export type NormalImportParameters = ReturnType<typeof useNormalImportParameters>

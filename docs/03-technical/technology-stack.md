@@ -1,5 +1,7 @@
 # 技术路线与部署选型基线
 
+> 2026-12-07 首版平台按 [DEC-070](../01-product/decisions.md#dec-070-首版交付与平台验证)和第 5.1 节验收。三目标真实任务装配始于[2026-11-04 候选](evidence/three-platform-execution-2026-11-04.md)，正式支持范围以[首版验收](development-task-map.md#首版验收)的实际环境和任务证据为准。早期 G0～G4 状态保留历史含义。
+
 > 文档状态：TS-R01～TS-R14 与首条切片最小实现契约已确认；目标平台运行验证待完成
 > 适用范围：V1.0 与首条纵向切片
 > 依据：TD-001～TD-008、首条切片 P0 真实环境证据
@@ -18,7 +20,7 @@ Go 模块化单体控制面
           ├── SQLite：业务元数据、任务租约、状态和审计索引
           └── 本机文件：分段后的原始脱敏日志
           ↑ Agent 主动发起 HTTPS 长轮询、心跳和批量日志上报
-Go Agent（Windows AMD64 / Linux AMD64、ARM64）
+Go Agent（Windows x86_64、Linux x86_64、Linux aarch64）
           ↓ 受控子进程
 Java 8 + OB Loader/Dumper 4.3.5
 ```
@@ -27,7 +29,7 @@ Java 8 + OB Loader/Dumper 4.3.5
 
 SQLite 不需要独立数据库服务，符合当前轻量目标，但只在“单控制面实例 + 本机磁盘数据库文件 + 短写事务 + 原始日志文件化”的边界内成立。若未来要求多个控制面实例同时读写或数据库文件放在共享盘，必须重新评估客户端/服务端数据库，不能继续硬撑 SQLite。
 
-TS-R01～TS-R14 已于 2026-07-21 确认。数据库采用 SQLite，平台正式支持 Windows AMD64，并将三个指定麒麟环境作为国产 Linux 白名单；首条切片最小实现契约和 DR-R01～DR-R18 已确认。当前允许 G1 工程骨架和 G2 合成数据隔离组件；相关 P0、认证接入、正式迁移和目标平台运行验证继续阻断 G3/G4。
+TS-R01～TS-R14 已于 2026-07-21 确认。数据库采用 SQLite，平台正式支持 Windows x86_64，并将三个指定麒麟环境作为国产 Linux 白名单。首条切片最小实现契约和 DR-R01～DR-R18 已确认。当前允许 G1 工程骨架和 G2 合成数据隔离组件。相关 P0、认证接入、正式迁移和目标平台运行验证继续阻断 G3/G4。
 
 ## 2. 第一性原理判断
 
@@ -38,7 +40,7 @@ TS-R01～TS-R14 已于 2026-07-21 确认。数据库采用 SQLite，平台正式
 1. 浏览器中的复杂参数向导和管理页面；
 2. 保存数据源、任务快照、状态和审计事实；
 3. 在实际执行节点管理 Loader/Dumper 进程与文件；
-4. 让控制面与 Windows AMD64、Linux AMD64/ARM64 Agent 可靠交换任务和事实；
+4. 让控制面与 Windows x86_64、Linux x86_64 和 Linux aarch64 的 Agent 可靠交换任务和事实。
 5. 保证凭据、命令、日志和任务终态安全可追溯。
 
 “轻量”不能删掉这些正确性要求，只能减少实现它们所需的独立组件和运维对象。
@@ -73,20 +75,20 @@ SQLite 官方将其定位为应用本地存储，并明确支持应用服务器�
 
 选型按以下顺序判断，不以框架热度为依据：
 
-1. 控制面和 Agent 必须正式支持 Windows AMD64、Linux AMD64 与 Linux ARM64；Linux ARM64 是国产操作系统的主要部署目标，不是次级兼容项；
+1. 控制面和 Agent 必须正式支持 Windows x86_64、Linux x86_64 和 Linux aarch64。Linux aarch64 是国产操作系统的主要部署目标。
 2. 控制面是轻量模块化单体，不应因任务分发提前引入分布式中间件；
 3. 控制面与 Agent 应尽量共用一种后端语言、协议模型和测试方式；
 4. 任务提交、不可变快照、租约、状态事件和审计需要明确事务语义，但首版不需要独立数据库服务器；
 5. 参数条件多且存在复杂向导、表格和日志页面，前端需要成熟的类型与组件生态；
 6. OB Loader/Dumper 使用独立 Java 8 运行时，平台不能把自己的运行时与工具 Java 路径混为一谈；
-7. 首条切片应能在当前 Windows 环境开发，并生成 Windows AMD64、Linux AMD64、Linux ARM64 三套控制面和 Agent 可发布产物。
+7. 首条切片应能在当前 Windows 环境开发，并生成 Windows x86_64、Linux x86_64、Linux aarch64 三套控制面和 Agent 可发布产物。
 
 ## 4. 推荐技术栈
 
 | 层级 | 推荐 | 版本策略 | 选择原因 |
 |---|---|---|---|
 | 控制面后端 | Go 标准库优先的模块化单体 | Go 1.26，构建时使用当前安全补丁 | 单二进制、跨平台、进程/并发模型直接；可与 Agent 共用协议和基础包 |
-| 执行 Agent | Go 跨平台服务 | 与控制面同一 Go 主版本 | 无需在节点再安装平台运行时；与工具 Java 8 隔离；正式覆盖 Windows AMD64、Linux AMD64/ARM64 |
+| 执行 Agent | Go 跨平台服务 | 与控制面同一 Go 主版本 | 独立二进制，与工具 Java 8 隔离，覆盖 Windows x86_64、Linux x86_64 和 Linux aarch64 |
 | Web 前端 | Vue 3 + TypeScript + Vite | Node.js 24 LTS；依赖锁文件固定 | 适合配置向导、条件表单和管理台；当前官方脚手架即采用 Vite |
 | 元数据存储 | SQLite 3 | 随应用固定并记录实际版本 | 无独立服务和账号运维；单文件适合单实例控制面；通过短事务承载快照、租约、状态与审计索引 |
 | 原始日志存储 | 控制面本机分段文件 | 格式版本化 | 避免持续日志写入与业务事务争用；SQLite 只保存任务、时间范围、级别、完整性和文件摘要索引 |
@@ -128,7 +130,7 @@ Agent 通过显式环境块启动工具，不修改机器级环境，也不把�
 - 任务领取采用短原子事务和租约，不依赖 PostgreSQL 的 `SELECT ... FOR UPDATE`；
 - 不把导出文件、原始凭据、完整命令明文或逐行原始日志写入 SQLite；
 - 备份使用 SQLite Online Backup API 或 `VACUUM INTO` 形成一致快照，不在服务运行时直接复制单个 `.db` 文件；
-- SQLite 驱动必须在 Windows AMD64、Linux AMD64/ARM64 上通过相同迁移、事务、崩溃恢复和备份恢复测试。2026-07-21 已验证 `modernc.org/sqlite v1.54.0` 在关闭 CGO 时可生成三目标产物，Windows 事务与备份运行通过；三套麒麟运行、升级和并发门禁通过后再最终锁定驱动，详见[SQLite 跨平台最小技术验证](evidence/component-validation.md#sqlite-platform)。
+- SQLite 驱动必须在 Windows x86_64、Linux x86_64 和 Linux aarch64 上通过相同迁移、事务、崩溃恢复和备份恢复测试。2026-07-21 已验证 `modernc.org/sqlite v1.54.0` 在关闭 CGO 时可生成三目标产物，Windows 事务与备份运行通过。见[SQLite 跨平台最小技术验证](evidence/component-validation.md#sqlite-platform)。
 
 ## 5. Windows/Linux 多架构基线
 
@@ -136,38 +138,42 @@ Agent 通过显式环境块启动工具，不修改机器级环境，也不把�
 
 前端静态资源与 CPU 架构无关，构建一次即可。首版至少交付并测试以下六个 Go 二进制：
 
-| 产物 | Windows AMD64 | Linux AMD64 | Linux ARM64 |
+| 产物 | Windows x86_64 | Linux x86_64 | Linux aarch64 |
 |---|---|---|---|
+| 构建脚本目标 | `windows-x86_64` | `linux-x86_64` | `linux-aarch64` |
+| Go 工具链目标 | `windows/amd64` | `linux/amd64` | `linux/arm64` |
 | 控制面 | Windows Service 或前台受控进程 | systemd 或前台受控进程 | systemd 或前台受控进程 |
 | Agent | Windows Service | systemd 服务 | systemd 服务 |
 
-上述是构建产物矩阵，不等于支持所有 Linux 发行版。V1.0 国产 Linux 支持范围严格限定为以下三个认证目标：
+V1.0 按表中三个操作系统与架构组合交付。发布记录按目标列出已经原生验证的系统版本和内核，以及 Java、官方工具和实际完成的任务组合。
+
+以下是历史规划的麒麟兼容目标。它们使用同架构的 Linux 包，各自通过专项原生验收后列入发布兼容清单。
 
 | ID | 操作系统与版本 | 构建信息 | CPU/架构 | 已提供内核基线 | 当前状态 |
 |---|---|---|---|---|---|
-| OS-KY10-ARM | Kylin Linux Advanced Server V10 SP1（Tercel） | aarch64 Build20，2021-05-18 | Kunpeng 920 / `aarch64` | `4.19.90-23.8.v2101.ky10.aarch64` | 已纳入首版；平台集成待实测 |
-| OS-KY11-ARM | Kylin Linux Advanced Server V11 2503（Swan25） | aarch64 Build20.01，2025-07-15 | Kunpeng 920 / `aarch64` | `6.6.0-32.7.v2505.ky11.aarch64` | 已纳入首版；平台集成待实测 |
-| OS-KY10-C86 | Kylin Linux Advanced Server V10 SP3 2403（Halberd） | x86_64 Build20.01，2024-04-26 | Hygon C86-4G / `x86_64` | `4.19.90-89.30.v2401.ky10.x86_64` | 已纳入首版；平台集成待实测 |
+| OS-KY10-ARM | Kylin Linux Advanced Server V10 SP1（Tercel） | aarch64 Build20，2021-05-18 | Kunpeng 920 / `aarch64` | `4.19.90-23.8.v2101.ky10.aarch64` | 专项待验证 |
+| OS-KY11-ARM | Kylin Linux Advanced Server V11 2503（Swan25） | aarch64 Build20.01，2025-07-15 | Kunpeng 920 / `aarch64` | `6.6.0-32.7.v2505.ky11.aarch64` | 专项待验证 |
+| OS-KY10-C86 | Kylin Linux Advanced Server V10 SP3 2403（Halberd） | x86_64 Build20.01，2024-04-26 | Hygon C86-4G / `x86_64` | `4.19.90-89.30.v2401.ky10.x86_64` | 专项待验证 |
 
-海光 C86 对 Go 和 Linux 用户空间呈现为 `x86_64`，因此使用 `linux/amd64` 产物；两套鲲鹏系统都使用同一份 `linux/arm64` 产物，但必须分别完成系统集成验证。
+海光 C86 在 Linux 上报告 `x86_64`，使用 `linux-x86_64` 安装包。两套鲲鹏系统共用 `linux-aarch64` 安装包，系统集成验证须分别完成。
 
-除上述三个麒麟目标外，其他麒麟版本、统信、openEuler、其他 Linux 发行版、Linux 32 位 ARM、LoongArch、RISC-V、macOS 和 Windows ARM64 均不属于当前承诺。后续新增必须先补充兼容目标和验证记录。
+同一 Linux 架构下的系统兼容性按实际安装、服务和真实工具验证确定；新增其他系统和架构需独立确认与验证。
 
 ### 5.2 控制面
 
-- Windows AMD64、Linux AMD64 与 Linux ARM64 都是正式支持环境，使用同一份数据库迁移和 API 契约；
+- Windows x86_64、Linux x86_64 和 Linux aarch64 都使用同一份数据库迁移和 API 契约。正式支持范围以交付矩阵和认证目标为准。
 - 每套部署都是一个控制面实例和一个本机 SQLite 数据库文件，不能让两台控制面共享同一个数据库文件；
 - 控制面进程同时提供 API 和构建后的静态前端资源；
 - 数据目录、配置目录、日志目录由平台适配层给出默认值，并允许部署时显式配置；
 - TLS 可由现有入口代理终止，若无入口代理则由控制面直接提供；具体证书来源在部署设计中确认；
 - 首版不要求容器，后续可以补充容器镜像作为一种交付方式，但容器不是架构前提。
 
-### 5.3 国产 Linux 适配边界
+### 5.3 Linux 适配边界
 
 - 平台以 `linux/arm64`（AArch64）作为构建目标，不把“Linux ARM”模糊处理成 32 位 ARM；
 - 控制面和 Agent 启动时记录操作系统、CPU 架构、发行版标识与版本、内核版本和平台构建版本；
-- 国产操作系统以 5.1 节三个目标为白名单。不能只在任意 AMD64/ARM64 虚拟机运行一次就声称支持其他国产系统；
-- 平台二进制优先关闭 CGO，减少对发行版 C 运行库的耦合；若 SQLite 驱动或后续依赖必须开启 CGO，则分别维护 Linux AMD64/ARM64 原生构建与运行测试；
+- 集成验证须记录实际发行版、版本、内核和对应架构。
+- 平台二进制优先关闭 CGO，减少对发行版 C 运行库的耦合。若 SQLite 驱动或后续依赖必须开启 CGO，则分别维护 Linux x86_64 和 Linux aarch64 的原生构建与运行测试。
 - systemd 是默认服务交付方式；目标系统不使用 systemd 时，必须保留前台受控运行方式，并为该发行版补充明确服务脚本；
 - 用户已确认目标国产 ARM 环境具备兼容的 OB Loader/Dumper 4.3.5、Java 8 和本地库。平台仍需验证环境发现、启动参数、日志采集、取消和终态核对集成，不再把官方工具的 ARM 能力本身列为待确认项。
 
@@ -184,16 +190,16 @@ Agent 通过显式环境块启动工具，不修改机器级环境，也不把�
 - 节点同时上报 `os` 和 `arch`；调度只能把任务分配给已通过对应平台环境检查的 Agent；
 - 已存在目录的可写性、工具待创建目录的父目录可创建性、剩余空间和非空判断由实际 Agent 完成，属于预检查，不得改变用户填写的路径或提前创建用户目录。
 
-### 5.5 四类目标环境最小验证门禁
+### 5.5 三个首版目标的最小验证门禁
 
-以下验证必须分别在 Windows AMD64 以及 `OS-KY10-ARM`、`OS-KY11-ARM`、`OS-KY10-C86` 实机或同等受控环境执行：
+以下验证须在 Windows x86_64、Linux x86_64、Linux aarch64 对应架构环境分别执行。实际证据按[首版验收](development-task-map.md#首版验收)记录。
 
 1. 控制面启动、静态前端、SQLite 初始化、迁移、事务、备份和恢复；
 2. Agent 安装、服务启动、机器身份关联、心跳、重连和升级前版本核对；
 3. 操作系统、架构、发行版、Java 和工具环境事实采集；
 4. 本机绝对路径校验、目录权限、空间、非空目录和任务工作区隔离；
 5. OBDUMPER/OBLOADER 版本与帮助输出采集；
-6. 首条切片单表 CSV 导出、日志采集、工具终态、结果核对和重复执行；
+6. 导出、普通导入、旁路导入各至少一条真实成功任务，核对日志、工具终态、导出文件或目标行集；
 7. 启动失败、工具失败、Agent 中断、进程清理和控制面重启恢复；
 8. 平台与工具日志的用户名、密码和命令脱敏。
 
@@ -249,8 +255,8 @@ Agent 启动并认证
 
 ```text
 cmd/
-├── control-plane/
-└── agent/
+├── ldp_server/
+└── ldp_agent/
 internal/
 ├── datasource/
 ├── exporttask/
@@ -278,16 +284,16 @@ contracts/
 |---|---|---|---|
 | TS-R01 | 后端语言 | 控制面和 Agent 统一使用 Go 1.26 | 已确认 |
 | TS-R02 | 前端 | Vue 3 + TypeScript + Vite，Node.js 24 LTS | 已确认 |
-| TS-R03 | 元数据存储 | SQLite 3，本机磁盘单文件；单控制面实例 | 已确认；三架构构建与 Windows 运行通过，麒麟运行待验证 |
+| TS-R03 | 元数据存储 | SQLite 3，本机磁盘单文件；单控制面实例 | 已确认；发布按三个目标记录运行、迁移和恢复结果 |
 | TS-R04 | 控制面形态 | 单实例模块化单体，前端静态资源一并交付 | 已确认 |
-| TS-R05 | Agent 平台 | Windows AMD64，以及 OS-KY10-ARM、OS-KY11-ARM、OS-KY10-C86 同期支持 | 已确认 |
+| TS-R05 | Agent 平台 | Windows x86_64、Linux x86_64、Linux aarch64 同期交付 | DEC-070 更新 |
 | TS-R06 | Agent 通道 | 出站 HTTPS 长轮询领取 + 心跳 + 批量事件上报 | 已确认 |
 | TS-R07 | 浏览器实时信息 | REST 查询 + SSE 增量，不引入 WebSocket | 已确认 |
 | TS-R08 | 首版基础设施 | 不引入 Redis、消息队列、搜索引擎和 Kubernetes | 已确认 |
 | TS-R09 | 工具运行时 | Agent 与工具 Java 8 完全隔离，使用显式绝对路径和环境块 | 已确认 |
 | TS-R10 | Windows 输出路径 | `--file-path` 原样使用用户配置的完整盘符绝对路径，检查与转换分离 | 已确认 |
 | TS-R11 | 数据访问与迁移 | 显式 SQL + 版本化迁移，不先采用重型 ORM | 已确认 |
-| TS-R12 | 正式支持环境 | Windows AMD64；国产 Linux 仅限 5.1 节三个麒麟目标；SQLite 均在控制面本机磁盘；容器可选 | 已确认；平台实测待执行 |
+| TS-R12 | 正式支持环境 | 按 5.1 节分发并记录实际验收系统。SQLite 位于控制面本机磁盘，容器可选。 | DEC-070 更新 |
 | TS-R13 | SQLite 并发边界 | WAL、短事务、单控制面、禁止网络共享盘 | 已确认；技术硬约束 |
 | TS-R14 | 日志存储 | 原始脱敏日志分段文件化，SQLite 保存索引和摘要 | 已确认 |
 

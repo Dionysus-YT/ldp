@@ -6,7 +6,7 @@ import { ApiClient } from '../normal-import-e2e/api-client.mjs'
 const root = process.cwd()
 const runDirectory = process.argv[2]
 if (!/^artifacts[\\/]direct-load-e2e-[0-9]{8}-[a-f0-9]{12}$/.test(runDirectory ?? '')) throw new Error('RUN_SCOPE_REQUIRED')
-const client = new ApiClient(await readFile(path.join(root, 'var/dev/control-plane/data/control-plane-ca.pem')))
+const client = new ApiClient(await readFile(path.join(root, 'var/dev/ldp_server/data/ldp_server-ca.pem')))
 const records = []
 try {
   records.push({ id: 'HTTPS_HEALTH', status: await client.health(), expected: 200 })

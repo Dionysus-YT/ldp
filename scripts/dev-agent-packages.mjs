@@ -1,27 +1,24 @@
 import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import buildTargets from './build-targets.json' with { type: 'json' }
 
 // buildDevelopmentAgentPackages 在独立目录构建三平台下载资源，全部完成后发布；不操作运行数据或 Agent 身份。
 export async function buildDevelopmentAgentPackages(repository, controlBase, buildAgent) {
-  const targets = [
-    { platform: 'windows-x86_64', os: 'windows', arch: 'amd64', binary: 'agent.exe', launchers: ['启动.cmd', 'manage.ps1'] },
-    { platform: 'linux-x86_64', os: 'linux', arch: 'amd64', binary: 'agent', launchers: ['start.sh'] },
-    { platform: 'linux-aarch64', os: 'linux', arch: 'arm64', binary: 'agent', launchers: ['start.sh'] },
-  ]
   await mkdir(controlBase, { recursive: true })
   const staging = await mkdtemp(path.join(controlBase, '.agents-build-'))
   const destination = path.join(controlBase, 'agents')
   const previous = `${staging}-previous`
   let retained = false
   try {
-    for (const target of targets) {
-      const directory = path.join(staging, target.platform)
+    for (const target of buildTargets) {
+      const directory = path.join(staging, target.id)
       await mkdir(directory)
-      const binary = path.join(directory, target.binary)
-      await buildAgent(binary, target.os, target.arch)
+      const binary = path.join(directory, `ldp_agent${target.extension}`)
+      await buildAgent(binary, target)
       const info = await stat(binary)
-      if (!info.isFile() || info.size === 0) throw new Error(`Agent ${target.platform} 构建输出无效`)
-      for (const launcher of target.launchers) {
+      if (!info.isFile() || info.size === 0) throw new Error(`Agent ${target.id} 构建输出无效`)
+      const launchers = target.goos === 'windows' ? ['启动.cmd', 'manage.ps1'] : ['start.sh']
+      for (const launcher of launchers) {
         await copyFile(path.join(repository, 'scripts', 'distribution', launcher), path.join(directory, launcher))
       }
     }

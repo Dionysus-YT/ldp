@@ -15,7 +15,7 @@ def main():
     results = json.loads(result_path.read_text(encoding='utf-8-sig'))
     catalog = json.loads((ROOT / 'internal/parammeta/normal/obloader-4.3.5-normal-v1.json').read_text(encoding='utf-8'))
     evidence = {item['longName']: {'passedCaseIds': [], 'failedCaseIds': []} for item in catalog['definitions']}
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     try:
         for case in results['records']:
             if not case.get('taskId'):

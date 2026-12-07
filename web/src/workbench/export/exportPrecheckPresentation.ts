@@ -19,7 +19,7 @@ const blockedResultDetails: Record<string, string> = {
 }
 
 const failedResultDetails: Record<string, string> = {
-  DATABASE_CONNECTION_FAILED: 'Agent 使用任务短时凭据未能建立数据库连接。请核对数据源网络、ODP 地址和端口、租户用户名及密码后重新测试数据源。',
+  DATABASE_CONNECTION_FAILED: 'Agent 使用任务短时凭据未能建立数据库连接。请核对数据源网络、连接地址和端口、租户用户名及密码后重新测试数据源。',
   OBJECT_NOT_ACCESSIBLE: '数据库连接已完成，但当前账号无法访问所选表。可能是读取权限不足，或对象不存在、不可见；请核对库表名、兼容模式和对象授权。',
   TOOL_RUNTIME_INVALID: '节点上的 Java、OB Loader/Dumper 或受控本机运行时不满足启动要求。请在执行节点页面完成环境检查并修复后重试。',
   NODE_RESOURCE_INSUFFICIENT: '本任务 JVM 堆与堆外开销超过节点总执行额度。请减小 JVM 内存，或选择额度足够的节点；本项不预留实时资源。',

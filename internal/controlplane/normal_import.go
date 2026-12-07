@@ -66,7 +66,7 @@ func (s *Server) normalImportEntry(w http.ResponseWriter, r *http.Request, p ide
 		case http.MethodGet:
 			items, err := s.normalImports.ListNormalImportDrafts(r.Context(), p.ID)
 			if err != nil {
-				writeError(w, 503, "NORMAL_IMPORT_UNAVAILABLE", "普通导入草稿暂时不可用", true)
+				writeDependencyError(w, 503, "NORMAL_IMPORT_UNAVAILABLE", "普通导入草稿暂时不可用", true, err)
 				return true
 			}
 			visible := []store.NormalImportDraft{}
@@ -196,7 +196,7 @@ func (s *Server) saveNormalImport(w http.ResponseWriter, r *http.Request, p iden
 		return
 	}
 	source, err := s.dataSource.GetDataSourceSummary(r.Context(), request.Config.DataSourceID)
-	if err != nil || source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || source.ConnectionKind != "ODP" {
+	if err != nil || source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || !store.ValidLocalConnectionKind(source.ConnectionKind, source.ClusterName) {
 		notFound(w, r)
 		return
 	}
@@ -252,7 +252,7 @@ func (s *Server) saveNormalImport(w http.ResponseWriter, r *http.Request, p iden
 		return
 	}
 	if err != nil {
-		writeError(w, 503, "NORMAL_IMPORT_SAVE_UNAVAILABLE", "普通导入草稿保存失败", true)
+		writeDependencyError(w, 503, "NORMAL_IMPORT_SAVE_UNAVAILABLE", "普通导入草稿保存失败", true, err)
 		return
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"rev-%d"`, item.Revision))
@@ -299,7 +299,7 @@ func (s *Server) generateNormalImport(ctx context.Context, c importdomain.Config
 	if err != nil {
 		return commandgen.Result{}, source, node, err
 	}
-	if source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || source.ConnectionKind != "ODP" || (source.CompatibilityMode != "MYSQL" && source.CompatibilityMode != "ORACLE") {
+	if source.State != "ENABLED" || source.LastTestStatus != "SUCCEEDED" || !store.ValidLocalConnectionKind(source.ConnectionKind, source.ClusterName) || (source.CompatibilityMode != "MYSQL" && source.CompatibilityMode != "ORACLE") {
 		return commandgen.Result{}, source, node, errors.New("普通导入数据源不适用")
 	}
 	c, issues := importdomain.Normalize(c, source.CompatibilityMode, string(node.Platform), true)
@@ -326,7 +326,7 @@ func (s *Server) generateNormalImport(ctx context.Context, c importdomain.Config
 	if c.Cleanup == "TRUNCATE" || c.Cleanup == "DELETE" {
 		fields = append(fields, commandgen.FieldInput{Name: "--yes", Source: commandgen.SourceSecurity, Value: commandgen.Value{Kind: commandgen.ValueBoolean, Boolean: true}})
 	}
-	result, err := s.normalImportGenerator.Generate(commandgen.Request{Tool: "OBLOADER", ToolVersion: importdomain.ToolVersion, MetadataVersion: importdomain.MetadataVersion, CapabilityVersion: importdomain.CapabilityVersion, ConnectionKind: commandgen.ConnectionODP, DataSourceFactVersion: fmt.Sprintf("ds-rev-%d", source.Revision), NodeFactVersion: node.FactsVersion, TargetPlatform: node.Platform, Fields: fields})
+	result, err := s.normalImportGenerator.Generate(commandgen.Request{Tool: "OBLOADER", ToolVersion: importdomain.ToolVersion, MetadataVersion: importdomain.MetadataVersion, CapabilityVersion: importdomain.CapabilityVersion, ConnectionKind: commandgen.ConnectionKind(source.ConnectionKind), DataSourceFactVersion: fmt.Sprintf("ds-rev-%d", source.Revision), NodeFactVersion: node.FactsVersion, TargetPlatform: node.Platform, Fields: fields})
 	return result, source, node, err
 }
 

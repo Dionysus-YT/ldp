@@ -40,7 +40,7 @@ func Test诊断事实通过受认证心跳且拒绝非法自报(t *testing.T) {
 		writeProtocolResponse(t, w, "ACCEPTED", payload)
 	}))
 	defer server.Close()
-	client, err := newHTTPSClient(server.URL, writeServerCA(t, server))
+	client, err := new(StateStore).protocolClient(&identityState{ControlPlaneURL: server.URL, CAFile: writeServerCA(t, server)})
 	if err != nil {
 		t.Fatal(err)
 	}

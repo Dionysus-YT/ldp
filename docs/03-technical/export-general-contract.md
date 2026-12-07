@@ -42,7 +42,7 @@ v12 继承 v11 的 79 项定义，仅 `compact-schema` 支持显式布尔发射�
 本文是 EX-D2 完整技术契约的唯一产出。它将首条切片（单表 CSV）的六个专项契约泛化为覆盖 OBDUMPER 4.3.5 V1.0 全部导出能力的通用技术框架。首条切片契约继续作为已验证基线保留证据价值，本文在其基础上扩展，不替代或回退已确认的安全边界。
 
 本文同时驱动以下代码同步变更：
-- 参数元数据设计稿与受控运行时版本链（`internal/parammeta/drafts/`、`internal/parammeta/resources/obdumper-4.3.5-slice-v5.json` 至 `v7.json`）
+- [历史参数设计稿](../README.md#history)与受控运行时版本链（`internal/parammeta/resources/obdumper-4.3.5-slice-v5.json` 至 `v7.json`）
 - 迁移脚本（`0014_export_generalization.sql`）
 - Go 类型定义（`internal/store/types.go`）
 - OpenAPI schema（`contracts/openapi.json`）
@@ -331,11 +331,22 @@ Oracle 的完整分类为 TABLE、VIEW、FUNCTION、PROCEDURE、PACKAGE、TRIGGE
 
 固定目录与精确预检查共用 `OracleObjectMetadata`：PACKAGE/TYPE/FUNCTION/PROCEDURE 查询 ALL_OBJECTS 并固定 OBJECT_TYPE，TRIGGER 查询 ALL_TRIGGERS，私有 SYNONYM 按 ALL_SYNONYMS.OWNER，PUBLIC_SYNONYM 按 PUBLIC/__public 与当前 TABLE_OWNER 绑定筛选。Schema 与精确名称全部绑定，Oracle 例程不依赖驱动 LIKE 转义或混合过程目录；MySQL 例程保持原 JDBC 路径。只读取元数据，不读取同义词目标、执行触发器或运行包/类型代码。每类失败保持不可用；Oracle ALL 成功必须返回十类，MySQL 必须五类；字节预算和租约不变。
 
+2026-11-05，纯数据模式使用完整 `TABLE` 目录和 35 秒探针预算。包含结构时继续请求 `ALL`，同一连接内合并表与视图的 JDBC 读取，Oracle 合并同一 Schema 的四类 ALL_OBJECTS 读取。Agent 复核返回的 Schema 和类型，按原顺序回传完整分组。合并读取异常时逐类复查，字节超限时拒绝整个响应。正式预检查按冻结选择和当前租约核验。
+
 新增不可变 v13 继承 v12，共 84 项，新增 --package / --trigger / --synonym / --public-synonym / --type，仅绑定四种包含 DDL 的能力并依赖 --ddl。仅新建或明确保存含新增类型的完整配置选择 v13，历史目录和任务不升级；未完成草稿沿用 EDITING 占位版本，不能生成命令或预检查。不增加专家权限要求，专家配置仍按现有领域分类和冻结授权复验。包体、类型体不隐式加入本次选择。
 
 目录单类请求新增五种类型，0043 用独立受约束列 catalog_oracle_object_type 保存，保留旧列和历史迁移。浏览器与机器身份、CSRF、节点/数据源授权、幂等与失效门禁均沿用现役链路。合成平台链及 7 项真实 Oracle 固定工具组件输出已验证；Work 浏览器访问关闭，真实平台任务链仍归 EX-V1 待验证，不以组件结果代替平台端到端证明，见[本轮证据](evidence/export-oracle-objects-2026-11-02.md)。
 
 ## 2. 向后兼容策略
+
+| 字段 | 所有者与固定时点 | 消费方 |
+| --- | --- | --- |
+| `configVersion` | 草稿写入和草稿编解码固定配置结构。`v5` 是扁平单表 CSV，`v6` 是泛化配置。 | 草稿读取、写入、回填和归一化。 |
+| `metadataVersion` | 导出命令入口为新配置选择适用的冻结参数目录；写入后与草稿及任务一同持久化。目录名称里的 `v6` 与草稿结构版本独立。 | 预览、预检查和提交复算，以及历史 argv 和指纹重放。 |
+| `capabilityVersion` | 配置的任务能力由领域形状和命令生成结果确定，未完成草稿使用专用编辑能力标记。 | 活动参数集合、预检查形态及执行资格。 |
+| `snapshotVersion` | 提交事务随不可变任务保存，由现有草稿版本映射。 | 读取冻结配置和生成派生草稿。 |
+
+新草稿由 `generateNewExportDraft` 选择参数版本；使用已保存配置的预览、预检查与提交走 `replayFrozenExportDraft`。两个入口在 [export_command.go](../../internal/controlplane/export_command.go) 共享授权、凭据引用和唯一生成器。
 
 ### 2.1 草稿兼容
 
@@ -347,7 +358,7 @@ Oracle 的完整分类为 TABLE、VIEW、FUNCTION、PROCEDURE、PACKAGE、TRIGGE
 
 ### 2.3 参数元数据兼容
 
-v5 元数据继续作为 `export-odp-single-table-csv-v1` 的冻结基线；v6 是已发布的泛化历史版本；v7 是当前泛化版本。草稿、预检查与任务均绑定精确 metadataVersion，重算时必须按该版本选择定义集，不能把 v5/v6 静默提升到 v7。
+v5 元数据是 `export-odp-single-table-csv-v1` 的冻结基线，v6 是已发布的泛化历史版本，v7 是后续通用目录的基线。新草稿按内容、对象范围和活动参数选择适用目录。草稿、预检查与任务均绑定精确 `metadataVersion`，重算按该版本选择定义集。
 
 ### 2.4 命令生成兼容
 
@@ -645,16 +656,21 @@ type ExportConfigTemplate struct {
 
 ## 5. 参数元数据泛化
 
+<a id="runtime-versions"></a>
+
 ### 5.1 参数元数据运行时版本链
 
 运行时只嵌入 `internal/parammeta/resources/` 中通过清单身份、继承链、定义数、状态和命令顺序校验的版本。`drafts/` 仅保存历史设计输入，不得由运行时加载。
 
 - v5：18 个定义，冻结单表 CSV 基线。
 - v6：59 个定义，冻结的泛化历史版本，仅用于重放已持久化 v6 草稿和任务。
-- v7：在 v6 上新增 13 个定义，共 72 个定义；当前只新增启用 MySQL DATE/DATETIME 格式、分区筛选和类型排除。其余 9 个第二批定义保持 VALIDATION_GATED。
+- v7：泛化导出的默认目录，共 72 个定义。启用 MySQL DATE/DATETIME 格式、分区筛选和类型排除，其余 9 个第二批定义保持 VALIDATION_GATED。
+- v8 `object-selection`：旧对象选择目录，用于按已保存版本重放。
+- v9 `combined-object-selection`：混合对象以及表、视图以外的指定对象，按配置选用。
+- v10 `ddl-text-formats`：DDL 与 CUT/SQL 数据组合，按配置选用。
 - v11：专家参数版本，共 79 项；资格和固定 JDBC 依赖见 0.3，历史资源不可变。
-- v13 `oracle-objects`：继承 v12，84 项；新增五个 Oracle 对象参数，按本节 2026-11-02 规则选择，旧版本不改写。
 - v12 `schema-boolean`：继承 v11，仍为 79 项；仅 compact-schema 的显式布尔语法改变，适用范围和历史重放见本节开头的 2026-10-27 修订及[参数契约](parameter-command-contract.md#2026-10-27-v12-结构策略布尔值)。
+- v13 `oracle-objects`：继承 v12，84 项；新增五个 Oracle 对象参数，按 2026-11-02 规则选择。
 
 **运行时定义字段**（每个参数）：
 - `supportState`：ENABLED | VALIDATION_GATED | HIDDEN | BLOCKED
@@ -700,9 +716,9 @@ type ExportConfigTemplate struct {
 
 ### 5.3 命令生成泛化
 
-当前 `generateExportDraft` 中的硬编码参数列表改为参数元数据驱动：
+导出命令按照冻结的参数元数据生成：
 
-1. 加载草稿或任务绑定的 metadataVersion 对应定义集（v1 基础 + 逐层 overrides/additions）；仅新建泛化草稿选择当前 v7
+1. 加载草稿或任务绑定的 `metadataVersion` 定义集（v1 基础与逐层 `overrides` / `additions`）。新建时按配置选择适用的目录版本。
 2. 按 capabilityVersion 筛选活动参数子集
 3. 按 ExportConfig 映射每个参数的值
 4. 执行 activation 条件判断、requiredWhen 校验和 conflictsWith 互斥检查
@@ -978,7 +994,7 @@ EX-I4 交付收敛：CUT（export-odp-cut-v1）与 SQL（export-odp-sql-v1）已
 | 文件 | 说明 |
 |---|---|
 | `docs/03-technical/export-general-contract.md` | 本文（通用导出技术契约） |
-| `internal/parammeta/drafts/obdumper-4.3.5-slice-v6.draft.json` | 历史设计输入，不由运行时加载 |
+| [Git 中的 v6 设计稿](../README.md#history) | 历史设计输入，运行时目录使用经取证的 v6 子集 |
 | `internal/parammeta/resources/obdumper-4.3.5-slice-v5.json` 至 `v7.json` | 冻结基线、历史泛化重放与当前泛化参数元数据 |
 | `migrations/0014_export_generalization.sql` | 通用导出领域模型迁移 |
 | `internal/store/types.go` | 泛化导出配置类型 |

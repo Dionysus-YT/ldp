@@ -25,13 +25,13 @@ const environments = [{ value: '', label: '全部环境' }, ...['DEVELOPMENT', '
       <div class="wizard-section-heading"><h3>可用数据源</h3><Button :loading="loadingSources" @click="loadSources">刷新数据源</Button></div>
       <Alert v-if="sourceFailure" type="error" show-icon :message="sourceFailure"><template #action><Button type="link" @click="loadSources">重试</Button></template></Alert>
       <Skeleton v-else-if="loadingSources" active :paragraph="{ rows: 3 }" aria-label="正在读取数据源" />
-      <EmptyState v-else-if="!eligibleSources.length" title="没有可选数据源" :description="sources.length ? '当前数据源尚未同时满足 ODP、已启用和基础连接测试成功条件。' : '当前授权范围内没有数据源。请在数据源管理中登记并完成基础连接测试。'" action="前往数据源管理" @action="goToSources" />
+      <EmptyState v-else-if="!eligibleSources.length" title="没有可选数据源" :description="sources.length ? '当前已授权数据源中，没有已启用且基础连接测试成功的 ODP 或 OBServer 直连数据源。' : '当前授权范围内没有数据源。请在数据源管理中登记并完成基础连接测试。'" action="前往数据源管理" @action="goToSources" />
       <EmptyState v-else-if="!visibleSources.length" title="当前筛选无可选数据源" description="请清除名称或环境筛选后重试。" />
       <Form v-else layout="vertical">
         <FormItem label="目标数据源" required :validate-status="fieldError('dataSourceId') ? 'error' : undefined" :help="fieldError('dataSourceId')">
           <RadioGroup :value="form.dataSourceId" class="normal-import-source-list wizard-source-list" role="radiogroup" aria-label="目标数据源" @update:value="selectSource">
             <Radio v-for="source in visibleSources" :key="source.id" :value="source.id" class="normal-import-source-choice wizard-source-choice">
-              <span class="normal-import-source-facts wizard-source-facts"><strong>{{ source.displayName }}</strong><span>{{ importEnvironmentLabel(source.environment) }} · {{ source.compatibilityMode }} · {{ source.host }}:{{ source.port }}</span><span>集群：{{ source.clusterName || '未登记' }} / 租户：{{ source.tenantName }} · 基础连接测试成功：{{ formatVerifiedTime(source.lastTestedAt) }}</span></span>
+              <span class="normal-import-source-facts wizard-source-facts"><strong>{{ source.displayName }}</strong><span>{{ importEnvironmentLabel(source.environment) }} · {{ source.compatibilityMode }} · {{ source.host }}:{{ source.port }}</span><span><template v-if="source.connectionKind === 'OBSERVER_DIRECT'">直连 OBServer</template><template v-else>集群：{{ source.clusterName || '未登记' }}</template> / 租户：{{ source.tenantName }} · 基础连接测试成功：{{ formatVerifiedTime(source.lastTestedAt) }}</span></span>
             </Radio>
           </RadioGroup>
         </FormItem>

@@ -293,9 +293,9 @@ func (s *StateStore) ClaimNextDataSourceConnectionTest(ctx context.Context, inpu
 	if !validDataSourceConnectionTestClaimNext(input) {
 		return DataSourceConnectionTestGrant{}, false, ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return DataSourceConnectionTestGrant{}, false, ErrIdentityUnavailable
+		return DataSourceConnectionTestGrant{}, false, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -321,9 +321,9 @@ func (s *StateStore) AcknowledgeDataSourceConnectionTestLease(ctx context.Contex
 	if !validDataSourceConnectionTestLeaseAcknowledgement(input) {
 		return ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -349,9 +349,9 @@ func (s *StateStore) ResolveDataSourceConnectionTestDatabaseConnection(ctx conte
 	if !validDataSourceConnectionTestSecretSlotRequest(input) {
 		return DataSourceConnectionTestDatabaseConnectionSlot{}, ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return DataSourceConnectionTestDatabaseConnectionSlot{}, ErrIdentityUnavailable
+		return DataSourceConnectionTestDatabaseConnectionSlot{}, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -378,9 +378,9 @@ func (s *StateStore) ResolveDataSourceConnectionTestSysConnection(ctx context.Co
 	if !validDataSourceConnectionTestSecretSlotRequest(input) {
 		return DataSourceConnectionTestDatabaseConnectionSlot{}, ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return DataSourceConnectionTestDatabaseConnectionSlot{}, ErrIdentityUnavailable
+		return DataSourceConnectionTestDatabaseConnectionSlot{}, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -406,9 +406,9 @@ func (s *StateStore) CompleteDataSourceConnectionTest(ctx context.Context, input
 	if !validDataSourceConnectionTestCompletion(input) {
 		return "", ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return "", ErrIdentityUnavailable
+		return "", err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -443,11 +443,11 @@ func (c *httpsClient) claimNextDataSourceConnectionTest(ctx context.Context, sta
 		return DataSourceConnectionTestGrant{}, false, nil
 	}
 	if status != http.StatusOK {
-		return DataSourceConnectionTestGrant{}, false, dataSourceConnectionTestHTTPError(status)
+		return DataSourceConnectionTestGrant{}, false, rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "DATA_SOURCE_CONNECTION_TEST_CLAIMED")
 	if err != nil {
-		return DataSourceConnectionTestGrant{}, false, ErrProtocolRejected
+		return DataSourceConnectionTestGrant{}, false, err
 	}
 	var payload dataSourceConnectionTestClaimResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.RealExecutionEnabled == nil || *payload.RealExecutionEnabled {
@@ -489,11 +489,11 @@ func (c *httpsClient) acknowledgeDataSourceConnectionTestLease(ctx context.Conte
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return dataSourceConnectionTestHTTPError(status)
+		return rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "DATA_SOURCE_CONNECTION_TEST_LEASE_ACKNOWLEDGED")
 	if err != nil {
-		return ErrProtocolRejected
+		return err
 	}
 	var payload dataSourceConnectionTestLeaseAcknowledgementResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.RealExecutionEnabled == nil || *payload.RealExecutionEnabled {
@@ -529,11 +529,11 @@ func (c *httpsClient) resolveDataSourceConnectionTestSecretSlot(ctx context.Cont
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return DataSourceConnectionTestDatabaseConnectionSlot{}, dataSourceConnectionTestHTTPError(status)
+		return DataSourceConnectionTestDatabaseConnectionSlot{}, rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "DATA_SOURCE_CONNECTION_TEST_SECRET_SLOTS_RESOLVED")
 	if err != nil {
-		return DataSourceConnectionTestDatabaseConnectionSlot{}, ErrProtocolRejected
+		return DataSourceConnectionTestDatabaseConnectionSlot{}, err
 	}
 	var payload dataSourceConnectionTestSecretSlotResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.AgentRequestID != requestID ||
@@ -580,11 +580,11 @@ func (c *httpsClient) completeDataSourceConnectionTest(ctx context.Context, stat
 	}
 	defer credential.Zero(responseBody)
 	if status != http.StatusOK {
-		return "", dataSourceConnectionTestHTTPError(status)
+		return "", rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "DATA_SOURCE_CONNECTION_TEST_COMPLETED")
 	if err != nil {
-		return "", ErrProtocolRejected
+		return "", err
 	}
 	var payload dataSourceConnectionTestCompletionResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.RealExecutionEnabled == nil || *payload.RealExecutionEnabled ||
@@ -724,11 +724,4 @@ func validDataSourceConnectionTestDigest(value string) bool {
 	}
 	decoded, err := hex.DecodeString(value)
 	return err == nil && len(decoded) == sha256.Size
-}
-
-func dataSourceConnectionTestHTTPError(status int) error {
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return ErrAgentAuthenticationDenied
-	}
-	return ErrProtocolRejected
 }

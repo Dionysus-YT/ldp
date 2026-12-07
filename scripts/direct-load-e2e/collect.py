@@ -23,7 +23,7 @@ def main():
     state, before, after = load('standalone-api.json'), load('fixture-before.json'), load('fixture-after.json')
     if not state.get('finishedAt') or not before.get('ownerVerified') or not after.get('ownerVerified'):
         raise ValueError('INCOMPLETE_BATCH')
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     source_columns = 'revision,connection_kind,current_credential_revision,state'
     original_id = 'fe776904-5ed8-485d-8623-f53909b4d9fc'
     backup = sqlite3.connect((ROOT / 'artifacts/direct-load-repair-20261022/pre-install-backup.db').as_uri() + '?mode=ro', uri=True)
@@ -55,7 +55,7 @@ def main():
     agent = db.execute('SELECT status,last_heartbeat_at,capacity_used FROM agents ORDER BY last_heartbeat_at DESC LIMIT 1').fetchone()
     cleanup = load('fixture-cleanup.json')
     result = {'scope':'SCOPED_MYSQL_OBSERVER_API_E2E', 'runId':state['runId'], 'apiRecords':len(state['records']), 'apiPassed':state.get('apiPassed'), 'realTasks':len(target), 'targetResults':target, 'untouchedTablesUnchanged':untouched, 'allTablesPreserved':set(before['tables']) == set(after['tables']), 'originalSharedSourceUnchanged':original_unchanged, 'newTestSourceArchived':source is not None and source[0] == 'ARCHIVED', 'unsubmittedDraftsRemaining':remaining, 'nonTerminalExecutions':active, 'fixtureDatabaseAbsent':cleanup.get('databaseAbsent') is True, 'fixtureInputAbsent':cleanup.get('inputAbsent') is True, 'latestAgent':{'status':agent[0], 'lastHeartbeat':agent[1], 'capacityUsed':agent[2]}, 'privateLogIsolationRequired':private_logs, 'uncontrolledRuntimeFiles':after.get('uncontrolledRuntimeFiles')}
-    for name, relative in [('controlPlane','var/dev/control-plane/control-plane.exe'),('agent','var/dev/agent/agent.exe')]:
+    for name, relative in [('controlPlane','var/dev/ldp_server/ldp_server.exe'),('agent','var/dev/ldp_agent/ldp_agent.exe')]:
         result[name+'SHA256'] = hashlib.sha256((ROOT/relative).read_bytes()).hexdigest()
     result['passed'] = bool(target) and state.get('apiPassed') is True and all(value['passed'] for value in target.values()) and untouched and result['allTablesPreserved'] and original_unchanged and result['newTestSourceArchived'] and remaining == 0 and active == 0 and result['fixtureDatabaseAbsent'] and result['fixtureInputAbsent'] and (not private_logs or after.get('uncontrolledRuntimeFiles') == [])
     (WORK/'independent-verification.json').write_text(json.dumps(result,ensure_ascii=True,indent=2)+'\n',encoding='utf-8')

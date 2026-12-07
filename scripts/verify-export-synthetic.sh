@@ -13,6 +13,6 @@ go test -count=1 \
   ./internal/agentwire \
   ./internal/controlplane \
   ./internal/integration \
-  ./internal/localmvp
+  ./internal/deployment
 
 printf '%s\n' 'S0/S1 Export 合成验证通过：未使用真实网络、凭据、用户数据库或 OBDUMPER。'

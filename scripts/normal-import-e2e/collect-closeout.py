@@ -29,7 +29,7 @@ def main():
     prior = {row['path']: row['sha256'] for row in before['binaries']}
     assert all(prior[row['path']] != row['sha256'] for row in after['binaries'])
     task_ids = {row['taskId'] for source in [initial, final, old, repair] for row in source['records'] if row.get('taskId')}
-    db = sqlite3.connect((ROOT/'var/dev/control-plane/data/local-mvp.db').as_uri()+'?mode=ro',uri=True)
+    db = sqlite3.connect((ROOT/'var/dev/ldp_server/data/local-mvp.db').as_uri()+'?mode=ro',uri=True)
     try:
         identities = set()
         for task in task_ids:

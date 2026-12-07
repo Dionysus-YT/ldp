@@ -108,14 +108,17 @@ type ExecutionEvent struct {
 
 // 执行事件中的错误码是跨 Agent/控制面的固定枚举，不允许承载原始错误文本。
 const (
-	ExecutionErrorStartRejected      = "START_REJECTED"
-	ExecutionErrorProcessExitNonZero = "PROCESS_EXIT_NONZERO"
-	ExecutionErrorProcessWaitFailed  = "PROCESS_WAIT_FAILED"
-	ExecutionErrorToolFailed         = "TOOL_FAILED"
-	ExecutionErrorResultVerification = "RESULT_VERIFICATION_FAILED"
-	ExecutionErrorCancelledByRequest = "CANCELLED_BY_REQUEST"
-	ExecutionErrorCancelTimeout      = "CANCEL_TIMEOUT"
-	ExecutionErrorCancelFailed       = "CANCEL_FAILED"
+	ExecutionErrorStartRejected       = "START_REJECTED"
+	ExecutionErrorProcessExitNonZero  = "PROCESS_EXIT_NONZERO"
+	ExecutionErrorProcessWaitFailed   = "PROCESS_WAIT_FAILED"
+	ExecutionErrorToolFailed          = "TOOL_FAILED"
+	ExecutionErrorResultVerification  = "RESULT_VERIFICATION_FAILED"
+	ExecutionErrorEvidenceUnavailable = "EXECUTION_EVIDENCE_UNAVAILABLE"
+	ExecutionErrorCancelledByRequest  = "CANCELLED_BY_REQUEST"
+	ExecutionErrorCancelTimeout       = "CANCEL_TIMEOUT"
+	ExecutionErrorCancelFailed        = "CANCEL_FAILED"
+	// 普通导入结果信封保留该类型已公布的短错误码，工具终态使用通用执行枚举。
+	NormalImportResultEvidenceUnavailable = "EVIDENCE_UNAVAILABLE"
 )
 
 // ArgvDigest 只对固定信封中的非秘密 argv 做稳定摘要，供 Agent 与控制面核对
@@ -326,9 +329,9 @@ func (s *StateStore) ClaimNextExecution(ctx context.Context, input ExecutionClai
 		return ExecutionGrant{}, false, ErrIdentityUnavailable
 	}
 	defer state.destroy()
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ExecutionGrant{}, false, ErrIdentityUnavailable
+		return ExecutionGrant{}, false, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -351,10 +354,10 @@ func (s *StateStore) AcknowledgeExecutionLease(ctx context.Context, input Execut
 		}
 		defer credential.Zero(response)
 		if status != http.StatusOK {
-			return executionHTTPError(status)
+			return executionHTTPError(status, response)
 		}
 		if _, err := decodeResponseEnvelope(response, "EXECUTION_LEASE_ACKNOWLEDGED"); err != nil {
-			return ErrProtocolRejected
+			return err
 		}
 		return nil
 	})
@@ -374,11 +377,11 @@ func (s *StateStore) RenewExecutionLease(ctx context.Context, input ExecutionLea
 		}
 		defer credential.Zero(response)
 		if status != http.StatusOK {
-			return executionHTTPError(status)
+			return executionHTTPError(status, response)
 		}
 		envelope, err := decodeResponseEnvelope(response, "EXECUTION_LEASE_RENEWED")
 		if err != nil {
-			return ErrProtocolRejected
+			return err
 		}
 		var payload executionLeaseRenewedPayload
 		if decodeStrictJSON(envelope.Payload, &payload) != nil || payload.RealExecutionEnabled == nil || !*payload.RealExecutionEnabled || payload.ExecutionID != input.ExecutionID || payload.LeaseID != input.LeaseID || payload.LeaseEpoch != input.LeaseEpoch || payload.EnvelopeDigest != input.EnvelopeDigest {
@@ -407,11 +410,11 @@ func (s *StateStore) PollExecutionControl(ctx context.Context, input ExecutionCo
 		}
 		defer credential.Zero(response)
 		if status != http.StatusOK {
-			return executionHTTPError(status)
+			return executionHTTPError(status, response)
 		}
 		envelope, err := decodeResponseEnvelope(response, "EXECUTION_CONTROL")
 		if err != nil {
-			return ErrProtocolRejected
+			return err
 		}
 		var payload executionControlPayload
 		if decodeStrictJSON(envelope.Payload, &payload) != nil || payload.RealExecutionEnabled == nil || !*payload.RealExecutionEnabled || payload.ExecutionID != input.ExecutionID || payload.LeaseID != input.LeaseID || payload.LeaseEpoch != input.LeaseEpoch || payload.EnvelopeDigest != input.EnvelopeDigest {
@@ -446,9 +449,9 @@ func (s *StateStore) ResolveExecutionDatabaseConnection(ctx context.Context, inp
 		return DatabaseConnectionSlot{}, ErrIdentityUnavailable
 	}
 	defer state.destroy()
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return DatabaseConnectionSlot{}, ErrIdentityUnavailable
+		return DatabaseConnectionSlot{}, err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -467,11 +470,11 @@ func (s *StateStore) ResolveExecutionDatabaseConnection(ctx context.Context, inp
 	}
 	defer credential.Zero(response)
 	if status != http.StatusOK {
-		return DatabaseConnectionSlot{}, executionHTTPError(status)
+		return DatabaseConnectionSlot{}, executionHTTPError(status, response)
 	}
 	envelope, err := decodeResponseEnvelope(response, "EXECUTION_SECRET_SLOTS_RESOLVED")
 	if err != nil {
-		return DatabaseConnectionSlot{}, ErrProtocolRejected
+		return DatabaseConnectionSlot{}, err
 	}
 	var payload executionSecretPayload
 	if decodeStrictJSON(envelope.Payload, &payload) != nil || payload.RealExecutionEnabled == nil || !*payload.RealExecutionEnabled || payload.AgentRequestID != requestID || payload.ExecutionID != input.ExecutionID || payload.LeaseID != input.LeaseID || payload.LeaseEpoch != input.LeaseEpoch || payload.EnvelopeDigest != input.EnvelopeDigest {
@@ -506,9 +509,9 @@ func (s *StateStore) AppendExecutionEvent(ctx context.Context, input ExecutionEv
 		return ErrIdentityUnavailable
 	}
 	defer state.destroy()
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -522,16 +525,17 @@ func (s *StateStore) AppendExecutionEvent(ctx context.Context, input ExecutionEv
 		return ErrProtocolRejected
 	}
 	defer credential.Zero(body)
-	response, status, err := client.postWithRetry(ctx, "/agent/v1/executions/"+input.ExecutionID+":events:append", body, state.MachineCredential)
+	response, status, err := client.postObserved(ctx, "/agent/v1/executions/"+input.ExecutionID+":events:append",
+		"/agent/v1/executions/{executionId}:events:append", requestID, &state, body)
 	if err != nil {
 		return err
 	}
 	defer credential.Zero(response)
 	if status != http.StatusOK {
-		return executionHTTPError(status)
+		return executionHTTPError(status, response)
 	}
 	if _, err := decodeResponseEnvelope(response, "EXECUTION_EVENT_ACCEPTED"); err != nil {
-		return ErrProtocolRejected
+		return err
 	}
 	return nil
 }
@@ -553,9 +557,9 @@ func (s *StateStore) AppendExecutionLog(ctx context.Context, input ExecutionLogB
 		return ErrIdentityUnavailable
 	}
 	defer state.destroy()
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -568,21 +572,22 @@ func (s *StateStore) AppendExecutionLog(ctx context.Context, input ExecutionLogB
 		return ErrProtocolRejected
 	}
 	defer credential.Zero(body)
-	response, status, err := client.postWithRetry(ctx, "/agent/v1/executions/"+input.ExecutionID+":logs:append", body, state.MachineCredential)
+	response, status, err := client.postObserved(ctx, "/agent/v1/executions/"+input.ExecutionID+":logs:append",
+		"/agent/v1/executions/{executionId}:logs:append", requestID, &state, body)
 	if err != nil {
 		return err
 	}
 	defer credential.Zero(response)
 	if status != http.StatusOK {
-		return executionHTTPError(status)
+		return executionHTTPError(status, response)
 	}
 	envelope, err := decodeResponseEnvelope(response, "EXECUTION_LOG_ACCEPTED")
 	if err != nil {
-		return ErrProtocolRejected
+		return err
 	}
 	var confirmation executionLogAcceptedPayload
 	if decodeStrictJSON(envelope.Payload, &confirmation) != nil || !validExecutionLogConfirmation(confirmation, sealed) {
-		return ErrProtocolRejected
+		return OperationFailure(ErrProtocolRejected, "LOG_BATCH_CONFIRMATION_MISMATCH", "控制面回执未确认相同的日志批次位置和摘要，本地批次保留", nil)
 	}
 	return nil
 }
@@ -605,9 +610,9 @@ func (s *StateStore) AppendExecutionLogGap(ctx context.Context, input ExecutionL
 		return ErrIdentityUnavailable
 	}
 	defer state.destroy()
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -620,21 +625,22 @@ func (s *StateStore) AppendExecutionLogGap(ctx context.Context, input ExecutionL
 		return ErrProtocolRejected
 	}
 	defer credential.Zero(body)
-	response, status, err := client.postWithRetry(ctx, "/agent/v1/executions/"+input.ExecutionID+":logs:gap", body, state.MachineCredential)
+	response, status, err := client.postObserved(ctx, "/agent/v1/executions/"+input.ExecutionID+":logs:gap",
+		"/agent/v1/executions/{executionId}:logs:gap", requestID, &state, body)
 	if err != nil {
 		return err
 	}
 	defer credential.Zero(response)
 	if status != http.StatusOK {
-		return executionHTTPError(status)
+		return executionHTTPError(status, response)
 	}
 	envelope, err := decodeResponseEnvelope(response, "EXECUTION_LOG_GAP_ACCEPTED")
 	if err != nil {
-		return ErrProtocolRejected
+		return err
 	}
 	var confirmation executionLogGapAcceptedPayload
 	if decodeStrictJSON(envelope.Payload, &confirmation) != nil || !validExecutionLogGapConfirmation(confirmation, input.Gap, gapDigest) {
-		return ErrProtocolRejected
+		return OperationFailure(ErrProtocolRejected, "LOG_GAP_CONFIRMATION_MISMATCH", "控制面回执未确认相同的日志缺口范围和摘要，本地缺口保留", nil)
 	}
 	return nil
 }
@@ -651,9 +657,9 @@ func (s *StateStore) withExecutionState(ctx context.Context, bootID, executionID
 		return ErrIdentityUnavailable
 	}
 	defer state.destroy()
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {
@@ -680,7 +686,7 @@ func (c *httpsClient) claimNextExecution(ctx context.Context, state *identitySta
 		return ExecutionGrant{}, false, ErrProtocolRejected
 	}
 	defer credential.Zero(body)
-	response, status, err := c.postWithRetry(ctx, "/agent/v1/executions:claim-next", body, state.MachineCredential)
+	response, status, err := c.postObserved(ctx, "/agent/v1/executions:claim-next", "/agent/v1/executions:claim-next", requestID, state, body)
 	if err != nil {
 		return ExecutionGrant{}, false, err
 	}
@@ -692,11 +698,11 @@ func (c *httpsClient) claimNextExecution(ctx context.Context, state *identitySta
 		return ExecutionGrant{}, false, nil
 	}
 	if status != http.StatusOK {
-		return ExecutionGrant{}, false, executionHTTPError(status)
+		return ExecutionGrant{}, false, executionHTTPError(status, response)
 	}
 	envelope, err := decodeResponseEnvelope(response, "EXECUTION_CLAIMED")
 	if err != nil {
-		return ExecutionGrant{}, false, ErrProtocolRejected
+		return ExecutionGrant{}, false, err
 	}
 	var payload executionClaimPayload
 	if decodeStrictJSON(envelope.Payload, &payload) != nil || payload.RealExecutionEnabled == nil || !*payload.RealExecutionEnabled {
@@ -802,12 +808,9 @@ func validExecutionLogGapConfirmation(confirmation executionLogGapAcceptedPayloa
 		confirmation.GapDigest == gapDigest
 }
 
-func executionHTTPError(status int) error {
+func executionHTTPError(status int, content []byte) error {
 	if status >= 500 {
-		return ErrControlPlaneUnavailable
+		return controlPlaneResponseFailure(status, content)
 	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return ErrAgentAuthenticationDenied
-	}
-	return ErrProtocolRejected
+	return rejectedHTTPResponse(status, content)
 }

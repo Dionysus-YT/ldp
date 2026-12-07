@@ -7,16 +7,21 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"ob-data-orch/internal/credential"
 	"ob-data-orch/internal/nodefacts"
+	"ob-data-orch/internal/servertrust"
+	"ob-data-orch/internal/servicelog"
 )
 
 const (
@@ -26,6 +31,7 @@ const (
 
 type httpsClient struct {
 	baseURL    *url.URL
+	rootCAs    *x509.CertPool
 	httpClient *http.Client
 }
 
@@ -131,17 +137,31 @@ type executionNodeEnvironmentCheckCompletion struct {
 	Code          string                       `json:"code"`
 }
 
-// newHTTPSClient 构造仅允许 HTTPS 的控制面客户端。
-// 显式设置 ServerName、根证书池和禁止重定向，确保机器凭据不会因错误端点或 TLS 降级泄露。
-func newHTTPSClient(endpoint, caFile string) (*httpsClient, error) {
-	baseURL, err := parseHTTPSURL(endpoint)
-	if err != nil {
-		return nil, ErrIdentityUnavailable
+// protocolClient 仅缓存连接池。每次请求重读公开信任材料，机器凭据仍由调用方短时持有。
+func (s *StateStore) protocolClient(state *identityState) (*httpsClient, error) {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	baseURL, err := parseHTTPSURL(state.ControlPlaneURL)
+	var rootCAs *x509.CertPool
+	if err == nil {
+		rootCAs, err = loadRootCAs(state.CAFile)
 	}
-	rootCAs, err := loadRootCAs(caFile)
-	if err != nil {
-		return nil, ErrIdentityUnavailable
+	if err == nil && s.client != nil && s.client.baseURL.String() == baseURL.String() && s.client.rootCAs.Equal(rootCAs) {
+		return s.client, nil
 	}
+	if s.client != nil {
+		s.client.httpClient.CloseIdleConnections()
+		s.client = nil
+	}
+	if err != nil {
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_HTTPS_CONFIGURATION_INVALID", "无法建立控制面 HTTPS 客户端", err)
+	}
+	s.client = newHTTPSClient(baseURL, rootCAs)
+	return s.client, nil
+}
+
+// newHTTPSClient 显式设置 ServerName、根证书池和禁止重定向，避免向其他端点泄露机器凭据。
+func newHTTPSClient(baseURL *url.URL, rootCAs *x509.CertPool) *httpsClient {
 	transport := &http.Transport{
 		Proxy:                 nil,
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -155,6 +175,7 @@ func newHTTPSClient(endpoint, caFile string) (*httpsClient, error) {
 	}
 	return &httpsClient{
 		baseURL: baseURL,
+		rootCAs: rootCAs,
 		httpClient: &http.Client{
 			Transport: transport,
 			Timeout:   protocolRequestTimeout,
@@ -162,7 +183,7 @@ func newHTTPSClient(endpoint, caFile string) (*httpsClient, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-	}, nil
+	}
 }
 
 func (c *httpsClient) exchangeEnrollment(ctx context.Context, state *identityState) (RuntimeConfiguration, error) {
@@ -191,11 +212,11 @@ func (c *httpsClient) exchangeEnrollment(ctx context.Context, state *identitySta
 		if status >= http.StatusInternalServerError {
 			return RuntimeConfiguration{}, ErrControlPlaneUnavailable
 		}
-		return RuntimeConfiguration{}, ErrEnrollmentRejected
+		return RuntimeConfiguration{}, httpResponseFailure(ErrEnrollmentRejected, status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "ENROLLED")
 	if err != nil {
-		return RuntimeConfiguration{}, ErrProtocolRejected
+		return RuntimeConfiguration{}, err
 	}
 	var payload enrollmentPayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.AgentID != state.AgentID || payload.NodeID != state.NodeID || payload.ProtocolVersion != Version || payload.Replayed == nil || payload.RealExecutionEnabled == nil || *payload.RealExecutionEnabled {
@@ -234,7 +255,7 @@ func (c *httpsClient) sendHeartbeat(ctx context.Context, state *identityState, r
 		return HeartbeatResult{}, ErrProtocolRejected
 	}
 	defer credential.Zero(requestBody)
-	responseBody, status, err := c.postWithRetry(ctx, "/agent/v1/heartbeats", requestBody, state.MachineCredential)
+	responseBody, status, err := c.postObserved(ctx, "/agent/v1/heartbeats", "/agent/v1/heartbeats", requestID, state, requestBody)
 	if err != nil {
 		return HeartbeatResult{}, err
 	}
@@ -243,16 +264,12 @@ func (c *httpsClient) sendHeartbeat(ctx context.Context, state *identityState, r
 		if status >= http.StatusInternalServerError {
 			return HeartbeatResult{}, ErrControlPlaneUnavailable
 		}
-		if status == http.StatusUnauthorized || status == http.StatusForbidden {
-			return HeartbeatResult{}, ErrAgentAuthenticationDenied
-		}
 		// 旧控制面可因不认识新心跳字段而返回 400，不能据此认定机器身份失效。
-		// 仅保留安全的操作名与 HTTP 状态，不传播响应正文或凭据。
-		return HeartbeatResult{}, fmt.Errorf("%w: 心跳 HTTP %d，请检查控制面与 Agent 的协议是否匹配", ErrProtocolRejected, status)
+		return HeartbeatResult{}, rejectedHTTPResponse(status, responseBody)
 	}
 	envelope, err := decodeResponseEnvelope(responseBody, "ACCEPTED")
 	if err != nil {
-		return HeartbeatResult{}, ErrProtocolRejected
+		return HeartbeatResult{}, err
 	}
 	var payload heartbeatResponsePayload
 	if err := decodeStrictJSON(envelope.Payload, &payload); err != nil || payload.FactsRevision < 1 || payload.EnvironmentStatus != "NOT_CHECKED" || !validOptionalEnvironmentCheckID(payload.EnvironmentCheckID) || payload.RealExecutionEnabled == nil || *payload.RealExecutionEnabled {
@@ -307,14 +324,10 @@ func (c *httpsClient) completeExecutionNodeEnvironmentCheck(ctx context.Context,
 		if httpStatus >= http.StatusInternalServerError {
 			return ErrControlPlaneUnavailable
 		}
-		if httpStatus == http.StatusUnauthorized || httpStatus == http.StatusForbidden {
-			return ErrAgentAuthenticationDenied
-		}
-		// HTTP 状态本身是安全协议诊断，不包含控制面错误正文、路径、秘密或本机信息。
-		return fmt.Errorf("%w: HTTP %d", ErrProtocolRejected, httpStatus)
+		return rejectedHTTPResponse(httpStatus, responseBody)
 	}
 	if _, err := decodeResponseEnvelope(responseBody, "ENVIRONMENT_CHECK_COMPLETED"); err != nil {
-		return ErrProtocolRejected
+		return err
 	}
 	return nil
 }
@@ -330,6 +343,25 @@ func validOptionalEnvironmentCheckID(value string) bool {
 func validEnvironmentCheckResult(status, code string) bool {
 	return (status == "PASSED" && code == "TOOL_RUNTIME_READY") ||
 		(status == "FAILED" && (code == "TOOL_RUNTIME_INVALID" || code == "TOOL_RUNTIME_UNAVAILABLE"))
+}
+
+func (c *httpsClient) postObserved(ctx context.Context, endpoint, route, requestID string, state *identityState, body []byte) ([]byte, int, error) {
+	started := time.Now()
+	response, status, err := c.postWithRetry(ctx, endpoint, body, state.MachineCredential)
+	fields := []slog.Attr{slog.String("agent_request_id", requestID), slog.String("agent_id", state.AgentID), slog.String("node_id", state.NodeID),
+		slog.String("method", http.MethodPost), slog.String("route", route), slog.Int64("duration_ms", time.Since(started).Milliseconds())}
+	if err != nil {
+		reason := DescribeFailure(err)
+		servicelog.Event(ctx, slog.LevelDebug, "protocol", "agent.exchange_unconfirmed", "机器协议 HTTP 交换未完成，"+reason.Message,
+			append(fields, reason.Fields()...)...)
+	} else if status >= http.StatusBadRequest {
+		reason := DescribeFailure(rejectedHTTPResponse(status, response))
+		servicelog.Event(ctx, slog.LevelDebug, "protocol", "agent.exchange_rejected", reason.Message, append(fields, reason.Fields()...)...)
+	} else {
+		servicelog.Event(ctx, slog.LevelDebug, "protocol", "agent.exchange_completed", "已收到控制面 HTTP 响应",
+			append(fields, slog.Int("status_code", status))...)
+	}
+	return response, status, err
 }
 
 func (c *httpsClient) postWithRetry(ctx context.Context, endpoint string, body, credentialValue []byte) ([]byte, int, error) {
@@ -353,9 +385,10 @@ func (c *httpsClient) postWithRetry(ctx context.Context, endpoint string, body, 
 
 func (c *httpsClient) postOnce(ctx context.Context, endpoint string, body, credentialValue []byte) ([]byte, int, bool, error) {
 	requestURL := c.requestURL(endpoint)
-	if requestURL == nil {
+	if ctx == nil || requestURL == nil {
 		return nil, 0, false, ErrIdentityUnavailable
 	}
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: closeExpiredConnection})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, false, ErrIdentityUnavailable
@@ -368,18 +401,58 @@ func (c *httpsClient) postOnce(ctx context.Context, endpoint string, body, crede
 	}
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return nil, 0, true, ErrControlPlaneUnavailable
+		return nil, 0, true, classifyControlPlaneIO(err)
 	}
 	defer response.Body.Close()
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, maximumProtocolResponseBytes+1))
-	if err != nil || len(responseBody) > maximumProtocolResponseBytes {
+	if err != nil {
 		credential.Zero(responseBody)
-		return nil, 0, response.StatusCode >= http.StatusInternalServerError, ErrControlPlaneUnavailable
+		diagnostic := OperationDiagnostic("CONTROL_PLANE_RESPONSE_READ_FAILED", "未能完整读取控制面的响应", err)
+		diagnostic.StatusCode = response.StatusCode
+		return nil, 0, response.StatusCode >= http.StatusInternalServerError, diagnosticError{original: ErrControlPlaneUnavailable, diagnostic: diagnostic}
+	}
+	if len(responseBody) > maximumProtocolResponseBytes {
+		credential.Zero(responseBody)
+		failure := diagnosticError{original: ErrControlPlaneUnavailable, diagnostic: Diagnostic{
+			Cause:      servicelog.Cause{Code: "CONTROL_PLANE_RESPONSE_TOO_LARGE", Message: "控制面响应超过 1 MiB 协议上限，已拒绝处理"},
+			StatusCode: response.StatusCode,
+		}}
+		return nil, 0, response.StatusCode >= http.StatusInternalServerError, failure
 	}
 	if response.StatusCode >= http.StatusInternalServerError {
-		return responseBody, response.StatusCode, true, ErrControlPlaneUnavailable
+		return responseBody, response.StatusCode, true, controlPlaneResponseFailure(response.StatusCode, responseBody)
 	}
 	return responseBody, response.StatusCode, false, nil
+}
+
+func classifyControlPlaneIO(err error) error {
+	cause := servicelog.NetworkCause(err)
+	switch cause.Code {
+	case "OPERATION_TIMEOUT":
+		return ErrControlPlaneTimeout
+	case "":
+		return OperationFailure(ErrControlPlaneUnavailable, "CONTROL_PLANE_HTTPS_EXCHANGE_FAILED", "控制面 HTTPS 交换未取得响应", err)
+	default:
+		return diagnosticError{original: ErrControlPlaneUnavailable, diagnostic: Diagnostic{Cause: cause.WithSystemError(err)}}
+	}
+}
+
+func closeExpiredConnection(info httptrace.GotConnInfo) {
+	if !info.Reused {
+		return
+	}
+	// TLS 只在握手时校验证书有效期。长连接上的证书链过期后关闭连接，由原有重试路径重新握手。
+	if conn, ok := info.Conn.(*tls.Conn); ok {
+		now := time.Now()
+		for _, chain := range conn.ConnectionState().VerifiedChains {
+			if !slices.ContainsFunc(chain, func(cert *x509.Certificate) bool {
+				return now.Before(cert.NotBefore) || now.After(cert.NotAfter)
+			}) {
+				return
+			}
+		}
+	}
+	_ = info.Conn.Close()
 }
 
 func (c *httpsClient) requestURL(endpoint string) *url.URL {
@@ -412,27 +485,55 @@ func loadRootCAs(caFile string) (*x509.CertPool, error) {
 		return nil, nil
 	}
 	if !validOptionalAbsolutePath(caFile) {
-		return nil, errors.New("invalid CA file path")
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_CA_PATH_INVALID", "控制面 CA 文件须使用有效的绝对路径", nil)
+	}
+	pool := x509.NewCertPool()
+	if filepath.Base(caFile) == servertrust.FileName {
+		legacyPath := filepath.Join(filepath.Dir(caFile), servertrust.LegacyFileName)
+		if _, err := os.Lstat(legacyPath); err == nil {
+			current, _, err := servertrust.Read(caFile)
+			if err != nil {
+				return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_CA_INVALID", "当前控制面 CA 文件未通过读取或证书校验", err)
+			}
+			legacy, _, err := servertrust.Read(legacyPath)
+			if err != nil {
+				return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_LEGACY_CA_INVALID", "旧控制面 CA 文件未通过读取或证书校验", err)
+			}
+			// 只将同目录、同公钥并已验证的证书对象加入信任池，允许先升级 Agent。
+			if servertrust.SameAuthority(legacy, current) != nil {
+				return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_CA_AUTHORITY_MISMATCH", "新旧控制面 CA 的公钥或信任身份不匹配", nil)
+			}
+			pool.AddCert(current)
+			pool.AddCert(legacy)
+			return pool, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_LEGACY_CA_STAT_FAILED", "无法核验旧控制面 CA 文件", err)
+		}
 	}
 	content, err := os.ReadFile(caFile)
 	if err != nil {
-		return nil, errors.New("read CA file failed")
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_CA_READ_FAILED", "无法读取控制面 CA 文件", err)
 	}
 	defer credential.Zero(content)
-	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(content) {
-		return nil, errors.New("CA file is invalid")
+		return nil, OperationFailure(ErrIdentityUnavailable, "AGENT_CA_FORMAT_INVALID", "控制面 CA 文件不含有效证书", nil)
 	}
 	return pool, nil
 }
 
 func decodeResponseEnvelope(content []byte, expectedStatus string) (responseEnvelope, error) {
 	var envelope responseEnvelope
-	if err := decodeStrictJSON(content, &envelope); err != nil || !validOpaqueValue(envelope.RequestID, 256) || envelope.Status != expectedStatus || len(envelope.Payload) == 0 {
-		return responseEnvelope{}, errors.New("response envelope is invalid")
+	if err := decodeStrictJSON(content, &envelope); err != nil {
+		return responseEnvelope{}, OperationFailure(ErrProtocolRejected, "AGENT_RESPONSE_JSON_INVALID", "控制面响应不是符合机器协议的单个 JSON 对象", nil)
+	}
+	if !validOpaqueValue(envelope.RequestID, 256) || len(envelope.Payload) == 0 {
+		return responseEnvelope{}, OperationFailure(ErrProtocolRejected, "AGENT_RESPONSE_ENVELOPE_INVALID", "控制面响应缺少有效请求标识或载荷", nil)
+	}
+	if envelope.Status != expectedStatus {
+		return responseEnvelope{}, OperationFailure(ErrProtocolRejected, "AGENT_RESPONSE_STATUS_MISMATCH", "控制面回执的协议状态与本次操作不匹配", nil)
 	}
 	if _, err := time.Parse(time.RFC3339Nano, envelope.ServerTime); err != nil {
-		return responseEnvelope{}, errors.New("response server time is invalid")
+		return responseEnvelope{}, OperationFailure(ErrProtocolRejected, "AGENT_RESPONSE_TIME_INVALID", "控制面回执中的服务端时间无效", nil)
 	}
 	return envelope, nil
 }

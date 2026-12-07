@@ -18,7 +18,7 @@ Java 夹具使用 Java 8 `javac -encoding UTF-8 -source 8 -target 8` 编译至�
 
 ## MySQL 既有矩阵
 
-范围为用户授权的非生产 `test-mysql` / ODP / MySQL 数据源、Windows AMD64 节点及本地输出。矩阵覆盖普通 V1 的 CSV、CUT、SQL；POS、PARQUET、ORC、AVRO 只验证普通向导门控，不启动这些历史格式。对象存储不在本轮授权范围内。
+范围为用户授权的非生产 `test-mysql` / ODP / MySQL 数据源、Windows x86_64 节点及本地输出。矩阵覆盖普通 V1 的 CSV、CUT、SQL；POS、PARQUET、ORC、AVRO 只验证普通向导门控，不启动这些历史格式。对象存储不在本轮授权范围内。
 
 `cases.mjs` 是 172 项用例输入与预期的唯一目录，`browser-batch.mjs` 通过真实控制面完成草稿、唯一命令生成器、七项预检查、提交、Agent 领取和终态。`collect-browser.mjs` 独立核对本机文件、清单及内容，`browser-lifecycle.mjs` 覆盖幂等、失效、过期、取消、派生、模板、日志及权限。五步界面、视口和键盘通过 CUA 实际操作。缺少外部条件必须记录 BLOCKED/PARTIAL，不能算 PASS；不拦截应用 API 或使用假 Agent。
 

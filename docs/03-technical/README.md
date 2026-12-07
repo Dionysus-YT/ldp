@@ -37,6 +37,8 @@
 
 | 要核对的证据 | 记录 |
 |---|---|
+| CA 文件/主题、两端信任路径、旧根兼容及目录 AAD 迁移 | [CA 同步记录](evidence/ca-naming-2026-11-05.md)，候选 rc.5，系统信任以最终安装回执为准 |
+| WSL Linux x86_64 原生 Java/官方工具、33 项 API、18 个真实任务、安装升级与同身份重启 | [WSL 真实工具验收](evidence/wsl-real-acceptance-2026-11-05.md)，候选 rc.4；不外推麒麟/aarch64 或正式生产验收 |
 | 首页四指标、唯一趋势、节点/任务/异常与权限、迟到隔离、响应式 | [首页本地与合成验收](evidence/home-overview-2026-10-23.md) |
 | 工具版本、包摘要与帮助参数 | [4.3.5 工具包基线](evidence/tool-package-baseline.md) |
 | 单机直连登记、租户映射、真实 API 导入与日志隔离 | [单机修复验收](evidence/direct-load-standalone-repair-2026-10-22.md)，仅已实证的 Windows/MySQL/4.4.2.3 组合 |

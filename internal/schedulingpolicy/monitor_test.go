@@ -1,15 +1,36 @@
 package schedulingpolicy
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
+
+	"ob-data-orch/internal/servicelog"
 )
 
 type monitorFixture func(context.Context, time.Time, time.Duration) (int, error)
 
 func (f monitorFixture) ReconcileSchedulingTimeouts(ctx context.Context, now time.Time, baseline time.Duration) (int, error) {
 	return f(ctx, now, baseline)
+}
+
+func Test调度后台保留事务失败原因且等待重试(t *testing.T) {
+	var output bytes.Buffer
+	ctx := servicelog.Context(context.Background(), servicelog.New(&output, "ldp_server", slog.LevelInfo))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	reconciler := monitorFixture(func(context.Context, time.Time, time.Duration) (int, error) {
+		return 0, servicelog.WithCause(errors.New("synthetic-private-sql"), "SQLITE_LOCKED", "SQLite 被其他连接或事务锁定")
+	})
+	RunMonitor(ctx, reconciler, 2*time.Minute, func(error) { cancel() })
+	if line := output.String(); !strings.Contains(line, "SQLite 被其他连接或事务锁定") ||
+		!strings.Contains(line, "error_code=SQLITE_LOCKED retryable=true") || strings.Contains(line, "synthetic-") {
+		t.Fatalf("调度核对诊断错误\n%s", line)
+	}
 }
 
 func Test核对监视器有界上下文且取消后退出(t *testing.T) {

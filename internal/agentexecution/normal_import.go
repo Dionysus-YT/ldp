@@ -16,6 +16,7 @@ import (
 	"ob-data-orch/internal/inputpath"
 	"ob-data-orch/internal/logstream"
 	"ob-data-orch/internal/outputpath"
+	"ob-data-orch/internal/servicelog"
 )
 
 // normalImportPaths 复核原样输入与冻结清单；导入目录绝不按导出结果目录枚举或转写。
@@ -145,15 +146,18 @@ var normalImportFinishedPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\
 var normalImportExitPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{3})? \[INFO\] System exit 0\s*$`)
 
 type normalImportTerminal struct {
-	mu                           sync.Mutex
-	schema, data, exited, failed bool
+	mu                   sync.Mutex
+	schema, data, exited bool
+	failure              servicelog.Cause
 }
 
 func (t *normalImportTerminal) observe(record logstream.Record) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if record.Kind != logstream.RecordLog {
-		t.failed = true
+		if t.failure.Code == "" {
+			t.failure = servicelog.Cause{Code: "IMPORT_TERMINAL_EVIDENCE_INCOMPLETE", Message: "普通导入终态证据包含缺口或截断记录"}
+		}
 		return
 	}
 	message := record.Message
@@ -169,21 +173,46 @@ func (t *normalImportTerminal) observe(record logstream.Record) {
 	}
 	// 工具容错阈值可能使含失败的任务退出 0；本切片保守拒绝该成功结论。
 	lower := strings.ToLower(message)
-	if strings.Contains(lower, "load failed") || strings.Contains(lower, "load schema failed") || strings.Contains(lower, "exec failure") || strings.Contains(lower, "failed to load") || strings.Contains(lower, "system exit ") && !normalImportExitPattern.MatchString(message) {
-		t.failed = true
+	if t.failure.Code == "" {
+		switch {
+		case strings.Contains(lower, "load schema failed"):
+			t.failure = servicelog.Cause{Code: "IMPORT_SCHEMA_LOAD_FAILED", Message: "OBLOADER 报告结构加载失败"}
+		case strings.Contains(lower, "load failed"), strings.Contains(lower, "exec failure"), strings.Contains(lower, "failed to load"):
+			t.failure = servicelog.Cause{Code: "IMPORT_TOOL_FAILURE_OBSERVED", Message: "OBLOADER 日志含导入失败标记"}
+		case strings.Contains(lower, "system exit ") && !normalImportExitPattern.MatchString(message):
+			t.failure = servicelog.Cause{Code: "IMPORT_TERMINAL_MARKER_INVALID", Message: "OBLOADER 退出标记状态或格式无效"}
+		}
 	}
 }
 
 func (t *normalImportTerminal) verified(config importdomain.Config) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return !t.failed && t.exited && (!config.HasDDL() || t.schema) && (!config.HasData() || t.data)
+	return t.failure.Code == "" && t.exited && (!config.HasDDL() || t.schema) && (!config.HasData() || t.data)
+}
+
+func (t *normalImportTerminal) verificationFailure(config importdomain.Config) servicelog.Cause {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case t.failure.Code != "":
+		return t.failure
+	case !t.exited:
+		return servicelog.Cause{Code: "IMPORT_TERMINAL_MARKER_MISSING", Message: "OBLOADER 成功退出标记缺失"}
+	case config.HasDDL() && !t.schema:
+		return servicelog.Cause{Code: "IMPORT_SCHEMA_COMPLETION_MISSING", Message: "普通导入结构加载完成标记缺失"}
+	default:
+		return servicelog.Cause{Code: "IMPORT_DATA_COMPLETION_MISSING", Message: "普通导入数据加载完成标记缺失"}
+	}
 }
 
 func (w *Worker) finishNormalImport(ctx context.Context, grant agentwire.ExecutionGrant, sequence int64, exitCode int, waitErr error, cancelled, treeObserved bool, terminal *normalImportTerminal, logs *logUploader) (Outcome, bool, error) {
 	outcome := Outcome{TaskID: grant.TaskID, ExecutionID: grant.ExecutionID}
 	complete := logs.finish(ctx)
 	verified := !cancelled && waitErr == nil && exitCode == 0 && complete && terminal.verified(grant.NormalImport.Config)
+	if !verified && !cancelled && waitErr == nil && exitCode == 0 {
+		recordUnverifiedToolEvidence(ctx, logs, complete, terminal.verificationFailure(grant.NormalImport.Config))
+	}
 	state, result, code := "FAILED", "FAILED", agentwire.ExecutionErrorToolFailed
 	if verified {
 		state, result = "SUCCEEDED", "VERIFIED"
@@ -195,7 +224,7 @@ func (w *Worker) finishNormalImport(ctx context.Context, grant agentwire.Executi
 	} else if exitCode != 0 {
 		code = agentwire.ExecutionErrorProcessExitNonZero
 	} else if !complete {
-		code = "EVIDENCE_UNAVAILABLE"
+		code = agentwire.ExecutionErrorEvidenceUnavailable
 	}
 	evidence := map[string]any{"terminal": state}
 	if !verified {
@@ -207,7 +236,11 @@ func (w *Worker) finishNormalImport(ctx context.Context, grant agentwire.Executi
 	// 输入数量和字节数不进入导入结果；load.ckpt 继续能力未接入，不能借用 dump.ckpt。
 	facts := map[string]any{"result": result, "normalImport": true, "checkpointPresent": false}
 	if !verified {
-		facts["errorCode"] = code
+		resultCode := code
+		if code == agentwire.ExecutionErrorEvidenceUnavailable {
+			resultCode = agentwire.NormalImportResultEvidenceUnavailable
+		}
+		facts["errorCode"] = resultCode
 	}
 	if err := w.appendEvent(ctx, grant, sequence+1, "RESULT_FACTS_OBSERVED", facts); err != nil {
 		return outcome, true, err

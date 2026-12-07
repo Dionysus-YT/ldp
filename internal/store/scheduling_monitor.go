@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"time"
 
 	"ob-data-orch/internal/identifier"
 	"ob-data-orch/internal/schedulingpolicy"
+	"ob-data-orch/internal/servicelog"
 )
 
 // ReconcileSchedulingTimeouts 只附加待核对并保留原状态、租约和预算；审计失败整批回滚。
@@ -15,14 +17,20 @@ func (s *Store) ReconcileSchedulingTimeouts(ctx context.Context, now time.Time, 
 		return 0, schedulingpolicy.ErrInvalid
 	}
 	count := 0
+	type expired struct{ id, reason string }
+	var items []expired
 	err := s.withWrite(ctx, func(tx *sql.Tx) error {
 		raw, err := readSchedulingTiming(ctx, tx)
 		if err != nil {
-			return err
+			cause := SQLiteCause(err)
+			if cause.Code == "" {
+				cause = servicelog.Diagnose(err, servicelog.Cause{Code: "SCHEDULING_POLICY_READ_FAILED", Message: "调度超时策略读取失败"})
+			}
+			return cause.Wrap(err)
 		}
 		policy, err := schedulingpolicy.ResolveTiming(raw, heartbeatBaseline)
 		if err != nil {
-			return err
+			return servicelog.WithCause(err, "SCHEDULING_TIMEOUT_POLICY_INVALID", "当前调度超时阈值未通过校验，未登记超时标记")
 		}
 		cutoff := utcText(now.Add(-time.Duration(policy.HeartbeatTimeoutSeconds) * time.Second))
 		rows, err := tx.QueryContext(ctx, `SELECT e.execution_id,
@@ -34,8 +42,6 @@ func (s *Store) ReconcileSchedulingTimeouts(ctx context.Context, now time.Time, 
 		if err != nil {
 			return err
 		}
-		type expired struct{ id, reason string }
-		var items []expired
 		for rows.Next() {
 			var item expired
 			if err = rows.Scan(&item.id, &item.reason); err != nil {
@@ -69,6 +75,14 @@ func (s *Store) ReconcileSchedulingTimeouts(ctx context.Context, now time.Time, 
 	})
 	if err != nil {
 		return 0, err
+	}
+	for _, item := range items {
+		message := "执行节点心跳超时，执行待核对"
+		if item.reason == "STARTUP_TIMEOUT" {
+			message = "进程启动确认超时，执行待核对"
+		}
+		servicelog.Event(ctx, slog.LevelWarn, "scheduler", "execution.reconciliation_required", message,
+			slog.String("execution_id", item.id), slog.String("error_code", item.reason), slog.Bool("reconciliation_required", true))
 	}
 	return count, nil
 }

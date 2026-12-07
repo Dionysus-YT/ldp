@@ -8,14 +8,16 @@ import (
 
 	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/logstream"
+	"ob-data-orch/internal/servicelog"
 )
 
 var exportExitPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{3})? \[INFO\] System exit 0\s*$`)
 
 // 导出不能从进程退出码推造工具终态；只接受固定版本、可靠 stdout 的完整成功行。
 type exportTerminal struct {
-	mu             sync.Mutex
-	exited, failed bool
+	mu      sync.Mutex
+	exited  bool
+	failure servicelog.Cause
 }
 
 func (t *exportTerminal) observe(record logstream.Record) {
@@ -23,7 +25,9 @@ func (t *exportTerminal) observe(record logstream.Record) {
 	defer t.mu.Unlock()
 	if record.Kind != logstream.RecordLog || record.IntegrityCode != "" && record.IntegrityCode != "COMPLETE" ||
 		record.ParserVersion != "direct-java-v1" || record.SourceKind != logstream.SourceStdout && record.SourceKind != logstream.SourceStderr {
-		t.failed = true
+		if t.failure.Code == "" {
+			t.failure = servicelog.Cause{Code: "EXPORT_TERMINAL_EVIDENCE_INVALID", Message: "导出终态记录的完整性、来源或解析器版本不符合要求"}
+		}
 		return
 	}
 	matched := exportExitPattern.MatchString(record.Message) && record.SourceKind == logstream.SourceStdout && record.SourceEpoch == 1 && record.SourceSeq > 0
@@ -31,15 +35,29 @@ func (t *exportTerminal) observe(record logstream.Record) {
 		t.exited = true
 	}
 	lower := strings.ToLower(record.Message)
-	if strings.Contains(lower, "[error]") || strings.Contains(lower, "[fatal]") || strings.Contains(lower, "system exit ") && !matched {
-		t.failed = true
+	if t.failure.Code == "" {
+		switch {
+		case strings.Contains(lower, "[error]"), strings.Contains(lower, "[fatal]"):
+			t.failure = servicelog.Cause{Code: "EXPORT_TOOL_ERROR_OBSERVED", Message: "OBDUMPER 日志含错误标记"}
+		case strings.Contains(lower, "system exit ") && !matched:
+			t.failure = servicelog.Cause{Code: "EXPORT_TERMINAL_MARKER_INVALID", Message: "OBDUMPER 退出标记状态、格式或来源无效"}
+		}
 	}
 }
 
 func (t *exportTerminal) verified() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.exited && !t.failed
+	return t.exited && t.failure.Code == ""
+}
+
+func (t *exportTerminal) verificationFailure() servicelog.Cause {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.failure.Code != "" {
+		return t.failure
+	}
+	return servicelog.Cause{Code: "EXPORT_TERMINAL_MARKER_MISSING", Message: "OBDUMPER 成功退出标记缺失"}
 }
 
 // exportFileRequirements 把冻结参数转换为最低结果资格，不把日志、清单或检查点算作数据。
@@ -119,6 +137,9 @@ func (w *Worker) finishExport(ctx context.Context, grant agentwire.ExecutionGran
 	_ = logs.finishBestEffort(ctx)
 	complete := logs.collected()
 	toolOK := !cancelled && waitErr == nil && exitCode == 0 && complete && terminal.verified()
+	if !toolOK && !cancelled && waitErr == nil && exitCode == 0 {
+		recordUnverifiedToolEvidence(ctx, logs, complete, terminal.verificationFailure())
+	}
 	state, code := "FAILED", agentwire.ExecutionErrorToolFailed
 	if toolOK {
 		state = "SUCCEEDED"
@@ -130,7 +151,7 @@ func (w *Worker) finishExport(ctx context.Context, grant agentwire.ExecutionGran
 	} else if exitCode != 0 {
 		code = agentwire.ExecutionErrorProcessExitNonZero
 	} else if !complete {
-		code = "EVIDENCE_UNAVAILABLE"
+		code = agentwire.ExecutionErrorEvidenceUnavailable
 	}
 	terminalEvidence := map[string]any{"terminal": state}
 	if !toolOK {
@@ -141,17 +162,29 @@ func (w *Worker) finishExport(ctx context.Context, grant agentwire.ExecutionGran
 	}
 	var count, bytes uint64
 	var files []outputFileFact
-	outputOK := true
+	var outputErr error
 	requirements := exportRequirements(grant.Argv)
 	if !paths.StorageOutput {
-		count, bytes, files, outputOK = scanOutputFacts(localPath, requirements.observe)
+		count, bytes, files, outputErr = scanOutputFacts(localPath, requirements.observe)
 	}
-	verified := toolOK && outputOK && (paths.StorageOutput || requirements.verified())
+	verified := toolOK && outputErr == nil && (paths.StorageOutput || requirements.verified())
 	result := "FAILED"
 	if verified {
 		result = "VERIFIED"
 	} else if toolOK {
 		code = agentwire.ExecutionErrorResultVerification
+		switch {
+		case outputErr != nil:
+			cause := servicelog.Diagnose(outputErr, servicelog.Cause{Code: "RESULT_FILES_UNREADABLE", Message: "文件清单不完整"})
+			cause.Message = "导出结果文件核验失败，" + cause.Message
+			recordUnverifiedResult(ctx, cause)
+		case requirements.ddl && !requirements.hasDDL:
+			recordUnverifiedResult(ctx, servicelog.Cause{Code: "EXPORT_SCHEMA_FILE_MISSING", Message: "缺少非空 -schema.sql 结构文件"})
+		case requirements.extension != "" && !requirements.hasData:
+			recordUnverifiedResult(ctx, servicelog.Cause{Code: "EXPORT_DATA_FILE_MISSING", Message: "导出结果缺少符合配置格式或压缩方式的数据文件"})
+		default:
+			recordUnverifiedResult(ctx, servicelog.Cause{Code: "EXPORT_RESULT_FORMAT_INVALID", Message: "导出格式无法匹配受支持的结果文件类型"})
+		}
 	}
 	fileEvidence := make([]map[string]any, 0, len(files))
 	for _, file := range files {

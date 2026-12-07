@@ -426,8 +426,8 @@ func (g *Generator) validateRequestIdentity(request Request) []Issue {
 	} else if request.CapabilityVersion == "" {
 		issues = append(issues, Issue{Code: "CAPABILITY_VERSION_MISMATCH", Field: "capabilityVersion"})
 	}
-	// 旁路只开放本地 ODP 和 OBServer，其他历史能力保留原 ODP 约束。
-	if request.ConnectionKind != ConnectionODP && !(g.capabilityVersion == directLoadCapability && request.ConnectionKind == ConnectionObserverDirect) {
+	// 导出、普通导入和旁路命令只接受本地 ODP 与 OBServer 连接。
+	if request.ConnectionKind != ConnectionODP && request.ConnectionKind != ConnectionObserverDirect {
 		issues = append(issues, Issue{Code: "CONNECTION_KIND_NOT_IN_SLICE", Field: "connectionKind"})
 	}
 	if request.DataSourceFactVersion == "" {

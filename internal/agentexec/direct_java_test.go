@@ -33,7 +33,7 @@ func Test直接Java启动输入只接受私有安全配置与已校验Java(t *te
 		t.Fatalf("validateDirectJavaLaunch() 错误 = %v", err)
 	}
 	launch.SecurityConfiguration = filepath.Join(t.TempDir(), "security.properties")
-	if err := validateDirectJavaLaunch(workspace, launch); err != ErrDirectJavaLaunchInvalid {
+	if err := validateDirectJavaLaunch(workspace, launch); !errors.Is(err, ErrDirectJavaLaunchInvalid) {
 		t.Fatalf("外部安全配置错误 = %v", err)
 	}
 }
@@ -52,23 +52,23 @@ func Test直接Java启动拒绝密码参数与环境注入(t *testing.T) {
 		Environment:           []string{"PATH=C:\\Windows\\System32"},
 		Output:                directJavaOutput(t),
 	}
-	if err := validateDirectJavaLaunch(workspace, launch); err != ErrDirectJavaLaunchInvalid {
+	if err := validateDirectJavaLaunch(workspace, launch); !errors.Is(err, ErrDirectJavaLaunchInvalid) {
 		t.Fatalf("密码参数错误 = %v", err)
 	}
 	for _, arguments := range [][]string{{"--sys-password", "synthetic-sys-secret"}, {"--sys-password=synthetic-sys-secret"}} {
 		launch.BusinessArguments = arguments
-		if err := validateDirectJavaLaunch(workspace, launch); err != ErrDirectJavaLaunchInvalid {
+		if err := validateDirectJavaLaunch(workspace, launch); !errors.Is(err, ErrDirectJavaLaunchInvalid) {
 			t.Fatal("sys 密码参数没有在进程启动前被拒绝")
 		}
 	}
 	launch.BusinessArguments = []string{"--csv"}
 	launch.Environment = []string{"PATH=C:\\Windows\\System32", "JAVA_TOOL_OPTIONS=-Dunsafe=true"}
-	if err := validateDirectJavaLaunch(workspace, launch); err != ErrDirectJavaLaunchInvalid {
+	if err := validateDirectJavaLaunch(workspace, launch); !errors.Is(err, ErrDirectJavaLaunchInvalid) {
 		t.Fatalf("环境注入错误 = %v", err)
 	}
 	launch.Environment = []string{"PATH=C:\\Windows\\System32"}
 	launch.Output.Policy = logstream.Policy{Version: "synthetic-v1", Secrets: []string{"synthetic-string-secret"}}
-	if err := validateDirectJavaLaunch(workspace, launch); err != ErrDirectJavaLaunchInvalid {
+	if err := validateDirectJavaLaunch(workspace, launch); !errors.Is(err, ErrDirectJavaLaunchInvalid) {
 		t.Fatalf("字符串秘密上下文错误 = %v", err)
 	}
 }
@@ -180,14 +180,16 @@ func Test直接Java管道在字节边界脱敏且不暴露原文(t *testing.T) {
 		t.Fatalf("NewBytePolicy() 错误 = %v", err)
 	}
 	defer policy.Destroy()
-	reader := &chunkReader{chunks: [][]byte{[]byte("password=synthetic-cross-"), []byte("boundary-secret\nnext line\n")}}
+	reader := &chunkReader{chunks: [][]byte{[]byte("password=synthetic-cross-"), []byte("boundary-secret\n" + strings.Repeat("next line\n", 127))}}
 	var records []logstream.Record
-	err = collectDirectJavaStream(io.NopCloser(reader), logstream.SourceStdout, DirectJavaLogStream{StreamID: "stdout-1", SourceEpoch: 1, ParserVersion: "raw-pipe-v1"}, policy, func(record logstream.Record) error {
-		records = append(records, record)
+	batches := 0
+	err = collectDirectJavaStream(io.NopCloser(reader), logstream.SourceStdout, DirectJavaLogStream{StreamID: "stdout-1", SourceEpoch: 1, ParserVersion: "raw-pipe-v1"}, policy, func(batch []logstream.Record) error {
+		records = append(records, batch...)
+		batches++
 		return nil
 	})
-	if err != nil || len(records) != 2 {
-		t.Fatalf("collectDirectJavaStream() = %#v, %v", records, err)
+	if err != nil || len(records) != 128 || batches != 1 {
+		t.Fatalf("collectDirectJavaStream() records=%d batches=%d err=%v", len(records), batches, err)
 	}
 	serialized := records[0].Message + "\n" + records[1].Message
 	if strings.Contains(serialized, "synthetic-cross-boundary-secret") || !strings.Contains(serialized, logstream.Mask) {
@@ -204,11 +206,44 @@ func Test直接Java管道接收失败仍排空来源(t *testing.T) {
 	}
 	defer policy.Destroy()
 	reader := &chunkReader{chunks: [][]byte{[]byte("password=synthetic-drain-secret\n"), []byte("later safe line\n")}}
-	err = collectDirectJavaStream(io.NopCloser(reader), logstream.SourceStderr, DirectJavaLogStream{StreamID: "stderr-1", SourceEpoch: 1, ParserVersion: "raw-pipe-v1"}, policy, func(logstream.Record) error {
+	err = collectDirectJavaStream(io.NopCloser(reader), logstream.SourceStderr, DirectJavaLogStream{StreamID: "stderr-1", SourceEpoch: 1, ParserVersion: "raw-pipe-v1"}, policy, func([]logstream.Record) error {
 		return errors.New("synthetic sink refusal")
 	})
 	if !errors.Is(err, ErrDirectJavaOutputFailed) || reader.remaining() != 0 {
 		t.Fatalf("接收失败后的排空结果 = %v，剩余块数 = %d", err, reader.remaining())
+	}
+}
+
+func Test直接Java管道合批上限保留连续序号(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		firstCount  int
+	}{
+		{"条数", strings.Repeat("line\n", maxPipeBatchRecords+1), maxPipeBatchRecords},
+		{"长记录单独封包", strings.Repeat("x", maxPipeBatchBytes+1) + "\nlast", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := directJavaOutput(t)
+			want := []int{tc.firstCount, 1}
+			index := 0
+			var seq int64
+			err := collectDirectJavaStream(io.NopCloser(strings.NewReader(tc.input)), logstream.SourceStdout, output.Stdout, output.Policy, func(batch []logstream.Record) error {
+				if index >= len(want) || len(batch) != want[index] {
+					t.Fatalf("第 %d 批记录数=%d", index+1, len(batch))
+				}
+				index++
+				for _, record := range batch {
+					seq++
+					if record.SourceSeq != seq || record.SourceEpoch != output.Stdout.SourceEpoch {
+						t.Fatal("分批后来源序号不连续")
+					}
+				}
+				return nil
+			})
+			if err != nil || index != len(want) {
+				t.Fatalf("批次数=%d err=%v", index, err)
+			}
+		})
 	}
 }
 
@@ -259,7 +294,7 @@ func directJavaOutput(t *testing.T) DirectJavaOutput {
 		Policy: policy,
 		Stdout: DirectJavaLogStream{StreamID: "stdout-1", SourceEpoch: 1, ParserVersion: "raw-pipe-v1"},
 		Stderr: DirectJavaLogStream{StreamID: "stderr-1", SourceEpoch: 1, ParserVersion: "raw-pipe-v1"},
-		Sink:   func(logstream.Record) error { return nil },
+		Sink:   func([]logstream.Record) error { return nil },
 	}
 }
 

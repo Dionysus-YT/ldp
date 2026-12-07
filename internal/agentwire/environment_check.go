@@ -33,9 +33,9 @@ func (s *StateStore) completeNodeEnvironmentCheck(ctx context.Context, bootID, c
 	if state.pendingEnrollment() || !validOpaqueValue(bootID, 256) || !validEnvironmentCheckID(checkID) || factsRevision < 1 || !validEnvironmentCheckResult(status, code) || sentAt.IsZero() {
 		return ErrProtocolRejected
 	}
-	client, err := newHTTPSClient(state.ControlPlaneURL, state.CAFile)
+	client, err := s.protocolClient(&state)
 	if err != nil {
-		return ErrIdentityUnavailable
+		return err
 	}
 	requestID, err := newOpaqueID()
 	if err != nil {

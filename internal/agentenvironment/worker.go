@@ -5,7 +5,7 @@ package agentenvironment
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"ob-data-orch/internal/agentlocalpreflight"
 	"ob-data-orch/internal/agentwire"
 	"ob-data-orch/internal/nodefacts"
+	"ob-data-orch/internal/servicelog"
 )
 
 var (
@@ -56,19 +57,20 @@ func (w *Worker) RunWithInspection(ctx context.Context, checkID string, factsRev
 		return false, nil
 	}
 	if w == nil || !w.enter() {
-		return false, ErrWorkerBusy
+		return false, agentwire.OperationFailure(ErrWorkerBusy, "ENVIRONMENT_CHECK_WORKER_BUSY", "环境检查 Worker 已占用，跳过检查", nil)
 	}
 	defer w.leave()
 	if probeAllowed && w.Inspector == nil {
-		return false, ErrInvalidConfiguration
+		return false, agentwire.OperationFailure(ErrInvalidConfiguration, "ENVIRONMENT_INSPECTOR_REQUIRED", "控制面授权了版本检查，但本机未配置固定检查器", nil)
 	}
 	if w.Protocol == nil || w.Runtime == nil || w.Clock == nil || !validOpaque(w.BootID, 256) || !validOpaque(checkID, 256) || strings.ContainsAny(checkID, "/\\?#:") || factsRevision < 1 {
-		return false, ErrInvalidConfiguration
+		return false, agentwire.OperationFailure(ErrInvalidConfiguration, "ENVIRONMENT_CHECK_CONFIGURATION_INVALID", "环境检查的本机依赖或检查标识未通过校验", nil)
 	}
 	identity, err := w.Protocol.AgentIdentity()
 	if err != nil || !validOpaque(identity.AgentID, 256) || !validOpaque(identity.NodeID, 256) {
-		return false, ErrInvalidConfiguration
+		return false, agentwire.OperationFailure(ErrInvalidConfiguration, "ENVIRONMENT_CHECK_IDENTITY_INVALID", "本机机器身份未通过校验，未运行环境检查", err)
 	}
+	ctx = servicelog.With(ctx, slog.String("environment_check_id", checkID))
 	status, code := runtimeResult(ctx, w.Runtime)
 	if w.Inspector != nil {
 		report, err := w.Inspector.Inspect(ctx, probeAllowed)
@@ -84,24 +86,35 @@ func (w *Worker) RunWithInspection(ctx context.Context, checkID string, factsRev
 				}
 			}
 			if nodefacts.ValidateInspection(report) != nil {
-				return true, ErrInvalidConfiguration
+				return true, agentwire.OperationFailure(ErrInvalidConfiguration, "ENVIRONMENT_INSPECTION_REPORT_INVALID", "环境检查清单未通过固定字段校验，未上报", nil)
 			}
 			status, code = nodefacts.InspectionResult(report)
 			if detailed, ok := w.Protocol.(interface {
 				CompleteExecutionNodeEnvironmentInspection(context.Context, string, string, int64, string, string, time.Time, *nodefacts.RuntimeInspection) error
 			}); ok {
 				if err := detailed.CompleteExecutionNodeEnvironmentInspection(ctx, w.BootID, checkID, factsRevision, status, code, w.Clock().UTC(), report); err != nil {
-					return true, ErrCompletionRejected
+					return true, agentwire.OperationFailure(ErrCompletionRejected, "ENVIRONMENT_INSPECTION_UNCONFIRMED", "控制面未确认逐项环境检查结果", err)
+				}
+				for _, item := range report.Items {
+					if item.Status != "PASSED" {
+						servicelog.Event(ctx, slog.LevelWarn, "environment", "environment.item_not_ready", "环境检查项未就绪，回执已确认",
+							slog.String("check", item.Kind), slog.String("state", item.Status), slog.String("error_code", item.Code))
+					}
 				}
 				return true, nil
 			}
-			return true, ErrInvalidConfiguration
+			return true, agentwire.OperationFailure(ErrInvalidConfiguration, "ENVIRONMENT_INSPECTION_PROTOCOL_UNSUPPORTED", "当前机器协议无法提交逐项环境检查结果", nil)
 		}
+		reason := agentwire.OperationDiagnostic("ENVIRONMENT_INSPECTION_REPORT_UNAVAILABLE", "环境检查清单不可用，待上报失败状态", err)
+		servicelog.Event(ctx, slog.LevelWarn, "environment", "environment.inspection_failed", reason.Message, reason.Fields()...)
 		status, code = "FAILED", "TOOL_RUNTIME_UNAVAILABLE"
 	}
 	if err := w.Protocol.CompleteExecutionNodeEnvironmentCheck(ctx, w.BootID, checkID, factsRevision, status, code, w.Clock().UTC()); err != nil {
-		// 下层错误只允许是稳定机器协议类别或 HTTP 状态，不应包含本机路径、命令或运行时原始错误。
-		return true, fmt.Errorf("%w: %v", ErrCompletionRejected, err)
+		return true, agentwire.OperationFailure(ErrCompletionRejected, "ENVIRONMENT_CHECK_RESULT_UNCONFIRMED", "控制面未确认固定环境检查结果", err)
+	}
+	if status != "PASSED" {
+		servicelog.Event(ctx, slog.LevelWarn, "environment", "environment.runtime_not_ready", "工具运行时核验未通过，回执已确认",
+			slog.String("error_code", code), slog.String("state", status))
 	}
 	return true, nil
 }

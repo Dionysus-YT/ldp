@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -31,6 +33,21 @@ func init() {
 	}
 	// 给父进程建立进程树监管的确定窗口，避免快速假工具退出抢先于 attach。
 	time.Sleep(50 * time.Millisecond)
+	if mode == "TREE_CHILD" {
+		fmt.Println("synthetic descendant holds output")
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
+	}
+	if mode == "TREE_PARENT" {
+		child := exec.Command(os.Args[0])
+		child.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "OBDO_SYNTHETIC_EXPORT_RUNTIME=TREE_CHILD"}
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			os.Exit(65)
+		}
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
+	}
 	property := func(prefix string) string {
 		for _, argument := range os.Args[1:] {
 			if strings.HasPrefix(argument, prefix) {
@@ -47,8 +64,24 @@ func init() {
 		}
 		return ""
 	}
+	if mode == "IMPORT" {
+		found := false
+		for _, argument := range os.Args[1:] {
+			if argument == obdumperMainClass || strings.HasPrefix(argument, "-Dupload.") {
+				os.Exit(66)
+			}
+			found = found || argument == obloaderMainClass
+		}
+		if !found || property("-Dfs.page=") != "1048576" || property("-Drebalance.import=") != "true" {
+			os.Exit(67)
+		}
+	}
 	if mode == "LOG" {
-		configuration := strings.TrimPrefix(property("-Dlog4j.configurationFile="), "file://")
+		configurationURL, err := url.Parse(property("-Dlog4j.configurationFile="))
+		if err != nil || configurationURL.Scheme != "file" {
+			os.Exit(61)
+		}
+		configuration := configurationURL.Path
 		if len(configuration) > 2 && configuration[0] == '/' && configuration[2] == ':' {
 			configuration = configuration[1:]
 		}
@@ -115,6 +148,50 @@ func Test导出默认日志不在空输出目录创建路由日志且显式路�
 	}
 }
 
+func Test上下文取消回收持有输出管道的整棵进程树(t *testing.T) {
+	launch, workspace := exportRuntimeLaunch(t, "TREE_PARENT")
+	ready := make(chan struct{})
+	var once sync.Once
+	launch.Output.Sink = func(batch []logstream.Record) error {
+		for _, record := range batch {
+			if record.Message == "synthetic descendant holds output" {
+				once.Do(func() { close(ready) })
+			}
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	process, err := StartDirectJava(ctx, workspace, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = process.Cancel() })
+	done := make(chan error, 1)
+	go func() {
+		exited, code, waitErr := process.Wait()
+		if !exited || code == 0 || waitErr != nil {
+			done <- fmt.Errorf("取消未形成可信退出事实: exited=%v code=%d err=%v", exited, code, waitErr)
+			return
+		}
+		done <- nil
+	}()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("合成后代未持有日志管道")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("取消仅结束父进程，后代仍持有管道")
+	}
+}
+
 func Test导出原生临时文件绑定私有运行目录并随工作区清理(t *testing.T) {
 	launch, workspace := exportRuntimeLaunch(t, "TEMP")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -142,13 +219,13 @@ func Test导出快速退出且接收较慢仍排空并脱敏末尾日志(t *test
 	launch, workspace := exportRuntimeLaunch(t, "BURST")
 	var mu sync.Mutex
 	var records []logstream.Record
-	launch.Output.Sink = func(record logstream.Record) error {
+	launch.Output.Sink = func(batch []logstream.Record) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(records) == 0 {
 			time.Sleep(50 * time.Millisecond)
 		}
-		records = append(records, record)
+		records = append(records, batch...)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -175,10 +252,11 @@ func Test导出日志缺省编码固定UTF8且非法字节仍失败关闭(t *tes
 		t.Run(mode, func(t *testing.T) {
 			launch, workspace := exportRuntimeLaunch(t, mode)
 			var records []logstream.Record
-			launch.Output.Sink = func(record logstream.Record) error {
-				_, err := logstream.SealBatch(logstream.Batch{StreamID: record.StreamID, SourceEpoch: record.SourceEpoch, FirstSeq: record.SourceSeq, LastSeq: record.SourceSeq, PolicyVersion: record.PolicyVersion, Records: []logstream.Record{record}})
+			launch.Output.Sink = func(batch []logstream.Record) error {
+				first, last := batch[0], batch[len(batch)-1]
+				_, err := logstream.SealBatch(logstream.Batch{StreamID: first.StreamID, SourceEpoch: first.SourceEpoch, FirstSeq: first.SourceSeq, LastSeq: last.SourceSeq, PolicyVersion: first.PolicyVersion, Records: batch})
 				if err == nil {
-					records = append(records, record)
+					records = append(records, batch...)
 				}
 				return err
 			}
@@ -219,6 +297,9 @@ func exportRuntimeLaunch(t *testing.T, mode string) (DirectJavaLaunch, credentia
 		if err := os.Mkdir(filepath.Join(home, name), 0700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "lib", "synthetic.jar"), []byte("synthetic classpath bytes"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "conf", "log4j2.xml"), []byte(`<Configuration><Routing name="synthetic-task.workspace"/></Configuration>`), 0600); err != nil {
 		t.Fatal(err)

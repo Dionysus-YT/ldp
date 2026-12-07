@@ -35,7 +35,7 @@ const lines=[
   `本轮 ${verified.cases.length} 项：${counts.PASS} PASS、${counts.FAIL} FAIL、${counts.BLOCKED} BLOCKED、${counts.PARTIAL} PARTIAL、${counts.OBSERVED} OBSERVED。全部场景已有明确结果，但导出模块整体不能声明全部通过。${contentCases} 个通过项实际核对完整行集或 DDL 内容；通过总数还包含接口拒绝、预检查、生命周期和界面断言。`,
   '',
   '## 授权、环境与证据边界','',
-  '用户明确授权非生产 `test-mysql`、创建并清理专用夹具、本地导出及正常浏览器登录。实际源为 OceanBase 4.4.2.3 / MySQL 兼容模式 / ODP，使用 Windows AMD64、Java 8 和 OBDUMPER 4.3.5-RELEASE。只读取本轮固定合成表，不读取业务表；测试辅助程序不进入产品 JDBC 或 SQL 接口。Oracle、对象存储、历史 POS/Parquet/ORC/Avro 实际导出、Linux 及真实并发压测不在本轮。',
+  '用户明确授权非生产 `test-mysql`、创建并清理专用夹具、本地导出及正常浏览器登录。实际源为 OceanBase 4.4.2.3 / MySQL 兼容模式 / ODP，使用 Windows x86_64、Java 8 和 OBDUMPER 4.3.5-RELEASE。只读取本轮固定合成表，不读取业务表；测试辅助程序不进入产品 JDBC 或 SQL 接口。Oracle、对象存储、历史 POS/Parquet/ORC/Avro 实际导出、Linux 及真实并发压测不在本轮。',
   '',
   `共创建 ${owned.length} 个真实任务（含修复前尝试及新目录复验）：${states.SUCCEEDED} SUCCEEDED、${states.FAILED} FAILED、${states.CANCELLED} CANCELLED；结束时无未完成任务或待核对 execution。这是任务次数，不是用例通过数。${coverage.records.length} 个代表性冻结命令已核对参数名，无预期参数遗漏；79 个目录定义的范围见[参数追踪](export-mysql-parameter-coverage.md)，不能把目录数量当作全部参数真实可用。`,
   '',

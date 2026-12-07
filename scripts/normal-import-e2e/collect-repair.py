@@ -20,7 +20,7 @@ def main():
     assert batch.get('done') and len(batch['records']) == 7 and content['ownerVerified']
     contents = {row['id']: row for row in content['records']}
     versions = {'NI-PARAM-compat': 'mysql80', 'NI-PARAM-compat_fivesix': 'mysql56', 'NI-PARAM-compat_fiveseven': 'mysql57'}
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     records = []
     try:
         for raw in batch['records']:

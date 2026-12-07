@@ -30,9 +30,10 @@ export async function run(input, runtime) {
     }
     throw new Error('POLL_TIMEOUT')
   }
+  const separator = input.platform === 'LINUX_AMD64' ? '/' : '\\'
   const base = (name, directory, format = 'CSV', content = 'DATA_ONLY') => ({
     configVersion: 'normal-import-v1', config: { dataSourceId: input.sourceId, nodeId: input.nodeId, database: input.database,
-      filePath: `${input.inputRoot}\\${directory}`, logPath: `${input.inputRoot}\\logs-${name}`, content, format,
+      filePath: `${input.inputRoot}${separator}${directory}`, logPath: `${input.inputRoot}${separator}logs-${name}`, content, format,
       scope: 'SPECIFIC', objects: { table: `nivt_${name}` }, parser: format === 'CSV' ? { columnSeparator: ',', columnQuote: '"', skipHeader: true } : format === 'CUT' ? { columnSplitter: '|', lineSeparator: '\\n' } : {},
       mapping: { kind: 'POSITION' }, execution: { memory: '1G', thread: '1' }, cleanup: 'NONE' }
   })
@@ -80,6 +81,10 @@ export async function run(input, runtime) {
       require(config.filePath.startsWith(`${input.inputRoot}\\parameters\\`) && config.logPath.startsWith(`${input.inputRoot}\\logs-parameter-`), 'PARAMETER_FIXTURE_SCOPE_INVALID')
       return { ...test, input: { configVersion: 'normal-import-v1', config: { ...config, dataSourceId: input.sourceId, nodeId: input.nodeId, database: input.database } } }
     })
+  }
+  if (input.caseIds) {
+    require(Array.isArray(input.caseIds) && input.caseIds.length > 0 && new Set(input.caseIds).size === input.caseIds.length && input.caseIds.every(id => cases.some(test => test.id === id)), 'CASE_SELECTION_INVALID')
+    cases = cases.filter(test => input.caseIds.includes(test.id))
   }
   if (input.uiTaskId) {
     state.active = 'NI-E2E-01'

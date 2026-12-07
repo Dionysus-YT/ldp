@@ -77,7 +77,7 @@ func (s *Server) createDirectLoadCheck(w http.ResponseWriter, r *http.Request, p
 	}
 	ref, err := s.credentials.GetDataSourceCredentialReference(r.Context(), draft.DataSourceID)
 	if err != nil {
-		writeError(w, 503, "CREDENTIAL_REFERENCE_UNAVAILABLE", "凭据引用暂时不可用", true)
+		writeDependencyError(w, 503, "CREDENTIAL_REFERENCE_UNAVAILABLE", "凭据引用暂时不可用", true, err)
 		return
 	}
 	checkID := newOpaqueID()

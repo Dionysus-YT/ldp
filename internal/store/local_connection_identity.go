@@ -6,14 +6,14 @@ func ObserverDirectCommandIdentity(username, tenantName string) (string, bool) {
 	return PrivateODPCommandIdentity(username, tenantName, "")
 }
 
-// validLocalConnectionKind 限定本地两种连接路径；直连不能夹带代理集群路由。
-func validLocalConnectionKind(kind, cluster string) bool {
+// ValidLocalConnectionKind 限定本地两种连接路径；直连不能夹带代理集群路由。
+func ValidLocalConnectionKind(kind, cluster string) bool {
 	return kind == "ODP" || kind == "OBSERVER_DIRECT" && cluster == ""
 }
 
 // composeLocalJDBCIdentity 仅在当前授权绑定下组装短时身份，返回字节必须由调用方清零。
 func composeLocalJDBCIdentity(kind, username, tenant, cluster string) ([]byte, bool) {
-	if !validLocalConnectionKind(kind, cluster) {
+	if !ValidLocalConnectionKind(kind, cluster) {
 		return nil, false
 	}
 	return composePrivateODPJDBCIdentity(username, tenant, cluster)

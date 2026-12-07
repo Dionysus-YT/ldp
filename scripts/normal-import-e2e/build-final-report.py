@@ -38,7 +38,7 @@ def main():
     rows = {name: dict(name=name, apiContractStatus='NOT_PASSED', localContractStatus='PASS', passedRealCaseIds=[], failedRealCaseIds=[], runtimeBranches=[]) for name in names}
     for item in api['records']:
         rows[item['name']]['apiContractStatus'] = item['outcome']
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     tasks = {}
     try:
         for case in retest['records'] + parameter['records'] + repair['records']:

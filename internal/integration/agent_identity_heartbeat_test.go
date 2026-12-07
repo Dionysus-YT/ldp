@@ -124,15 +124,19 @@ func TestAgentEnrollmentAndHeartbeatOverTLS(t *testing.T) {
 	if _, err := metadata.UpdateExecutionNode(ctx, store.ExecutionNodeUpdate{NodeID: node.NodeID, ActorSubjectID: "node-admin", ExpectedRevision: node.Revision, DisplayName: node.DisplayName, NormalizedName: "synthetic tls node", Platform: node.Platform, AllowedRoots: node.AllowedRoots, ToolHome: updatedToolHome, JavaPath: node.JavaPath, RequestID: "configuration-update", UpdatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	release := state.HoldRuntimeConfiguration()
+	release, ok := state.TryHoldRuntimeConfiguration()
+	if !ok {
+		t.Fatal("配置尚未同步时未取得执行读锁")
+	}
 	if err := state.SyncRuntimeConfiguration(ctx); err != nil {
+		release()
 		t.Fatal(err)
 	}
 	frozen, err := state.RuntimeConfiguration()
+	release()
 	if err != nil || frozen.Digest != configuration.Digest {
 		t.Fatal("运行期间配置改变")
 	}
-	release()
 	if err := state.SyncRuntimeConfiguration(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +201,7 @@ func writeAgentWireTestCA(t *testing.T, server *httptest.Server) string {
 	if err != nil {
 		t.Fatalf("parse TLS test certificate: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "agent-control-plane-ca.pem")
+	path := filepath.Join(t.TempDir(), "agent-ldp_server-ca.pem")
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: parsed.Raw}), 0o600); err != nil {
 		t.Fatalf("write TLS test CA: %v", err)
 	}

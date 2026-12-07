@@ -106,7 +106,7 @@ export function useExportWizard(runtime: Omit<ExportRuntime, 'activeStep' | 'mov
 
   const outputPathPlaceholder = computed(() => selectedNode.value?.platform === 'WINDOWS_AMD64'
     ? '例如 /E:/exports/daily'
-    : '例如 /var/ob-data-orch/exports/daily')
+    : '例如 /var/ldp/exports/daily')
 
   function moveToStep(step: number) {
     if (lifecycle.submissionLocked.value) return

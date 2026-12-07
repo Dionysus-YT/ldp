@@ -123,7 +123,7 @@ async function parameterContracts(input) {
 
 async function main() {
   await mkdir(work, { recursive: true })
-  client = new ApiClient(await readFile(path.join(root, 'var/dev/control-plane/data/control-plane-ca.pem')))
+  client = new ApiClient(await readFile(path.join(root, 'var/dev/ldp_server/data/ldp_server-ca.pem')))
   if (args[0] === '--auth-check') {
     const checks = [{ name: 'HTTPS_HEALTH', status: await client.health(), expected: 200 }]
     for (const [name, route, method, body] of [

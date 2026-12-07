@@ -2,12 +2,51 @@ package importfiles
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"ob-data-orch/internal/importdomain"
 )
+
+func Test大文件分片仍全量校验并识别同大小同时间改写(t *testing.T) {
+	root := t.TempDir()
+	const size = 16 << 20
+	data := make([]byte, size)
+	for _, name := range []string{"synthetic.0.csv", "synthetic.1.csv"} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	config := importdomain.Config{FilePath: root, Content: "DATA_ONLY", Format: "CSV", Scope: "ALL"}
+	first, err := Scan(ctx, config, []string{root})
+	hash := sha256.Sum256(data)
+	if err != nil || first.TotalBytes != 2*size || len(first.Files) != 2 ||
+		first.Files[0].SHA256 != hex.EncodeToString(hash[:]) || first.Files[1].SHA256 != first.Files[0].SHA256 {
+		t.Fatalf("分片全量证据错误: files=%d bytes=%d err=%v", len(first.Files), first.TotalBytes, err)
+	}
+	path := filepath.Join(root, first.Files[0].Path)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[size-1] = 1
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Scan(ctx, config, []string{root})
+	if err != nil || len(second.Files) != 2 || first.Digest == second.Digest ||
+		second.Files[0].Modified != first.Files[0].Modified || second.Files[0].SHA256 == first.Files[0].SHA256 ||
+		second.Files[1] != first.Files[1] {
+		t.Fatalf("同尺寸和时间戳的内容变化未被完整识别: %v", err)
+	}
+}
 
 func Test输入清单按格式内容筛选并可复核(t *testing.T) {
 	root := t.TempDir()

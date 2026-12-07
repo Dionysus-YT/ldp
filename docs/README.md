@@ -1,6 +1,6 @@
-# OB Data Orch 文档中心
+# LDP 文档中心
 
-OB Data Orch 是 OB Loader/Dumper 4.3.5 的轻量可视化编排平台。按当前问题选入口，无需通读全部文档。
+LDP（Loader & Dumper Platform）是 OB Loader/Dumper 4.3.5 的轻量可视化编排平台。按当前问题选入口，无需通读全部文档。
 
 ## 从哪里开始
 
@@ -22,7 +22,7 @@ OB Data Orch 是 OB Loader/Dumper 4.3.5 的轻量可视化编排平台。按当�
 | 旁路导入配置、单表文件与独立预检查 | [旁路导入技术契约](03-technical/direct-load-contract.md) | [旁路前端维护索引](../web/src/workbench/import/direct-load/README.md)；[单机真实 API 验收](03-technical/evidence/direct-load-standalone-repair-2026-10-22.md)，范围以任务地图为准 |
 | 模板中心当前范围、页面与检查 | [模板中心重设计](02-design/template-center-module.md) | [页面 P1](../design-system/pages/template-center.md)、[维护索引](../web/src/workbench/templates/README.md)、[本地验收](03-technical/evidence/template-center-2026-11-02.md)；区分本地实现、安装及真实业务复验 |
 
-首次了解项目，读“产品范围 → 任务地图 → 当前相关模块”即可。字段矩阵供实现和验收时查阅，不是入门必读。
+首次接手从[一条导出任务的代码路径](03-technical/architecture.md#export-handoff)开始，按当前问题查看任务地图与模块契约。字段矩阵供修改对应参数时查阅。
 
 ## 如何判断文档结论
 
@@ -38,6 +38,15 @@ OB Data Orch 是 OB Loader/Dumper 4.3.5 的轻量可视化编排平台。按当�
 原始 PRD、Export 早期研究与跳转页、重复开发准入清单、旧实现盘点和旧视觉截图已从工作树删除；现役规则由上面的入口承接。模块字段与场景、分散测试记录已合并，不再维护旧路径副本。
 
 需要追溯删除前原文时，在仓库根目录使用 `git show 94adccdd421f54ad22fba0b087448c7ad6379880:<原仓库相对路径>`。该提交用于查历史，不代表当前功能状态。冻结参数元数据里的历史 `sourceDocuments` 原样保留，解释见 [兼容契约](03-technical/export-general-contract.md#25-ex-d0-冻结边界的承接)。
+
+以下材料使用表内提交，按 `git show <提交>:<原文件路径>` 读取。
+
+| 历史材料 | 原路径 | 提交 |
+| --- | --- | --- |
+| 2026-08-14 交接快照 | `HANDOFF.md` | [`19bc829`](https://github.com/Dionysus-YT/ob-data-orch/commit/19bc829e27dd689dc5db3c3d43068140e0be3bf5) |
+| Export v6 全量参数设计稿 | `internal/parammeta/drafts/obdumper-4.3.5-slice-v6.draft.json` | [`62b3f1f`](https://github.com/Dionysus-YT/ob-data-orch/commit/62b3f1f647a15d1335bb988e3207c78bc1b23288) |
+| Export v8 参数分层评审稿 | `internal/parammeta/drafts/obdumper-4.3.5-slice-v8.draft.json` | [`ba820a2`](https://github.com/Dionysus-YT/ob-data-orch/commit/ba820a2595d1bb710a5fc9fb83124baf141142c3) |
+| 前端样式迁移清单 | `docs/03-technical/evidence/frontend-foundation-audit/` 下的 `inventory.json` 和 `migration-start.json` | [`19bc829`](https://github.com/Dionysus-YT/ob-data-orch/commit/19bc829e27dd689dc5db3c3d43068140e0be3bf5) |
 
 有独立验证价值的实施记录保留在 [工程历史](03-technical/evidence/engineering-history.md)；默认阅读路径不包含它。后续维护直接更新对应入口和正文，不再新增重复进度表或仅作跳转的文档。
 

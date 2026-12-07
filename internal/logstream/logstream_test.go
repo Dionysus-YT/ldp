@@ -87,10 +87,6 @@ func TestSyntheticPipelineNeverPersistsSecretAcrossChunkAndBatchBoundaries(t *te
 	if err != nil {
 		t.Fatalf("SealBatch() error = %v", err)
 	}
-	ledger := NewBatchLedger()
-	if result, err := ledger.Accept(batch); err != nil || result.Decision != BatchAccepted {
-		t.Fatalf("Accept() = %#v, %v", result, err)
-	}
 	writer, err := OpenSegment(t.TempDir(), "pipeline", policy)
 	if err != nil {
 		t.Fatalf("OpenSegment() error = %v", err)
@@ -109,44 +105,6 @@ func TestSyntheticPipelineNeverPersistsSecretAcrossChunkAndBatchBoundaries(t *te
 		if strings.Contains(string(data), forbidden) {
 			t.Fatalf("pipeline segment contains %q: %q", forbidden, data)
 		}
-	}
-}
-
-func Test批次账本接受重复拒绝冲突并要求显式缺口(t *testing.T) {
-	ledger := NewBatchLedger()
-	first := syntheticBatch(1, 2, "")
-	sealed, err := SealBatch(first)
-	if err != nil {
-		t.Fatalf("SealBatch() error = %v", err)
-	}
-	accepted, err := ledger.Accept(sealed)
-	if err != nil || accepted.Decision != BatchAccepted || accepted.ExpectedSeq != 3 {
-		t.Fatalf("Accept(first) = %#v, %v", accepted, err)
-	}
-	duplicate, err := ledger.Accept(sealed)
-	if err != nil || duplicate.Decision != BatchDuplicate {
-		t.Fatalf("Accept(duplicate) = %#v, %v", duplicate, err)
-	}
-	conflict := sealed
-	conflict.Records[0].Message = "different-synthetic-message"
-	conflict.Digest = ""
-	if _, err := ledger.Accept(conflict); !errors.Is(err, ErrBatchConflict) {
-		t.Fatalf("Accept(conflict) error = %v", err)
-	}
-	late := syntheticBatch(4, 4, accepted.LastDigest)
-	if result, err := ledger.Accept(late); !errors.Is(err, ErrBatchGap) || result.ExpectedSeq != 3 {
-		t.Fatalf("Accept(gap) = %#v, %v", result, err)
-	}
-	gap, err := ledger.AcceptGap(GapNotice{StreamID: "stream-1", SourceKind: SourceStdout, SourceEpoch: 1, FirstSeq: 3, LastSeq: 3, ReasonCode: "LOCAL_SPOOL_LIMIT", PolicyVersion: "synthetic-v1", ParserVersion: "synthetic-parser-v1"})
-	if err != nil || gap.ExpectedSeq != 4 {
-		t.Fatalf("AcceptGap() = %#v, %v", gap, err)
-	}
-	late, err = SealBatch(late)
-	if err != nil {
-		t.Fatalf("SealBatch(late) error = %v", err)
-	}
-	if result, err := ledger.Accept(late); err != nil || result.Decision != BatchAccepted {
-		t.Fatalf("Accept(after gap) = %#v, %v", result, err)
 	}
 }
 

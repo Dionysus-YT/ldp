@@ -17,12 +17,12 @@ const taskListFilterOptionLimit = 100
 // taskListStateExpression 与详情投影一致：尚无执行记录的已提交任务视为等待调度。
 const taskListStateExpression = `COALESCE(e.state, 'WAITING_SCHEDULE')`
 
-// taskListFrom 是列表、计数与候选共用的连接；展示事实缺失时 LEFT JOIN 得到空名称。
-const taskListFrom = `
-        FROM tasks t
-        LEFT JOIN task_executions e ON e.task_id = t.task_id
-        LEFT JOIN task_display_facts f ON f.task_id = t.task_id
-        LEFT JOIN auth_subjects creator ON creator.subject_id = t.creator_subject_id`
+const taskListExecutionJoin = ` LEFT JOIN task_executions e ON e.task_id = t.task_id`
+const taskListDisplayJoins = ` LEFT JOIN task_display_facts f ON f.task_id = t.task_id
+	LEFT JOIN auth_subjects creator ON creator.subject_id = t.creator_subject_id`
+const taskListFrom = ` FROM tasks t` + taskListExecutionJoin + taskListDisplayJoins
+const activeTaskExecution = `e.state IN ('STARTING','RUNNING','CANCELLING')`
+const finishedTaskExecution = `e.state IN ('SUCCEEDED','FAILED','CANCELLED') AND e.finished_at IS NOT NULL`
 
 // buildTaskListPredicate 生成授权范围与筛选条件。授权谓词始终位于最前且不可被筛选覆盖；
 // 所有用户输入只作为绑定参数，不拼接进 SQL 文本。
@@ -98,15 +98,35 @@ func buildTaskListPredicate(input TaskListQuery) (string, []any, error) {
 		add(`e.started_at IS NOT NULL AND julianday(e.started_at) < julianday(?)`, utcText(input.StartedTo))
 	}
 	if !input.FinishedFrom.IsZero() {
-		add(`e.state IN ('SUCCEEDED','FAILED','CANCELLED') AND e.finished_at IS NOT NULL AND julianday(e.finished_at) >= julianday(?)`, utcText(input.FinishedFrom))
+		add(finishedTaskExecution+` AND julianday(e.finished_at) >= julianday(?)`, utcText(input.FinishedFrom))
 	}
 	if !input.FinishedTo.IsZero() {
-		add(`e.state IN ('SUCCEEDED','FAILED','CANCELLED') AND e.finished_at IS NOT NULL AND julianday(e.finished_at) < julianday(?)`, utcText(input.FinishedTo))
-	}
-	if !input.overviewRecentFrom.IsZero() {
-		add(`(`+taskListStateExpression+` IN ('WAITING_SCHEDULE','STARTING','RUNNING','CANCELLING') OR julianday(e.finished_at) >= julianday(?))`, utcText(input.overviewRecentFrom))
+		add(finishedTaskExecution+` AND julianday(e.finished_at) < julianday(?)`, utcText(input.FinishedTo))
 	}
 	return strings.Join(clauses, "\n          AND "), args, nil
+}
+
+// 筛选和计数只连接所需事实。首页本人清单从等待、活动和近期终态索引取得候选。
+func taskListFilterFrom(input TaskListQuery, overviewOrder bool) (string, []any) {
+	from := ` FROM tasks t`
+	var args []any
+	switch {
+	case !input.overviewRecentFrom.IsZero():
+		from = ` FROM (
+			SELECT task_id FROM task_waiting_index
+			UNION ALL SELECT e.task_id FROM task_executions e WHERE ` + activeTaskExecution + `
+			UNION ALL SELECT e.task_id FROM task_executions e WHERE ` + finishedTaskExecution + ` AND julianday(e.finished_at) >= julianday(?)
+		) recent CROSS JOIN tasks t ON t.task_id = recent.task_id` + taskListExecutionJoin
+		args = append(args, utcText(input.overviewRecentFrom))
+	case !input.FinishedFrom.IsZero() || !input.FinishedTo.IsZero():
+		from = ` FROM task_executions e CROSS JOIN tasks t ON t.task_id = e.task_id`
+	case overviewOrder || len(input.States) > 0 || !input.StartedFrom.IsZero() || !input.StartedTo.IsZero():
+		from += taskListExecutionJoin
+	}
+	if input.Environment != "" {
+		from += ` LEFT JOIN task_display_facts f ON f.task_id = t.task_id`
+	}
+	return from, args
 }
 
 func placeholders(count int) string {
@@ -127,8 +147,9 @@ func (s *Store) CountFilteredTaskSummaries(ctx context.Context, input TaskListQu
 	if err != nil {
 		return 0, err
 	}
+	from, fromArgs := taskListFilterFrom(input, false)
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+taskListFrom+` WHERE `+predicate, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+from+` WHERE `+predicate, append(fromArgs, args...)...).Scan(&total); err != nil {
 		return 0, fmt.Errorf("count filtered tasks: %w", err)
 	}
 	return total, nil
@@ -166,7 +187,13 @@ func listTaskSummaries(ctx context.Context, reader sqlQueryReader, input TaskLis
 			order = `e.finished_at DESC, t.task_id DESC`
 		}
 	}
+	from, fromArgs := taskListFilterFrom(input, overviewOrder)
+	pageArgs := append(append(fromArgs, args...), input.Limit+1)
+	// 先固定页内标识，再解析快照、展示名称和操作资格，避免为被分页舍弃的记录生成投影。
 	rows, err := reader.QueryContext(ctx, `
+		WITH task_page AS MATERIALIZED (
+			SELECT t.task_id `+from+` WHERE `+predicate+` ORDER BY `+order+` LIMIT ?
+		)
         SELECT t.task_id, t.creator_subject_id, t.data_source_id, t.node_id, t.task_type,
                COALESCE(json_extract(t.snapshot_json, '$.config.database'),json_extract(t.snapshot_json, '$.database'), ''),
                COALESCE(json_extract(t.snapshot_json, '$.config.table'),json_extract(t.snapshot_json, '$.table'), ''),
@@ -184,10 +211,9 @@ func listTaskSummaries(ctx context.Context, reader sqlQueryReader, input TaskLis
                CASE WHEN (t.creator_subject_id = ? AND `+managedTaskOwnerRead("t")+`) OR EXISTS (SELECT 1 FROM subject_object_scopes op_scope
                    WHERE op_scope.subject_id = ? AND op_scope.scope_type = 'TASK_OPERATE_BY_DATA_SOURCE' AND `+managedTaskOperatorRead("op_scope")+` AND op_scope.object_id = t.data_source_id)
                    THEN 1 ELSE 0 END, COALESCE(e.progress_json,'')
-        `+taskListFrom+`
-        WHERE `+predicate+`
-        ORDER BY `+order+`
-        LIMIT ?`, append(append(selectArgs, args...), input.Limit+1)...)
+		FROM task_page CROSS JOIN tasks t ON t.task_id = task_page.task_id
+		`+taskListExecutionJoin+taskListDisplayJoins+`
+		ORDER BY `+order, append(pageArgs, selectArgs...)...)
 	if err != nil {
 		return nil, fmt.Errorf("list authorized tasks: %w", err)
 	}
@@ -244,49 +270,45 @@ func (s *Store) ListTaskFilterOptions(ctx context.Context, input TaskListQuery) 
 	if err != nil {
 		return TaskListFilterOptions{}, err
 	}
-	var options TaskListFilterOptions
-	read := func(idExpr, labelExpr string) ([]TaskListFilterOption, error) {
-		rows, err := s.db.QueryContext(ctx, `SELECT `+idExpr+`, MAX(`+labelExpr+`) `+taskListFrom+`
-            WHERE `+predicate+` GROUP BY `+idExpr+` ORDER BY MAX(`+labelExpr+`), `+idExpr+` LIMIT ?`,
-			append(append([]any{}, args...), taskListFilterOptionLimit)...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		values := []TaskListFilterOption{}
-		for rows.Next() {
-			var option TaskListFilterOption
-			var label sql.NullString
-			if err := rows.Scan(&option.ID, &label); err != nil {
-				return nil, err
-			}
-			option.Label = label.String
-			values = append(values, option)
-		}
-		return values, rows.Err()
-	}
-	if options.DataSources, err = read("t.data_source_id", "f.data_source_name"); err != nil {
-		return TaskListFilterOptions{}, fmt.Errorf("read task data source options: %w", err)
-	}
-	if options.Nodes, err = read("t.node_id", "f.node_name"); err != nil {
-		return TaskListFilterOptions{}, fmt.Errorf("read task node options: %w", err)
-	}
-	if options.Creators, err = read("t.creator_subject_id", "creator.display_name"); err != nil {
-		return TaskListFilterOptions{}, fmt.Errorf("read task creator options: %w", err)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT f.environment `+taskListFrom+`
-        WHERE `+predicate+` AND f.environment IS NOT NULL ORDER BY f.environment`, args...)
+	// 四个候选维度共享同一份授权集合，避免重复读取和鉴权整个任务历史。
+	rows, err := s.db.QueryContext(ctx, `WITH visible AS MATERIALIZED (
+		SELECT t.data_source_id, f.data_source_name, t.node_id, f.node_name, t.creator_subject_id,
+			creator.display_name, f.environment FROM tasks t `+taskListDisplayJoins+` WHERE `+predicate+`
+	)
+	SELECT 'source', id, label FROM (
+		SELECT data_source_id AS id, MAX(data_source_name) AS label FROM visible GROUP BY data_source_id ORDER BY label, id LIMIT ?)
+	UNION ALL SELECT 'node', id, label FROM (
+		SELECT node_id AS id, MAX(node_name) AS label FROM visible GROUP BY node_id ORDER BY label, id LIMIT ?)
+	UNION ALL SELECT 'creator', id, label FROM (
+		SELECT creator_subject_id AS id, MAX(display_name) AS label FROM visible GROUP BY creator_subject_id ORDER BY label, id LIMIT ?)
+	UNION ALL SELECT 'environment', environment, NULL FROM (
+		SELECT DISTINCT environment FROM visible WHERE environment IS NOT NULL ORDER BY environment)`,
+		append(args, taskListFilterOptionLimit, taskListFilterOptionLimit, taskListFilterOptionLimit)...)
 	if err != nil {
-		return TaskListFilterOptions{}, fmt.Errorf("read task environment options: %w", err)
+		return TaskListFilterOptions{}, fmt.Errorf("read task filter options: %w", err)
 	}
 	defer rows.Close()
-	options.Environments = []string{}
+	options := TaskListFilterOptions{
+		DataSources: []TaskListFilterOption{}, Nodes: []TaskListFilterOption{}, Creators: []TaskListFilterOption{}, Environments: []string{},
+	}
 	for rows.Next() {
-		var environment string
-		if err := rows.Scan(&environment); err != nil {
+		var kind string
+		var option TaskListFilterOption
+		var label sql.NullString
+		if err := rows.Scan(&kind, &option.ID, &label); err != nil {
 			return TaskListFilterOptions{}, err
 		}
-		options.Environments = append(options.Environments, environment)
+		option.Label = label.String
+		switch kind {
+		case "source":
+			options.DataSources = append(options.DataSources, option)
+		case "node":
+			options.Nodes = append(options.Nodes, option)
+		case "creator":
+			options.Creators = append(options.Creators, option)
+		case "environment":
+			options.Environments = append(options.Environments, option.ID)
+		}
 	}
 	return options, rows.Err()
 }

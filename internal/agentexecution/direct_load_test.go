@@ -1,8 +1,10 @@
 package agentexecution
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"ob-data-orch/internal/importfiles"
 	"ob-data-orch/internal/logstream"
 	"ob-data-orch/internal/outputpath"
+	"ob-data-orch/internal/servicelog"
 )
 
 func directLoadTerminalRecord(message string) logstream.Record {
@@ -106,13 +109,15 @@ func Test旁路合法表名中的失败词不能覆盖固定提交事实(t *test
 }
 
 func Test旁路结果拒绝仅退出成功且没有可恢复检查点(t *testing.T) {
-	for _, scenario := range []string{"valid", "missing-commit", "exit", "wait", "gap", "cancel"} {
+	for _, scenario := range []string{"valid", "missing-commit", "missing-terminal", "exit", "wait", "gap", "cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			p := &executionWorkerTestProtocol{}
 			w := &Worker{Protocol: p, Clock: time.Now, BootID: "synthetic-boot"}
 			g := agentwire.ExecutionGrant{TaskID: "synthetic-task", TaskType: directload.TaskType, ExecutionID: "synthetic-execution", LeaseID: "synthetic-lease", LeaseEpoch: 1, EnvelopeDigest: strings.Repeat("a", 64)}
-			terminal := &directLoadTerminal{table: "synthetic", committed: scenario != "missing-commit", exited: true}
-			logs := newLogUploader(context.Background(), p, w.BootID, g, nil, nil)
+			terminal := &directLoadTerminal{table: "synthetic", committed: scenario != "missing-commit", exited: scenario != "missing-terminal"}
+			var output bytes.Buffer
+			ctx := servicelog.Context(context.Background(), servicelog.New(&output, "ldp_agent", slog.LevelInfo))
+			logs := newLogUploader(ctx, p, w.BootID, g, nil, nil)
 			logs.gapped = scenario == "gap"
 			exitCode := 0
 			if scenario == "exit" {
@@ -122,7 +127,7 @@ func Test旁路结果拒绝仅退出成功且没有可恢复检查点(t *testing
 			if scenario == "wait" {
 				waitErr = errors.New("合成等待失败")
 			}
-			outcome, found, err := w.finishDirectLoad(context.Background(), g, 5, exitCode, waitErr, scenario == "cancel", terminal, logs)
+			outcome, found, err := w.finishDirectLoad(ctx, g, 5, exitCode, waitErr, scenario == "cancel", terminal, logs)
 			if !found || outcome.Succeeded != (scenario == "valid") || (err == nil) != (scenario == "valid") || outcome.CheckpointPresent || len(p.events) != 2 {
 				t.Fatal("旁路结果未失败关闭")
 			}
@@ -136,6 +141,21 @@ func Test旁路结果拒绝仅退出成功且没有可恢复检查点(t *testing
 			}
 			if len(facts) != want {
 				t.Fatal("旁路不能包含输入文件计数或普通导入结果字段")
+			}
+			line := output.String()
+			if strings.Contains(line, "server_commit_observed=true") != (scenario != "valid" && scenario != "missing-commit") {
+				t.Fatalf("已提交但结果未验证的诊断不符\n%s", line)
+			}
+			if scenario == "missing-terminal" && (!strings.Contains(line, "DIRECT_LOAD_TERMINAL_MARKER_MISSING") ||
+				!strings.Contains(line, "旁路提交成功标记有效，工具成功退出标记缺失 |") ||
+				!strings.Contains(line, "旁路提交标记有效，执行结果待核对 |")) {
+				t.Fatalf("旁路终态缺失未独立分类\n%s", line)
+			}
+			if scenario == "missing-terminal" {
+				t.Log(strings.TrimSpace(line))
+			}
+			if scenario == "missing-commit" && !strings.Contains(line, "DIRECT_LOAD_COMMIT_UNCONFIRMED") {
+				t.Fatalf("旁路提交缺失未独立分类\n%s", line)
 			}
 		})
 	}

@@ -48,7 +48,7 @@ export function nodePlatformHelp(platform: ExecutionNodePlatform) {
     toolHomeHint: '填写包含 bin、lib、conf 的完整安装根目录。启动文件位于 bin/obdumper 和 bin/obloader，须有执行权限。',
     javaPathPlaceholder: '/usr/lib/jvm/java-8/bin/java',
     javaPathHint: `选择与 ${cpuArchitecture} 架构一致的 Java 8，填写以 / 开头的 bin/java 完整路径；Agent 运行账号须有执行权限。`,
-    rootPlaceholder: '/var/lib/ob-data-orch/exports',
+    rootPlaceholder: '/var/lib/ldp/exports',
     rootHint: '每行一个以 / 开头的绝对目录，路径区分大小写；导出输出与普通导入输入均须位于允许目录内；Agent 账户须分别具备所需的写入或读取权限。',
     agentInstallHint: `解压与 ${cpuArchitecture} 架构匹配的 Agent 包，在解压目录用 root 或 sudo 权限运行 start.sh，菜单选择「1 启动」。`,
   }
@@ -65,7 +65,7 @@ export function nodeAgentPlatformLabel(operatingSystem: string, architecture: st
 // nodeAgentPackageURL 与注册分类共用映射，下载名称不暴露 Go 的构建架构别名。
 export function nodeAgentPackageURL(platform: ExecutionNodePlatform): string {
   const classification = nodePlatformClassification(platform)
-  return `/ob-data-orch-agent-${classification.operatingSystem.toLowerCase()}-${classification.cpuArchitecture}.zip`
+  return `/ldp_agent-${classification.operatingSystem.toLowerCase()}-${classification.cpuArchitecture}.zip`
 }
 
 // nodePlatformFromSelection 仅接受原有三个组合；未支持的组合不能生成注册目标。

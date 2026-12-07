@@ -48,7 +48,7 @@ export const exportParameterCatalog: readonly ExportParameterEntry[] = [
   {"name":"parallel-macro","label":"每线程宏块数","description":"设置每个导出线程并行处理的宏块数；留空继承工具默认。","step":4},
   {"name":"partition","label":"分区筛选","description":"仅导出指定表的所选分区，多个分区以逗号分隔；与结果集查询互斥。","step":2},
   {"name":"password","label":"数据库凭据","description":"由短时安全上下文提供；目录不读取、展示或复制凭据。","step":1},
-  {"name":"port","label":"连接端口","description":"来自已有数据源的 ODP 连接端口。","step":1},
+  {"name":"port","label":"连接端口","description":"来自已有数据源的 SQL 连接端口。","step":1},
   {"name":"preserve-zero-datetime","label":"保留零日期时间","description":"保留 MySQL DATE、DATETIME、TIMESTAMP 零值的原有表达方式。非空日期时间列读出的 NULL 导出为 0，可空列仍保留 NULL；零值不使用自定义日期时间格式。","step":3},
   {"name":"procedure","label":"存储过程","description":"指定导出的存储过程定义，属于结构内容。","step":2},
   {"name":"query-sql","step":2,"label":"结果集查询","description":"按结果集导出时输入单条 SELECT；默认最多 1000 条，语法、对象和权限由后续检查确认。"},

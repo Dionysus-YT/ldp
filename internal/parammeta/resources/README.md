@@ -10,6 +10,7 @@
 - `obdumper-4.3.5-slice-v4.json`：历史修订清单，保留私有 ODP 与密码安全文件边界，并以本机 4.3.5 帮助核验的短参数生成连接预览。
 - `obdumper-4.3.5-slice-v5.json`～`v7.json`：当前 Export 泛化能力链，覆盖格式、对象范围、输出、过滤、DDL、性能和风险门禁的版本化映射；旧版本不可原地修改。
 - `obdumper-4.3.5-slice-v12-schema-boolean.json`：继承 v11 专家参数版本，共 79 项；仅 compact-schema 启用显式 boolean 单令牌语法，为 MySQL retain-schema 派生 false。未配置与 false 区分，旧版本原语法/指纹保留，独立 false 不作为新产品模式开放。规则及真实证据见[契约](../../../docs/03-technical/parameter-command-contract.md#2026-10-27-v12-结构策略布尔值)和[验收](../../../docs/03-technical/evidence/export-retain-schema-2026-10-26.md)。
-- `../drafts/obdumper-4.3.5-slice-v8.draft.json`：2026-08-22 六步向导与参数分层目标草案，仅用于契约评审，不进入运行时目录或 catalog。它收缩普通新建格式、移除 query-sql 敏感门禁并修正 retain-empty-files 活动范围；完成代码、schema 和兼容回归前不得发布为资源文件。
+
+早期 v6/v8 参数设计稿可按[历史资料索引](../../../docs/README.md#history)查阅。运行时目录只收录已发布的版本资源。
 
 新增修订时必须创建新版本资源并保留历史文件。不得改写旧资源以改变历史任务语义，也不得在修订清单中放入任务值或秘密原值。

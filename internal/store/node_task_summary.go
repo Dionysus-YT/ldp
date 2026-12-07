@@ -27,16 +27,16 @@ func (s *Store) ListNodeTaskSummaries(ctx context.Context, subjectID string, glo
 	if s == nil || s.db == nil || strings.TrimSpace(subjectID) == "" {
 		return nil, errors.New("node task summary subject is invalid")
 	}
-	rows, err := s.db.QueryContext(ctx, `
-        SELECT t.node_id,
-               SUM(CASE WHEN COALESCE(e.reconciliation_required,0) = 0 AND e.state IN ('STARTING','RUNNING','CANCELLING') THEN 1 ELSE 0 END),
-               SUM(CASE WHEN e.execution_id IS NULL THEN 1 ELSE 0 END),
-               SUM(CASE WHEN e.reconciliation_required = 1 THEN 1 ELSE 0 END)
-        FROM tasks t
-        JOIN auth_subjects subject ON subject.subject_id = ? AND subject.account_status = 'ACTIVE'
-        LEFT JOIN task_executions e ON e.task_id = t.task_id
-        WHERE t.creator_subject_id = ? OR ? = 1
-        GROUP BY t.node_id`, subjectID, subjectID, globalRead)
+	// 等待、活动和待核对互斥，已结束且无待核对的历史无需进入节点统计。
+	rows, err := s.db.QueryContext(ctx, `WITH current_tasks(task_id, running, waiting, reconciling) AS (
+		SELECT task_id, 0, 1, 0 FROM task_waiting_index
+		UNION ALL SELECT e.task_id, 1, 0, 0 FROM task_executions e WHERE `+activeTaskExecution+` AND e.reconciliation_required=0
+		UNION ALL SELECT e.task_id, 0, 0, 1 FROM task_executions e WHERE e.reconciliation_required=1
+	)
+	SELECT t.node_id, SUM(c.running), SUM(c.waiting), SUM(c.reconciling)
+	FROM current_tasks c CROSS JOIN tasks t ON t.task_id=c.task_id
+	WHERE EXISTS(SELECT 1 FROM auth_subjects subject WHERE subject.subject_id=? AND subject.account_status='ACTIVE')
+	AND (t.creator_subject_id=? OR ?=1) GROUP BY t.node_id`, subjectID, subjectID, globalRead)
 	if err != nil {
 		return nil, fmt.Errorf("read owned node task summary: %w", err)
 	}

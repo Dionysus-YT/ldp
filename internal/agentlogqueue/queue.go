@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	DefaultMaxBytes         int64 = 1 << 30
-	DefaultEvidenceMaxBytes int64 = 16 << 20
-	DefaultGapMaxBytes      int64 = 16 << 20
-	evidenceFileName              = "queue-evidence.jsonl"
+	DefaultMaxBytes          int64 = 1 << 30
+	DefaultEvidenceMaxBytes  int64 = 16 << 20
+	DefaultGapMaxBytes       int64 = 16 << 20
+	evidenceFileName               = "queue-evidence.jsonl"
+	previousEvidenceFileName       = "queue-evidence.previous.jsonl"
 )
 
 var (
@@ -89,6 +90,16 @@ type PendingItem struct {
 	Token string
 }
 
+// PendingFile 是已登记待传文件的位置快照，只包含重放排序和所属执行所需的元数据。
+// 正文留在磁盘，调用方选定要发送的文件后才校验并读取。
+type PendingFile struct {
+	ExecutionID string
+	token       string
+	streamID    string
+	epoch       int64
+	sequence    int64
+}
+
 // Queue 将每个批次以独立私有文件 fsync 后保存，防止确认前的崩溃丢失。
 type Queue struct {
 	root             string
@@ -99,6 +110,8 @@ type Queue struct {
 	// 每次 Open 必须重新扫描，随后仅在 fsync 写入或确认删除成功后更新，避免 1 GiB 队列在每次入队时重复全量扫描。
 	usedBytes    int64
 	gapUsedBytes int64
+	// 重开旧队列时按需恢复位置索引。新入队与确认删除只在文件操作成功后同步索引。
+	pendingFiles map[string]PendingFile
 	// 最近上传结果只属于本次进程；重启后保留待上传统计，结果恢复为未知。
 	lastUploadResult string
 	lastUploadAt     *time.Time
@@ -165,6 +178,7 @@ func (q *Queue) Enqueue(entry Entry) error {
 		return err
 	}
 	q.usedBytes += int64(len(content))
+	q.rememberPendingFile(PendingItem{Entry: &entry, Token: filepath.Base(path)})
 	return nil
 }
 
@@ -199,6 +213,7 @@ func (q *Queue) EnqueueGap(entry GapEntry) error {
 		return err
 	}
 	q.gapUsedBytes += int64(len(content))
+	q.rememberPendingFile(PendingItem{Gap: &entry, Token: filepath.Base(path)})
 	return nil
 }
 
@@ -240,42 +255,166 @@ func (q *Queue) PendingItems() ([]PendingItem, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	items := make([]PendingItem, 0)
-	batchFiles, err := filepath.Glob(filepath.Join(q.root, "*.json"))
-	if err != nil {
+	if err := q.scanPendingLocked(func(item PendingItem) { items = append(items, item) }); err != nil {
 		return nil, err
 	}
-	for _, file := range batchFiles {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
-		}
-		var entry Entry
-		decoder := json.NewDecoder(bytes.NewReader(content))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&entry) != nil || !validEntry(entry) || entryName(entry) != filepath.Base(file) {
-			return nil, ErrCorrupt
-		}
-		items = append(items, PendingItem{Entry: &entry, Token: filepath.Base(file)})
-	}
-	gapFiles, err := filepath.Glob(filepath.Join(q.root, "*.gap"))
-	if err != nil {
-		return nil, err
-	}
-	for _, file := range gapFiles {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
-		}
-		var entry GapEntry
-		decoder := json.NewDecoder(bytes.NewReader(content))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&entry) != nil || !validGapEntry(entry) || gapEntryName(entry) != filepath.Base(file) {
-			return nil, ErrCorrupt
-		}
-		items = append(items, PendingItem{Gap: &entry, Token: filepath.Base(file)})
-	}
-	sort.Slice(items, func(left, right int) bool { return pendingItemBefore(items[left], items[right]) })
+	sort.Slice(items, func(left, right int) bool {
+		return pendingFileBefore(pendingFileOf(items[left]), pendingFileOf(items[right]))
+	})
 	return items, nil
+}
+
+// PendingFiles 取得有限的待传位置快照。首次重放旧队列会校验磁盘文件并恢复元数据，后续不读正文。
+func (q *Queue) PendingFiles() ([]PendingFile, error) {
+	return q.pendingFileSnapshot("")
+}
+
+// PendingExecutionFiles 只复制和排序对应 execution 的位置。
+func (q *Queue) PendingExecutionFiles(executionID string) ([]PendingFile, error) {
+	if executionID == "" {
+		return nil, ErrInvalidInput
+	}
+	return q.pendingFileSnapshot(executionID)
+}
+
+func (q *Queue) pendingFileSnapshot(executionID string) ([]PendingFile, error) {
+	if q == nil {
+		return nil, ErrInvalidInput
+	}
+	q.mu.Lock()
+	if err := q.prepareReplayLocked(); err != nil {
+		q.mu.Unlock()
+		return nil, err
+	}
+	var files []PendingFile
+	if executionID == "" {
+		files = make([]PendingFile, 0, len(q.pendingFiles))
+	}
+	for _, file := range q.pendingFiles {
+		if executionID == "" || file.ExecutionID == executionID {
+			files = append(files, file)
+		}
+	}
+	q.mu.Unlock()
+	sort.Slice(files, func(left, right int) bool { return pendingFileBefore(files[left], files[right]) })
+	return files, nil
+}
+
+// PrepareReplay 在首次使用时恢复并核验已有队列位置。
+func (q *Queue) PrepareReplay() error {
+	if q == nil {
+		return ErrInvalidInput
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.prepareReplayLocked()
+}
+
+// HasPending 用持久化成功后维护的容量判断是否有队列内容，供后台空闲时跳过协议准备。
+func (q *Queue) HasPending() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.usedBytes > 0 || q.gapUsedBytes > 0
+}
+
+// PendingExecutions 返回后台补传可选的 execution 标识，正文在实际发送前复核。
+func (q *Queue) PendingExecutions() ([]string, error) {
+	if q == nil {
+		return nil, ErrInvalidInput
+	}
+	q.mu.Lock()
+	if err := q.prepareReplayLocked(); err != nil {
+		q.mu.Unlock()
+		return nil, err
+	}
+	executions := make(map[string]struct{})
+	for _, file := range q.pendingFiles {
+		executions[file.ExecutionID] = struct{}{}
+	}
+	q.mu.Unlock()
+	ids := make([]string, 0, len(executions))
+	for id := range executions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+func (q *Queue) prepareReplayLocked() error {
+	if q.pendingFiles == nil {
+		files := make(map[string]PendingFile)
+		if err := q.scanPendingLocked(func(item PendingItem) { files[item.Token] = pendingFileOf(item) }); err != nil {
+			return err
+		}
+		q.pendingFiles = files
+	}
+	return nil
+}
+
+// ReadPendingFile 在发送前重新校验选定文件，并确认它仍对应同一个待传位置。
+func (q *Queue) ReadPendingFile(file PendingFile) (PendingItem, error) {
+	if q == nil || file.token == "" {
+		return PendingItem{}, ErrInvalidInput
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.pendingFiles[file.token] != file {
+		return PendingItem{}, ErrCorrupt
+	}
+	item, err := q.readPendingLocked(file.token)
+	if err != nil {
+		return PendingItem{}, err
+	}
+	if pendingFileOf(item) != file {
+		return PendingItem{}, ErrCorrupt
+	}
+	return item, nil
+}
+
+func (q *Queue) rememberPendingFile(item PendingItem) {
+	if q.pendingFiles != nil {
+		q.pendingFiles[item.Token] = pendingFileOf(item)
+	}
+}
+
+func (q *Queue) scanPendingLocked(accept func(PendingItem)) error {
+	files, err := os.ReadDir(q.root)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		token := file.Name()
+		if !strings.HasSuffix(token, ".json") && !strings.HasSuffix(token, ".gap") {
+			continue
+		}
+		item, err := q.readPendingLocked(token)
+		if err != nil {
+			return err
+		}
+		accept(item)
+	}
+	return nil
+}
+
+func (q *Queue) readPendingLocked(token string) (PendingItem, error) {
+	content, err := os.ReadFile(filepath.Join(q.root, token))
+	if err != nil {
+		return PendingItem{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	if strings.HasSuffix(token, ".gap") {
+		var entry GapEntry
+		if decoder.Decode(&entry) != nil || !validGapEntry(entry) || gapEntryName(entry) != token {
+			return PendingItem{}, ErrCorrupt
+		}
+		return PendingItem{Gap: &entry, Token: token}, nil
+	}
+	var entry Entry
+	if decoder.Decode(&entry) != nil || !validEntry(entry) || entryName(entry) != token {
+		return PendingItem{}, ErrCorrupt
+	}
+	return PendingItem{Entry: &entry, Token: token}, nil
 }
 
 // Acknowledge 仅删除已由调用方得到控制面确认的队列文件。
@@ -304,11 +443,11 @@ func (q *Queue) Acknowledge(token string) error {
 		return err
 	}
 	*usedBytes -= info.Size()
+	delete(q.pendingFiles, token)
 	return nil
 }
 
-// RecordEvidence 以追加并 fsync 的方式保存无正文队列证据。
-// 账本不可用或达到固定上限时返回错误，调用方必须保留待确认批次，不能把缺少证据伪装成已确认。
+// RecordEvidence 追加并同步无正文证据。活动段写满时滚动保留上一段，待确认的密封批次与缺口由独立文件恢复。
 func (q *Queue) RecordEvidence(evidence Evidence) error {
 	if q == nil || !validEvidence(evidence) {
 		return ErrInvalidInput
@@ -320,14 +459,25 @@ func (q *Queue) RecordEvidence(evidence Evidence) error {
 	content = append(content, '\n')
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if int64(len(content)) > q.evidenceMaxBytes {
+		return ErrEvidenceFull
+	}
 	path := filepath.Join(q.root, evidenceFileName)
-	if info, err := os.Stat(path); err == nil {
-		if info.Size()+int64(len(content)) > q.evidenceMaxBytes {
-			return ErrEvidenceFull
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() || info.Size() > q.evidenceMaxBytes {
+			return ErrCorrupt
 		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		if int64(len(content)) > q.evidenceMaxBytes {
-			return ErrEvidenceFull
+		if info.Size() > q.evidenceMaxBytes-int64(len(content)) {
+			previous := filepath.Join(q.root, previousEvidenceFileName)
+			// 轮转前核对待替换的证据。改名后若进程退出，上一段仍可读，下次追加会创建新活动段。
+			for _, segment := range []string{previous, path} {
+				if err := readEvidenceSegment(segment, q.evidenceMaxBytes, nil); err != nil {
+					return err
+				}
+			}
+			if err := os.Rename(path, previous); err != nil {
+				return err
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -398,27 +548,51 @@ func (q *Queue) EvidenceSnapshot() ([]Evidence, error) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	file, err := os.Open(filepath.Join(q.root, evidenceFileName))
+	var evidence []Evidence
+	for _, name := range []string{previousEvidenceFileName, evidenceFileName} {
+		if err := readEvidenceSegment(filepath.Join(q.root, name), q.evidenceMaxBytes, func(item Evidence) {
+			evidence = append(evidence, item)
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return evidence, nil
+}
+
+func readEvidenceSegment(path string, maxBytes int64, visit func(Evidence)) error {
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return ErrCorrupt
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
 	}
 	defer file.Close()
-	decoder := json.NewDecoder(file)
+	limited := &io.LimitedReader{R: file, N: maxBytes + 1}
+	decoder := json.NewDecoder(limited)
 	decoder.DisallowUnknownFields()
-	evidence := make([]Evidence, 0)
 	for {
 		var item Evidence
 		err := decoder.Decode(&item)
+		if limited.N == 0 {
+			return ErrCorrupt
+		}
 		if errors.Is(err, io.EOF) {
-			return evidence, nil
+			return nil
 		}
 		if err != nil || !validEvidence(item) {
-			return nil, ErrCorrupt
+			return ErrCorrupt
 		}
-		evidence = append(evidence, item)
+		if visit != nil {
+			visit(item)
+		}
 	}
 }
 
@@ -518,24 +692,24 @@ func gapEntryName(entry GapEntry) string {
 	return "gap-" + hex.EncodeToString(digest[:]) + ".gap"
 }
 
-func pendingItemBefore(left, right PendingItem) bool {
-	leftStream, leftEpoch, leftSequence := pendingItemPosition(left)
-	rightStream, rightEpoch, rightSequence := pendingItemPosition(right)
-	if leftStream != rightStream {
-		return leftStream < rightStream
+func pendingFileBefore(left, right PendingFile) bool {
+	if left.streamID != right.streamID {
+		return left.streamID < right.streamID
 	}
-	if leftEpoch != rightEpoch {
-		return leftEpoch < rightEpoch
+	if left.epoch != right.epoch {
+		return left.epoch < right.epoch
 	}
-	if leftSequence != rightSequence {
-		return leftSequence < rightSequence
+	if left.sequence != right.sequence {
+		return left.sequence < right.sequence
 	}
-	return left.Token < right.Token
+	return left.token < right.token
 }
 
-func pendingItemPosition(item PendingItem) (string, int64, int64) {
+func pendingFileOf(item PendingItem) PendingFile {
 	if item.Entry != nil {
-		return item.Entry.Batch.StreamID, item.Entry.Batch.SourceEpoch, item.Entry.Batch.FirstSeq
+		entry := item.Entry
+		return PendingFile{ExecutionID: entry.ExecutionID, token: item.Token, streamID: entry.Batch.StreamID, epoch: entry.Batch.SourceEpoch, sequence: entry.Batch.FirstSeq}
 	}
-	return item.Gap.Gap.StreamID, item.Gap.Gap.SourceEpoch, item.Gap.Gap.FirstSeq
+	entry := item.Gap
+	return PendingFile{ExecutionID: entry.ExecutionID, token: item.Token, streamID: entry.Gap.StreamID, epoch: entry.Gap.SourceEpoch, sequence: entry.Gap.FirstSeq}
 }

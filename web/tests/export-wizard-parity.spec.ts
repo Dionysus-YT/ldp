@@ -2,6 +2,31 @@ import { expect, test, type Page } from '@playwright/test'
 import { DATA_SOURCE_UI_FIXTURES } from '../src/workbench/sources/dataSourceUiFixture'
 import type { ExportDraftInput } from '../src/api/browser'
 
+test('导出和普通导入都可以选择已验证的 OBServer 直连源', async ({ page }) => {
+  const directSource = { ...DATA_SOURCE_UI_FIXTURES[0]!, displayName: '合成 Oracle 直连', compatibilityMode: 'ORACLE',
+    connectionKind: 'OBSERVER_DIRECT', port: 2881, clusterName: '', defaultDatabase: '',
+  }
+  await page.route('**/api/v1/**', route => {
+    const pathname = new URL(route.request().url()).pathname
+    return route.fulfill({ json: { items: pathname === '/api/v1/data-sources' ? [directSource] : [] } })
+  })
+  for (const [url, title, nextStep] of [
+    ['/exports/new', '新建导出任务', '下一步：导出内容与对象'],
+    ['/imports/normal/new', '新建普通导入任务', '下一步：导入文件与格式'],
+  ] as const) {
+    await page.goto(url)
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible({ timeout: 30000 })
+    const option = page.getByRole('radio', { name: /合成 Oracle 直连.*直连 OBServer/ })
+    await expect(option).toBeVisible()
+    await option.check()
+    await expect(option).toBeChecked()
+    if (url === '/imports/normal/new') {
+      await page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true }).fill('SYNTHETIC_SCHEMA')
+    }
+    await expect(page.getByRole('button', { name: nextStep, exact: true })).toBeEnabled()
+  }
+})
+
 async function mockExport(page: Page, singleNode = false) {
   let draft: ExportDraftInput | undefined, revision = 1, nodeName = '合成执行节点'
   const requests: string[] = []

@@ -15,6 +15,19 @@ def read(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
+def assert_agent_binary_changed(before, after):
+    """要求前后各有唯一的新命名 Agent 证据，缺失或重复均拒绝，避免空集合误通过。"""
+    def select(report):
+        rows = [row for row in report['binaries']
+                if pathlib.PurePosixPath(row['path'].replace('\\', '/')).name == 'ldp_agent.exe']
+        assert len(rows) == 1, '必须包含唯一的 ldp_agent.exe 构建证据'
+        return rows[0]
+
+    previous, current = select(before), select(after)
+    assert previous['path'].replace('\\', '/') == current['path'].replace('\\', '/'), 'Agent 证据路径不匹配'
+    assert previous['sha256'] != current['sha256'], 'Agent 二进制未更新'
+
+
 def main():
     run, api = read(WORK/'run.json'), read(WORK/'oracle-api.json')
     before, after = read(WORK/'oracle-content-before.json'), read(WORK/'oracle-content-after.json')
@@ -27,7 +40,7 @@ def main():
         'NI-PARAM-nls_timestamp': ('TIMESTAMP','--nls-timestamp-format','DD/MM/YYYY HH24:MI:SS.FF6'),
         'NI-PARAM-nls_timezone': ('TZ','--nls-timestamp-tz-format','DD/MM/YYYY HH24:MI:SS.FF6 TZH:TZM'),
     }
-    db = sqlite3.connect((ROOT/'var/dev/control-plane/data/local-mvp.db').as_uri()+'?mode=ro',uri=True)
+    db = sqlite3.connect((ROOT/'var/dev/ldp_server/data/local-mvp.db').as_uri()+'?mode=ro',uri=True)
     records = []
     try:
         source = db.execute('SELECT default_database,username FROM data_sources WHERE data_source_id=? AND environment=? AND compatibility_mode=? AND connection_kind=? AND state=?',(run['oracleSourceId'],'TEST','ORACLE','ODP','ENABLED')).fetchone()
@@ -67,10 +80,9 @@ def main():
         assert closing['agentLogQueue']['pendingBatches'] == closing['agentLogQueue']['pendingGaps'] == closing['agentLogQueue']['pendingBytes'] == 0
         assert all(row['matched'] for row in services['staticMaterials']) and all(row.get('cleanupStatus') == 200 for row in gates['records'])
         service_before = read(WORK/'service-before.json')
-        prior = {row['path']: row['sha256'] for row in service_before['binaries']}
         # 本次只改 Agent 内嵌探针；控制面重建后的确定性字节可保持相同，不能据此误判安装失败。
         assert all(datetime.datetime.fromisoformat(row['builtAt']) >= datetime.datetime.fromisoformat(service_before['at']) for row in services['binaries'])
-        assert all(prior[row['path']] != row['sha256'] for row in services['binaries'] if row['path'].endswith('/agent.exe'))
+        assert_agent_binary_changed(service_before, services)
         report['closeout'] = dict(mysql=mysql,oracle=oracle,directory=directory,services=services,api=closing)
     raw = json.dumps(report,ensure_ascii=False,indent=2).encode('utf-8')
     for action in ['audit','import-oracle-audit']:

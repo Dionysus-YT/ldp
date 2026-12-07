@@ -17,7 +17,7 @@ def read(path):
 
 def main():
     run = read(WORK / 'run.json')
-    db = sqlite3.connect((ROOT / 'var/dev/control-plane/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect((ROOT / 'var/dev/ldp_server/data/local-mvp.db').as_uri() + '?mode=ro', uri=True)
     records = []
     try:
         for stage, mode, expected_count in [('', 'mysql', 12), ('', 'oracle', 7), ('retry-', 'mysql', 3), ('retry-', 'oracle', 4)]:

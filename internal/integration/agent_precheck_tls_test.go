@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,19 +13,36 @@ import (
 
 	"ob-data-orch/internal/agentpreflight"
 	"ob-data-orch/internal/agentwire"
-	"ob-data-orch/internal/agentworker"
 	"ob-data-orch/internal/buildinfo"
 	"ob-data-orch/internal/commandgen"
 	"ob-data-orch/internal/controlplane"
 	"ob-data-orch/internal/credential"
 	"ob-data-orch/internal/identity"
+	"ob-data-orch/internal/precheckworker"
 )
 
 // TestAuthenticatedPrecheckOverTLS 覆盖 G2 受认证 Agent 的固定预检查闭环。
 // 该测试只使用临时 SQLite、合成机器凭据与固定检查报告，不连接 ODP、不解析真实数据库密码且不启动工具。
 func TestAuthenticatedPrecheckOverTLS(t *testing.T) {
+	t.Run("ODP", func(t *testing.T) { testAuthenticatedPrecheckOverTLS(t, false) })
+	t.Run("OBServer", func(t *testing.T) { testAuthenticatedPrecheckOverTLS(t, true) })
+}
+
+func testAuthenticatedPrecheckOverTLS(t *testing.T, direct bool) {
 	metadata, databasePath := openSyntheticStore(t)
 	seedSyntheticMetadata(t, databasePath)
+	expectedUser := "synthetic-user@synthetic-tenant#synthetic-cluster"
+	if direct {
+		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(databasePath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("UPDATE data_sources SET connection_kind='OBSERVER_DIRECT', cluster_name='' WHERE data_source_id='source-1'"); err != nil {
+			t.Fatal(err)
+		}
+		expectedUser = "synthetic-user@synthetic-tenant"
+	}
 	generator, err := commandgen.NewDefault()
 	if err != nil {
 		t.Fatalf("NewDefault() error = %v", err)
@@ -86,10 +104,10 @@ func TestAuthenticatedPrecheckOverTLS(t *testing.T) {
 	precheckID := requestID(t, handler, http.MethodPost, "/api/v1/export-drafts/"+draftID+":precheck", "", map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "authenticated-precheck-create-key"}, http.StatusAccepted)
 
 	var probe *authenticatedPrecheckSyntheticProbe
-	worker := &agentworker.Worker{
+	worker := &precheckworker.Worker{
 		Protocol: state,
-		ProbeFactory: func(resolver agentworker.SecretResolver) agentpreflight.Probe {
-			probe = &authenticatedPrecheckSyntheticProbe{resolver: resolver}
+		ProbeFactory: func(resolver precheckworker.SecretResolver) agentpreflight.Probe {
+			probe = &authenticatedPrecheckSyntheticProbe{resolver: resolver, expectedUser: expectedUser}
 			return probe
 		},
 		Clock:         func() time.Time { return time.Now().UTC() },
@@ -172,7 +190,8 @@ func (authenticatedPrecheckSyntheticDecryptor) Decrypt(credential.Envelope) ([]b
 // authenticatedPrecheckSyntheticProbe 消费一次数据库槽位并返回当前完整合成报告。
 // 它不调用 JDBC、文件系统或工具进程，因此 TLS 测试不把合成成功表述为真实环境验证。
 type authenticatedPrecheckSyntheticProbe struct {
-	resolver     agentworker.SecretResolver
+	resolver     precheckworker.SecretResolver
+	expectedUser string
 	checks       []agentpreflight.CheckID
 	resolvedSlot bool
 }
@@ -186,7 +205,7 @@ func (p *authenticatedPrecheckSyntheticProbe) Probe(ctx context.Context, check a
 		}
 		defer credential.Zero(connection.Username)
 		defer credential.Zero(connection.Password)
-		if connection.Port < 1 || len(connection.Username) == 0 || len(connection.Password) == 0 {
+		if connection.Port < 1 || string(connection.Username) != p.expectedUser || len(connection.Password) == 0 {
 			return agentpreflight.Result{}, errors.New("合成数据库槽位无效")
 		}
 		p.resolvedSlot = true

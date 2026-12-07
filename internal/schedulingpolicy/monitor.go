@@ -2,7 +2,10 @@ package schedulingpolicy
 
 import (
 	"context"
+	"log/slog"
 	"time"
+
+	"ob-data-orch/internal/servicelog"
 )
 
 // TimeoutReconciler 仅提供标记超时核对的固定能力，不启动或终止进程。
@@ -15,11 +18,23 @@ func RunMonitor(ctx context.Context, reconciler TimeoutReconciler, baseline time
 	if reconciler == nil || ctx.Err() != nil {
 		return
 	}
+	var failures servicelog.FailureSeries
 	check := func() {
 		checkContext, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if _, err := reconciler.ReconcileSchedulingTimeouts(checkContext, time.Now().UTC(), baseline); err != nil && ctx.Err() == nil && onError != nil {
-			onError(err)
+		_, err := reconciler.ReconcileSchedulingTimeouts(checkContext, time.Now().UTC(), baseline)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			cause := servicelog.Diagnose(err, servicelog.Cause{Code: "SCHEDULING_RECONCILIATION_TRANSACTION_FAILED", Message: "待核对标记提交未确认"})
+			failures.Fail(ctx, slog.LevelWarn, "scheduler", "scheduler.reconciliation_deferred", "调度超时核对失败，"+cause.Message+"，待重试",
+				time.Now(), append(cause.Fields(err), slog.Bool("retryable", true))...)
+			if onError != nil {
+				onError(err)
+			}
+		} else {
+			failures.Recover(ctx, "scheduler", "scheduler.reconciliation_recovered", "调度超时核对已恢复", time.Now())
 		}
 	}
 	check()

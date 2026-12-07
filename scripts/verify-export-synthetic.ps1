@@ -22,7 +22,7 @@ try {
         './internal/agentwire',
         './internal/controlplane',
         './internal/integration',
-        './internal/localmvp'
+        './internal/deployment'
     )
     go test -count=1 $packages
     if ($LASTEXITCODE -ne 0) {

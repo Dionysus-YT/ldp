@@ -3,11 +3,13 @@ package logstream
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
 	"ob-data-orch/internal/logretention"
+	"ob-data-orch/internal/servicelog"
 )
 
 // DefaultRetentionDays 是 DEC-050 确认的普通任务日志默认保留天数。
@@ -71,7 +73,7 @@ func (store *PersistentStore) CleanupExpired(ctx context.Context, now time.Time,
 	cutoff := now.UTC().AddDate(0, 0, -days)
 	segments, err := index.ListLogCleanup(ctx, cutoff, limit)
 	if err != nil {
-		return 0, err
+		return 0, storageFailure(err, "LOG_RETENTION_INDEX_READ_FAILED", "无法读取已到期日志段的清理索引")
 	}
 	completed := 0
 	var firstError error
@@ -112,27 +114,37 @@ func (store *PersistentStore) cleanupSegmentLocked(ctx context.Context, index Re
 	path := filepath.Join(store.root, segment.StorageKey)
 	info, err := os.Lstat(path)
 	if err != nil && (!os.IsNotExist(err) || !segment.Pending) {
-		return ErrStorageCorrupt
+		cause := servicelog.Diagnose(err, servicelog.Cause{Code: "LOG_RETENTION_SEGMENT_STAT_FAILED", Message: "文件元信息未取得"})
+		cause.Message = "清理前无法核验日志段文件，" + cause.Message
+		return cause.Wrap(ErrStorageCorrupt)
 	}
 	if err == nil {
 		// 不跟随符号链接或目录；仅删除与冻结大小、批次摘要及封段摘要一致的普通文件。
-		if !info.Mode().IsRegular() || info.Size() != segment.ByteLength {
-			return ErrStorageCorrupt
+		if !info.Mode().IsRegular() {
+			return servicelog.WithCause(ErrStorageCorrupt, "LOG_RETENTION_SEGMENT_TYPE_INVALID", "清理索引指向非普通日志文件，拒绝删除")
+		}
+		if info.Size() != segment.ByteLength {
+			return servicelog.WithCause(ErrStorageCorrupt, "LOG_RETENTION_SEGMENT_SIZE_MISMATCH", "日志段文件长度与清理索引不一致，拒绝删除")
 		}
 		if err := store.verifyIndexedSegment(ctx, segment.SegmentID, segment.SegmentState); err != nil {
 			return err
 		}
 		if segment.SegmentState == "SEALED" {
 			digest, err := segmentDigest(path)
-			if err != nil || digest != segment.Digest {
-				return ErrStorageCorrupt
+			if err != nil {
+				cause := servicelog.Diagnose(err, servicelog.Cause{Code: "LOG_RETENTION_SEGMENT_HASH_FAILED", Message: "未取得文件摘要"})
+				cause.Message = "清理前无法核验封存日志段摘要，" + cause.Message
+				return cause.Wrap(ErrStorageCorrupt)
+			}
+			if digest != segment.Digest {
+				return servicelog.WithCause(ErrStorageCorrupt, "LOG_RETENTION_SEGMENT_DIGEST_MISMATCH", "封存日志段摘要与清理索引不一致，拒绝删除")
 			}
 		}
 	}
 	if !segment.Pending {
 		marked, err := index.BeginLogCleanup(ctx, segment, cutoff, now.UTC())
 		if err != nil {
-			return err
+			return storageFailure(err, "LOG_RETENTION_MARK_UNCONFIRMED", "清理标记提交未确认，日志段未删除")
 		}
 		if !marked {
 			return nil
@@ -140,9 +152,12 @@ func (store *PersistentStore) cleanupSegmentLocked(ctx context.Context, index Re
 	}
 	// 只有 DELETING 已提交后，缺失文件才可能由本次或前次清理产生。
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
+		return storageFailure(err, "LOG_RETENTION_REMOVE_FAILED", "清理账本已登记，日志段删除失败")
 	}
-	return index.CompleteLogCleanup(ctx, segment.SegmentID, now.UTC())
+	if err := index.CompleteLogCleanup(ctx, segment.SegmentID, now.UTC()); err != nil {
+		return storageFailure(err, "LOG_RETENTION_COMPLETION_UNCONFIRMED", "日志段文件不存在，清理账本未确认完成")
+	}
+	return nil
 }
 
 func (store *PersistentStore) resumeCleanupLocked(ctx context.Context) error {
@@ -190,24 +205,35 @@ type RetentionPolicy interface {
 func (store *PersistentStore) RunRetention(ctx context.Context, policy RetentionPolicy, report func(error)) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
+	var failures servicelog.FailureSeries
 	for {
 		for {
 			count := 0
 			err := logretention.ErrUnavailable
+			fallback := servicelog.Cause{Code: "LOG_RETENTION_POLICY_UNAVAILABLE", Message: "日志保留策略不可用，未执行清理"}
 			if policy != nil {
 				err = policy.WithPolicy(ctx, func(days int) error {
+					fallback = servicelog.Cause{Code: "LOG_RETENTION_CLEANUP_UNCONFIRMED", Message: "日志段清理结果未确认"}
 					var cleanupErr error
 					count, cleanupErr = store.CleanupExpired(ctx, time.Now().UTC(), days, 64)
 					return cleanupErr
 				})
 			}
 			if err != nil {
-				if ctx.Err() == nil && report != nil {
-					report(err)
+				if ctx.Err() == nil {
+					cause := StorageCause(err, fallback)
+					failures.Fail(ctx, slog.LevelWarn, "log_storage", "log.retention_deferred", cause.Message+"，待重试",
+						time.Now(), append(cause.Fields(err), slog.Bool("retryable", true))...)
+					if report != nil {
+						report(err)
+					}
 				}
 				break
 			}
 			if count < 64 || ctx.Err() != nil {
+				if ctx.Err() == nil {
+					failures.Recover(ctx, "log_storage", "log.retention_recovered", "任务日志清理已恢复", time.Now())
+				}
 				break
 			}
 		}

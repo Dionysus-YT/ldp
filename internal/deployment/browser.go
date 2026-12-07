@@ -17,6 +17,7 @@ import (
 
 	"ob-data-orch/internal/credential"
 	"ob-data-orch/internal/identity"
+	"ob-data-orch/internal/servicelog"
 )
 
 const sessionCookie = "__Host-ob_data_orch_session"
@@ -116,12 +117,14 @@ func (b *Browser) Handler(api http.Handler, webDirectory, packageDirectory, data
 func (b *Browser) handler(api http.Handler, webDirectory, packageDirectory, dataDirectory string, development http.Handler) (http.Handler, error) {
 	index, err := os.ReadFile(filepath.Join(webDirectory, "index.html"))
 	if err != nil {
-		return nil, errors.New("网页资源缺失，请使用完整安装包")
+		cause := servicelog.Diagnose(err, servicelog.Cause{Code: "WEB_INDEX_READ_FAILED", Message: "网页资源读取失败"})
+		cause.Message = "无法读取网页入口 web/index.html，" + cause.Message
+		return nil, cause.Wrap(err)
 	}
 	if !strings.Contains(string(index), "local-mvp-csrf-v1") {
-		return nil, errors.New("网页安全令牌占位缺失，请重新构建安装包")
+		return nil, servicelog.WithCause(errors.New("网页安全令牌占位缺失，请重新构建安装包"), "WEB_CSRF_PLACEHOLDER_MISSING", "网页入口缺少安全令牌占位，请重新构建安装包")
 	}
-	static := http.FileServer(http.Dir(webDirectory))
+	static := webAssetHandler(http.Dir(webDirectory))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -174,7 +177,7 @@ func (b *Browser) handler(api http.Handler, webDirectory, packageDirectory, data
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/ob-data-orch-agent-") {
+		if strings.HasPrefix(r.URL.Path, agentPackagePrefix) {
 			b.agentPackage(w, r, packageDirectory, dataDirectory)
 			return
 		}

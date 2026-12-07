@@ -1,4 +1,4 @@
-# 技术架构首版
+# 技术架构
 
 > 文档状态：技术架构、技术路线与首条切片最小实现契约已确认
 > 适用范围：V1.0 首条纵向切片及后续三类任务共用基础
@@ -11,7 +11,35 @@
 
 ### 源码开发入口（2026-09-15 用户补充）
 
-安装包流程只用于稳定版本；Windows AMD64 日常开发使用 `scripts/dev.ps1` 和 `-Agent`。控制面以显式开发参数将认证后的页面与 HMR WebSocket 代理到回环 Vite，API 和 Agent 协议仍在原 HTTPS 入口处理。仅允许回环访问，独立数据位于 `var/dev/`；真实能力由持久配置控制，开发入口支持 -RealExecution 开启并保留。真实模式 Go 变化只提示，由终端 r 明确触发正常取消、停止、删除旧开发程序、重新构建并启动；合成模式自动更新；前端 HMR 无需打包。详见[开发使用说明](deployment-operations.md#源码开发模式)。
+安装包流程只用于稳定版本；Windows x86_64 日常开发使用 `scripts/dev.ps1` 和 `-Agent`。控制面以显式开发参数将认证后的页面与 HMR WebSocket 代理到回环 Vite，API 和 Agent 协议仍在原 HTTPS 入口处理。仅允许回环访问，独立数据位于 `var/dev/`；真实能力由持久配置控制，开发入口支持 -RealExecution 开启并保留。真实模式 Go 变化只提示，由终端 r 明确触发正常取消、停止、删除旧开发程序、重新构建并启动；合成模式自动更新；前端 HMR 无需打包。详见[开发使用说明](deployment-operations.md#源码开发模式)。
+
+<a id="export-handoff"></a>
+
+## 第一次接手一条导出任务
+
+先在仓库根目录运行 `./scripts/verify-export-synthetic.ps1`（Windows）或 `./scripts/verify-export-synthetic.sh`（Shell）。夹具使用临时 SQLite、隔离 TLS 和合成依赖。产品边界见[产品范围](../01-product/product-scope.md)，当前支持和验收状态见[任务地图](development-task-map.md#当前状态)。
+
+| 从哪里开始查 | 代码和状态所有者 |
+| --- | --- |
+| 五步向导保存和回填 | [导出向导维护索引](../../web/src/workbench/export/README.md) 指向唯一表单、参数规则、对象目录及草稿会话。[浏览器 API](../../web/src/api/exportDrafts.ts) 解码草稿和预检查响应。 |
+| 草稿与命令 | [草稿写入](../../internal/controlplane/export_draft_write.go) 控制保存权限和修订。[草稿编解码](../../internal/controlplane/export_draft_codec.go) 适配持久格式，[导出领域规则](../../internal/exportdomain/normalize_config.go) 校验与归一化配置。[导出命令入口](../../internal/controlplane/export_command.go) 为新草稿选版本或使用已保存版本复算，`commandgen` 生成确定性命令。 |
+| 预检查通过却无法提交 | [预检查](../../internal/controlplane/export_precheck.go) 绑定草稿修订和当前事实。[提交入口](../../internal/controlplane/export_submission.go) 复核授权、修订、证明有效期和命令指纹。[提交事务](../../internal/store/export_submission.go) 原子写入任务、审计和幂等结果。相同意图重试可复读已受理回执。 |
+| Agent 心跳正常但未领取或未完成 | [领取事务](../../internal/store/execution_claim.go) 按节点能力、调度约束和当前事实确定租约。[执行入口](../../cmd/ldp_agent/task_execution.go) 轮询已启用任务类型，[执行 Worker](../../internal/agentexecution/worker.go) 上报进程与结果事实。预检查领取由 [precheckworker](../../internal/precheckworker/worker.go) 负责。 |
+| 日志、任务结果或状态核对 | [任务日志段及索引](../../internal/store/task_log_segments.go) 持久化安全索引，正文由 `logstream` 管理。[任务详情维护索引](../../web/src/workbench/tasks/README.md) 区分任务读取、日志补页和 SSE。失联由控制面核对，日志缺口和过期有独立完整性语义。 |
+
+最短回归入口为 [草稿至任务冻结](../../internal/integration/dev04_test.go) 和 [受认证的 TLS 预检查](../../internal/integration/agent_precheck_tls_test.go)。
+
+### 名称对照
+
+| 看见的名称 | 对应含义 |
+| --- | --- |
+| LDP、控制面、Agent | LDP 是产品名。控制面负责配置、权限和任务状态，Agent 负责执行节点的受控检查、工具进程和事实回报。 |
+| `ldp_server`、`ldp_agent` | Go 入口目录、发布程序及当前服务名。 |
+| `control-plane`、`agent` | 源码开发脚本的模式值。实际程序名与目录由 [dev-paths.mjs](../../scripts/dev-paths.mjs) 映射。 |
+| `ob-data-orch`、`OB_DATA_ORCH_*`、`local-mvp-*` | 现有模块、环境变量和持久目录或密钥标识。升级以[运维契约](deployment-operations.md#升级与故障恢复)读取既有名称。 |
+| `export_drafts`、`draft_kind` | `export_drafts` 是三类草稿沿用的 SQLite 表。`draft_kind` 决定草稿属于导出、普通导入还是旁路导入。 |
+| 草稿、预检查、任务、执行与租约 | 草稿可编辑；预检查证明只对当前绑定有效；任务冻结提交配置；执行保存节点与进程事实；租约约束哪个 Agent 能回报本次执行。 |
+| `WINDOWS_AMD64`、`windows-x86_64`、`windows/amd64` | 分别对应节点协议值、安装包目标与 Go 构建目标。按 [build-targets.json](../../scripts/build-targets.json) 查后两者。 |
 
 ## 1. 设计目标
 
@@ -120,7 +148,7 @@ SQLite 元数据与索引                 执行 Agent
 - 页面、复制、下载、日志和审计复用同一脱敏语义；
 - 生产任务和敏感命令继续要求独立权限、对象范围、二次确认和审计。
 
-Agent 通道、凭据安全、启动隔离和日志协议已经形成确认基线；提交前远端预检查的固定 `EXPORT_PREFLIGHT` 工作项已由 [AD-R09](api-sqlite-data-contract.md#20-本轮评审项)确认并同步进入 Agent/安全契约。认证接入、首次管理员和跨机器根密钥恢复继续作为部署安全阻断项。
+Agent 通道、凭据安全、启动隔离和日志协议已经形成确认基线。提交前的固定 `EXPORT_PREFLIGHT` 按 [AD-R09](api-sqlite-data-contract.md#20-本轮评审项)运行。安装版已装配本地管理员登录与独立机器认证，正式环境的认证、根密钥恢复和发布准入仍按[任务地图](development-task-map.md#当前状态)及部署契约核对。
 
 ## 8. 已确认技术决策
 
@@ -137,12 +165,12 @@ TD-001～TD-008 已于 2026-07-21 确认。这里确认的是架构原则；具�
 | TD-007 | 凭据 | 安全引用与短时使用，不进入普通业务快照 | 已确认 |
 | TD-008 | 日志 | 真实来源事件流与查询存储分离，完整性显式表达 | 已确认 |
 
-## 9. 进入真实集成与发布前仍必须补齐
+## 9. 首条切片的历史发布前检查
 
 首条切片最小实现契约和 DR-R01～DR-R18 分层准入已经确认。G1/G2 可把契约转成合成环境下的可运行证据；进入 G3/G4 前仍必须补齐：
 
 - 首条纵向切片尚未通过的相关 P0；
-- Windows 和三个麒麟目标上的正式 Agent、启动、凭据、日志、SQLite 迁移及恢复运行证据；
+- Windows x86_64、Linux x86_64、Linux aarch64 上的正式 Agent、启动、凭据、日志、SQLite 迁移及恢复运行证据，按[首版验收](development-task-map.md#首版验收)记录实际环境；
 - 认证接入、首次管理员和跨机器根密钥恢复；
 - 已确认 API 的 OpenAPI 文件、正式前向 SQL 迁移和契约测试；
 - 参数、Agent 状态、凭据、日志和数据模型的崩溃/并发/安全门禁；

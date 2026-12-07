@@ -1,15 +1,18 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"ob-data-orch/internal/executionbudget"
+	"ob-data-orch/internal/servicelog"
 )
 
 func seedBudgetNode(t *testing.T, s *Store, memory uint64) {
@@ -54,12 +57,16 @@ func Test预算原子领取与同请求重放不重复分配(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var output bytes.Buffer
+	ctx := servicelog.Context(context.Background(), servicelog.New(&output, "ldp_server", slog.LevelDebug))
 	claimed := 0
 	for i := 0; i < 3; i++ {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			_, found, err := s.ClaimNextExecution(context.Background(), budgetClaim(fmt.Sprint(id)))
+			input := budgetClaim(fmt.Sprint(id))
+			input.ExecutionID = fmt.Sprintf("70000000-0000-4000-8000-%012d", id+1)
+			_, found, err := s.ClaimNextExecution(ctx, input)
 			if err != nil {
 				t.Error(err)
 				return
@@ -81,8 +88,14 @@ func Test预算原子领取与同请求重放不重复分配(t *testing.T) {
 	}
 	replay := budgetClaim(strings.TrimPrefix(requestID, "request-"))
 	replay.ExecutionID = "execution-retry"
-	if _, found, err := s.ClaimNextExecution(context.Background(), replay); err != nil || !found {
+	grant, found, err := s.ClaimNextExecution(ctx, replay)
+	if err != nil || !found {
 		t.Fatalf("重放失败: %v", err)
+	}
+	if logs := output.String(); strings.Count(logs, "event=execution.lease_granted ") != 1 ||
+		strings.Count(logs, "event=execution.lease_replayed ") != 1 ||
+		strings.Count(logs, "execution_id="+grant.ExecutionID+" ") != 2 {
+		t.Fatalf("租约重放记录应引用同一原始执行，仅首次记为发放\n%s", logs)
 	}
 	var count int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM execution_resource_allocations`).Scan(&count); err != nil || count != 1 {

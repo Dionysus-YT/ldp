@@ -54,7 +54,7 @@ func (s *Server) listExportDrafts(w http.ResponseWriter, r *http.Request, princi
 	}
 	items, total, err := read(r.Context(), query)
 	if err != nil {
-		writeError(w, 503, "EXPORT_DRAFT_QUERY_UNAVAILABLE", "草稿列表暂时不可读取", true)
+		writeDependencyError(w, 503, "EXPORT_DRAFT_QUERY_UNAVAILABLE", "草稿列表暂时不可读取", true, err)
 		return
 	}
 	cursor := ""

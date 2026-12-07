@@ -165,8 +165,15 @@ func Test普通和旁路尾部超过两秒仍需完整确认且失败取消保�
 				if len(protocol.events) != 2 || protocol.events[1].Evidence["result"] != map[bool]string{true: "VERIFIED", false: "FAILED"}[want] {
 					t.Fatal("终态证据被降低")
 				}
-				if !want && protocol.events[0].Evidence["errorCode"] != "EVIDENCE_UNAVAILABLE" {
-					t.Fatal("未确认尾部没有显式失败关闭")
+				if !want {
+					resultCode := agentwire.ExecutionErrorEvidenceUnavailable
+					if taskType == importdomain.TaskType {
+						resultCode = agentwire.NormalImportResultEvidenceUnavailable
+					}
+					if protocol.events[0].Evidence["errorCode"] != agentwire.ExecutionErrorEvidenceUnavailable ||
+						protocol.events[1].Evidence["errorCode"] != resultCode {
+						t.Fatal("未确认尾部没有按任务类型上报可接受的失败码")
+					}
 				}
 			})
 		}

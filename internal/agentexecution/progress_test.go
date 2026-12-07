@@ -27,7 +27,7 @@ func Test进度随脱敏批次持久化且重放同一摘要(t *testing.T) {
 		t.Fatal("进度未随批次持久化", err)
 	}
 	sealed := items[0].Batch.Digest
-	if err := flushQueuedLogs(context.Background(), queue, protocol, "synthetic-restart", ""); err != nil {
+	if err := ReplayPendingLogs(context.Background(), queue, protocol, "synthetic-restart"); err != nil {
 		t.Fatal(err)
 	}
 	if len(protocol.batches) != 2 || protocol.batches[0].Batch.Digest != sealed || protocol.batches[1].Batch.Digest != sealed || protocol.batches[1].Batch.Records[0].Progress == nil {

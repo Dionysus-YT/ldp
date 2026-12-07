@@ -98,15 +98,7 @@ func (s *Store) ReadOverviewFacts(ctx context.Context, query overview.Query) (Ov
 	if err != nil {
 		return OverviewFacts{}, err
 	}
-	var metrics overview.Metrics
-	metricArgs := []any{utcText(query.TodayFrom), utcText(query.TodayTo), utcText(query.TodayFrom), utcText(query.TodayTo)}
-	err = tx.QueryRowContext(ctx, `SELECT
-		COALESCE(SUM(CASE WHEN `+taskListStateExpression+`='RUNNING' THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN `+taskListStateExpression+`='WAITING_SCHEDULE' THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN e.state='SUCCEEDED' AND julianday(e.finished_at)>=julianday(?) AND julianday(e.finished_at)<julianday(?) THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN e.state='FAILED' AND julianday(e.finished_at)>=julianday(?) AND julianday(e.finished_at)<julianday(?) THEN 1 ELSE 0 END),0)
-		`+taskListFrom+` WHERE `+predicate, append(metricArgs, args...)...).Scan(&metrics.Running, &metrics.Waiting, &metrics.TodaySucceeded, &metrics.TodayFailed)
-	if err == nil {
+	if metrics, readErr := readOverviewMetrics(ctx, tx, query, predicate, args); readErr == nil {
 		result.Metrics = &metrics
 	}
 	if buckets, readErr := readOverviewTrend(ctx, tx, query, predicate, args); readErr == nil {
@@ -153,6 +145,24 @@ func (s *Store) ReadOverviewFacts(ctx context.Context, query overview.Query) (Ov
 	return result, nil
 }
 
+const overviewExecutionFrom = ` FROM task_executions e CROSS JOIN tasks t ON t.task_id = e.task_id` + taskListDisplayJoins
+
+// 实时指标只遍历活动、等待及当日终态索引，统计范围仍使用原授权谓词和半开时间区间。
+func readOverviewMetrics(ctx context.Context, tx *sql.Tx, query overview.Query, predicate string, args []any) (overview.Metrics, error) {
+	var metrics overview.Metrics
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) `+overviewExecutionFrom+` WHERE `+predicate+` AND `+activeTaskExecution+` AND e.state='RUNNING'`, args...).Scan(&metrics.Running); err != nil {
+		return metrics, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_waiting_index pending CROSS JOIN tasks t ON t.task_id=pending.task_id `+taskListDisplayJoins+` WHERE `+predicate, args...).Scan(&metrics.Waiting); err != nil {
+		return metrics, err
+	}
+	values := append(append([]any{}, args...), utcText(query.TodayFrom), utcText(query.TodayTo))
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(CASE WHEN e.state='SUCCEEDED' THEN 1 END),
+		COUNT(CASE WHEN e.state='FAILED' THEN 1 END) `+overviewExecutionFrom+` WHERE `+predicate+` AND `+finishedTaskExecution+`
+		AND julianday(e.finished_at)>=julianday(?) AND julianday(e.finished_at)<julianday(?)`, values...).Scan(&metrics.TodaySucceeded, &metrics.TodayFailed)
+	return metrics, err
+}
+
 // readOverviewTrend 使用精确半开区间，与任务列表 FinishedFrom/To 共用终态时间口径。
 func readOverviewTrend(ctx context.Context, tx *sql.Tx, query overview.Query, predicate string, args []any) ([]overview.Bucket, error) {
 	buckets := append([]overview.Bucket{}, query.Buckets...)
@@ -166,7 +176,7 @@ func readOverviewTrend(ctx context.Context, tx *sql.Tx, query overview.Query, pr
 	rows, err := tx.QueryContext(ctx, `SELECT strftime(?,e.finished_at), COUNT(*),
 			COALESCE(SUM(CASE WHEN e.state='SUCCEEDED' THEN 1 ELSE 0 END),0),
 			COALESCE(SUM(CASE WHEN e.state='FAILED' THEN 1 ELSE 0 END),0)
-			`+taskListFrom+` WHERE `+predicate+` AND e.state IN ('SUCCEEDED','FAILED','CANCELLED')
+			`+overviewExecutionFrom+` WHERE `+predicate+` AND `+finishedTaskExecution+`
 			AND julianday(e.finished_at)>=julianday(?) AND julianday(e.finished_at)<julianday(?) GROUP BY 1`, values...)
 	if err != nil {
 		return nil, err

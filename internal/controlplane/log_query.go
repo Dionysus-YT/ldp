@@ -139,6 +139,6 @@ func logQueryError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, logquery.ErrLimit):
 		writeError(w, 422, "LOG_DOWNLOAD_LIMIT", "下载超过 100000 条或 100 MiB，请缩小条件。", false)
 	default:
-		writeError(w, 503, "LOG_QUERY_UNAVAILABLE", "脱敏日志暂时无法读取，请保留条件后重试。", true)
+		writeDependencyError(w, 503, "LOG_QUERY_UNAVAILABLE", "脱敏日志暂时无法读取，请保留条件后重试。", true, err)
 	}
 }
