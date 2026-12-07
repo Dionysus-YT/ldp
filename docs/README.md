@@ -43,10 +43,10 @@ LDP（Loader & Dumper Platform）是 OB Loader/Dumper 4.3.5 的轻量可视化�
 
 | 历史材料 | 原路径 | 提交 |
 | --- | --- | --- |
-| 2026-08-14 交接快照 | `HANDOFF.md` | [`19bc829`](https://github.com/Dionysus-YT/ob-data-orch/commit/19bc829e27dd689dc5db3c3d43068140e0be3bf5) |
-| Export v6 全量参数设计稿 | `internal/parammeta/drafts/obdumper-4.3.5-slice-v6.draft.json` | [`62b3f1f`](https://github.com/Dionysus-YT/ob-data-orch/commit/62b3f1f647a15d1335bb988e3207c78bc1b23288) |
-| Export v8 参数分层评审稿 | `internal/parammeta/drafts/obdumper-4.3.5-slice-v8.draft.json` | [`ba820a2`](https://github.com/Dionysus-YT/ob-data-orch/commit/ba820a2595d1bb710a5fc9fb83124baf141142c3) |
-| 前端样式迁移清单 | `docs/03-technical/evidence/frontend-foundation-audit/` 下的 `inventory.json` 和 `migration-start.json` | [`19bc829`](https://github.com/Dionysus-YT/ob-data-orch/commit/19bc829e27dd689dc5db3c3d43068140e0be3bf5) |
+| 2026-08-14 交接快照 | `HANDOFF.md` | [`19bc829`](https://github.com/Dionysus-YT/ldp/commit/19bc829e27dd689dc5db3c3d43068140e0be3bf5) |
+| Export v6 全量参数设计稿 | `internal/parammeta/drafts/obdumper-4.3.5-slice-v6.draft.json` | [`62b3f1f`](https://github.com/Dionysus-YT/ldp/commit/62b3f1f647a15d1335bb988e3207c78bc1b23288) |
+| Export v8 参数分层评审稿 | `internal/parammeta/drafts/obdumper-4.3.5-slice-v8.draft.json` | [`ba820a2`](https://github.com/Dionysus-YT/ldp/commit/ba820a2595d1bb710a5fc9fb83124baf141142c3) |
+| 前端样式迁移清单 | `docs/03-technical/evidence/frontend-foundation-audit/` 下的 `inventory.json` 和 `migration-start.json` | [`19bc829`](https://github.com/Dionysus-YT/ldp/commit/19bc829e27dd689dc5db3c3d43068140e0be3bf5) |
 
 有独立验证价值的实施记录保留在 [工程历史](03-technical/evidence/engineering-history.md)；默认阅读路径不包含它。后续维护直接更新对应入口和正文，不再新增重复进度表或仅作跳转的文档。
 

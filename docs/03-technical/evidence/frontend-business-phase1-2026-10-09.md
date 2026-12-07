@@ -92,7 +92,7 @@
 
 ## 已有 CI 与风险
 
-只读确认[既有运行 37768404831](https://github.com/Dionysus-YT/ob-data-orch/actions/runs/37768404831)：提交 `026f8dc` 的 Web quality、secret scan、三个目标构建通过；Go quality 的 Unit tests 失败。失败测试涉及 `TestAgentEnrollmentAndHeartbeatOverTLS`、`TestConfigurationRejectsDigestRollbackAndCrossPlatform`、`TestRunWithContext`、`TestStorageAvailableSpaceUsesTmpPathVolume`、`TestWorker` 等后端测试，属于既有 CI 问题，本阶段未重跑或修复后端，不把本地前端通过写成整个 CI 通过。
+只读确认[既有运行 37768404831](https://github.com/Dionysus-YT/ldp/actions/runs/37768404831)：提交 `026f8dc` 的 Web quality、secret scan、三个目标构建通过；Go quality 的 Unit tests 失败。失败测试涉及 `TestAgentEnrollmentAndHeartbeatOverTLS`、`TestConfigurationRejectsDigestRollbackAndCrossPlatform`、`TestRunWithContext`、`TestStorageAvailableSpaceUsesTmpPathVolume`、`TestWorker` 等后端测试，属于既有 CI 问题，本阶段未重跑或修复后端，不把本地前端通过写成整个 CI 通过。
 
 - 仅合成 API/EventSource 验证浏览器生命周期，没有真实服务、Agent 日志、数据库、工具或检查点恢复验证。HTTP abort 不代表服务端事务已撤销。
 - 未执行整个 Playwright 套件、非 Chrome 浏览器、200% 原生缩放及真实授权变更；本阶段定向三档视口与旧代表页回归通过。

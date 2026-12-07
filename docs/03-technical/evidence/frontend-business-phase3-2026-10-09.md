@@ -49,6 +49,6 @@
 
 本轮实际重跑 `tokens:check` 仍因 4 个环境色漂移失败；`audit:platform` 仍为 24 条未引用选择器和 4 条 Legacy，相关 Token/样式未修改。数据源高级设置回归运行中 Vite 报一次 `ResizeObserver loop completed with undelivered notifications`，对应测试通过；没有据此声称浏览器零告警。
 
-基线 [CI 37872855590](https://github.com/Dionysus-YT/ob-data-orch/actions/runs/37872855590) 的 Web quality、秘密扫描及三个目标构建通过，Go quality 的 Unit tests 失败、Vet 未执行。与此前阶段同属已有后端失败范围，本轮不修改 Go，也未执行整体 verify 或声称全仓门禁通过。
+基线 [CI 37872855590](https://github.com/Dionysus-YT/ldp/actions/runs/37872855590) 的 Web quality、秘密扫描及三个目标构建通过，Go quality 的 Unit tests 失败、Vet 未执行。与此前阶段同属已有后端失败范围，本轮不修改 Go，也未执行整体 verify 或声称全仓门禁通过。
 
 未执行完整 Playwright 套件、其他浏览器、原生 200% 缩放、真实存储创建/轮换/删除、权限变更或真实模板任务。合成验证证明前端状态与请求契约，不提升真实功能准入、部署或运行服务状态。服务端已接收的写入不能被页面关闭撤销。

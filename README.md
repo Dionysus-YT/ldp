@@ -4,7 +4,7 @@ LDP（Loader & Dumper Platform）是 **OB Loader/Dumper 4.3.5 的轻量可视化
 
 ## 1.0.0 验收候选
 
-三套候选安装包、`SHA256SUMS.txt` 和 `release-manifest.json` 存放在 [GitHub Releases](https://github.com/Dionysus-YT/ob-data-orch/releases) 的 `v1.0.0-rc.7` 草稿中，由仓库维护者取得。包内版本为 `1.0.0`，构建自[提交 `6d536ee`](https://github.com/Dionysus-YT/ob-data-orch/commit/6d536eee164525c022fccff43d6dbf44eac6122b)。下载后先按 `SHA256SUMS.txt` 校验，再按[安装步骤](#使用安装包)启动。
+三套候选安装包、`SHA256SUMS.txt` 和 `release-manifest.json` 存放在 [GitHub Releases](https://github.com/Dionysus-YT/ldp/releases) 的 `v1.0.0-rc.7` 草稿中，由仓库维护者取得。包内版本为 `1.0.0`，构建自[提交 `6d536ee`](https://github.com/Dionysus-YT/ldp/commit/6d536eee164525c022fccff43d6dbf44eac6122b)。下载后先按 `SHA256SUMS.txt` 校验，再按[安装步骤](#使用安装包)启动。
 
 | 目标 | 本批候选验收结果 |
 | --- | --- |

@@ -51,7 +51,7 @@ Windows、锁定依赖、隔离 Vite `127.0.0.1:15174` 与系统 Chrome；所有
 
 ## 既有失败与未覆盖风险
 
-只读核对基线 [CI 37870783148](https://github.com/Dionysus-YT/ob-data-orch/actions/runs/37870783148)：`02f61ce` 的 Web quality、secret scan 和三个目标构建通过，Go quality 的 Unit tests 失败。失败包括 `TestRunWithContext`、`TestWorker`、`TestStorageAvailableSpaceUsesTmpPathVolume`、目录空间采集测试、`TestConfigurationRejectsDigestRollbackAndCrossPlatform`、`TestAgentEnrollmentAndHeartbeatOverTLS`；属于本阶段前的后端问题，没有混入本次修复或声称整个 CI 通过。
+只读核对基线 [CI 37870783148](https://github.com/Dionysus-YT/ldp/actions/runs/37870783148)：`02f61ce` 的 Web quality、secret scan 和三个目标构建通过，Go quality 的 Unit tests 失败。失败包括 `TestRunWithContext`、`TestWorker`、`TestStorageAvailableSpaceUsesTmpPathVolume`、目录空间采集测试、`TestConfigurationRejectsDigestRollbackAndCrossPlatform`、`TestAgentEnrollmentAndHeartbeatOverTLS`；属于本阶段前的后端问题，没有混入本次修复或声称整个 CI 通过。
 
 第一阶段已记录 `tokens:check` 的 4 个环境色漂移，以及 `audit:platform` 的 24 条未引用选择器、4 条 Legacy。本阶段未改相关 token/样式、未重复执行这两项，不把历史失败写成通过。
 
