@@ -55,11 +55,11 @@ start_and_check() {
     systemctl start "$name" || return 1
     systemctl is-active "$name" || return 1
     if [ "$kind" = server ]; then
-        # Type=simple 仅表示进程已启动，HTTPS 监听可能仍在初始化；有限复验后才报告成功。
+        # Type=simple 仅表示进程已启动。首次 SQLite 迁移需要更长时间，HTTPS 就绪后才报告成功。
         attempt=0
         until runuser -u "$service_user" -- "$root/$binary" -health-check >/dev/null 2>&1; do
             attempt=$((attempt + 1))
-            [ "$attempt" -lt 6 ] || { printf '控制面健康检查未通过，请检查 logs/ldp_server.log 与访问地址。\n'; return 1; }
+            [ "$attempt" -lt 31 ] || { printf '控制面健康检查未通过，请检查 logs/ldp_server.log 与访问地址。\n'; return 1; }
             sleep 1
         done
     fi

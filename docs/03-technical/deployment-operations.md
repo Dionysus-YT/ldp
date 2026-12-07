@@ -80,6 +80,8 @@ Windows 安装时会用到两类密码：`admin` 密码用于网页登录；Wind
 
 服务安装、自启和原生运行的验收状态以[任务地图](development-task-map.md#首版验收)为准。下文描述安装操作。
 
+Linux 控制面启动器先启动 systemd 服务，再等待 HTTPS 健康检查。首次启动需完成 SQLite 迁移，启动器最多检查 31 次，失败间隔 1 秒。仍未就绪时检查 `logs/ldp_server.log`；成功提示以 HTTPS 健康响应为准。
+
 ## 首次安装控制面
 
 ### 选择并解压完整包

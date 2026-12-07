@@ -66,8 +66,7 @@ for scenario in success health-delayed health-failure missing-launcher invalid-l
 #!/bin/sh
 printf 'binary %s\n' "$*" >> "$EVENTS"
 if [ "$1" = -health-check ]; then
-    if [ "${HEALTH_DELAYED:-0}" = 1 ] && [ ! -f "$EVENTS.health-ready" ]; then
-        : > "$EVENTS.health-ready"
+    if [ "$(grep -c '^binary -health-check$' "$EVENTS")" -le "${HEALTH_DELAYED:-0}" ]; then
         exit 9
     fi
     exit "$HEALTH_EXIT"
@@ -85,17 +84,18 @@ EOF
     SERVICE_STATE=inactive
     HEALTH_EXIT=0
     HEALTH_DELAYED=0
-    if [ "$scenario" = health-delayed ]; then HEALTH_DELAYED=1; fi
+    if [ "$scenario" = health-delayed ]; then HEALTH_DELAYED=8; fi
     if [ "$scenario" = health-failure ]; then HEALTH_EXIT=9; fi
     export EVENTS HEALTH_EXIT HEALTH_DELAYED SERVICE_ROOT SERVICE_STATE SERVICE_USER
     status=0
     printf '3\n%s\n' "$source" | sh "$root/start.sh" > "$test_root/$scenario/output" 2>&1 || status=$?
     if [ "$scenario" = health-delayed ]; then
-        [ "$(grep -c '^binary -health-check$' "$EVENTS")" -eq 2 ]
-        [ "$(grep -c '^sleep 1$' "$EVENTS")" -eq 1 ]
+        [ "$(grep -c '^binary -health-check$' "$EVENTS")" -eq 9 ]
+        [ "$(grep -c '^sleep 1$' "$EVENTS")" -eq 8 ]
     fi
     if [ "$scenario" = health-failure ]; then
-        [ "$(grep -c '^binary -health-check$' "$EVENTS")" -eq 6 ]
+        [ "$(grep -c '^binary -health-check$' "$EVENTS")" -eq 31 ]
+        [ "$(grep -c '^sleep 1$' "$EVENTS")" -eq 30 ]
     fi
     if [ "$scenario" = missing-launcher ] || [ "$scenario" = invalid-log-directory ]; then
         [ "$status" -ne 0 ]
