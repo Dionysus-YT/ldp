@@ -5,7 +5,7 @@ export type CandidateMode = 'ready' | 'denied' | 'error' | 'invalid' | 'write-er
 export async function candidateFixture(page: Page, initial: CandidateMode = 'ready') {
   let mode = initial, policy = candidatePolicy(), changed = false
   const writes: { body: SchedulingCandidatesWrite; headers: Record<string, string> }[] = []
-  await page.route('**/api/v1/settings/scheduling/candidates', async route => {
+  await page.route('**/api/v2/settings/scheduling/candidates', async route => {
     const request = route.request(), fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: 'synthetic-only', retryable: status >= 500 } })
     if (mode === 'denied') return fail(404, 'NOT_FOUND')
     if (mode === 'error' || mode === 'read-after-write-error' && changed) return fail(503, 'CANDIDATE_ORDER_UNAVAILABLE')

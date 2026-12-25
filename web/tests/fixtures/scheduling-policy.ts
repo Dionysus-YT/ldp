@@ -11,7 +11,7 @@ export async function schedulingFixture(page: Page, initial: SchedulingMode = 'r
   await candidateFixture(page)
   let mode = initial, policy = schedulingPolicy(initial === 'unconfigured' ? null : 8)
   const writes: { body: SchedulingPolicyWrite; headers: Record<string, string> }[] = []
-  await page.route('**/api/v1/settings/scheduling', async route => {
+  await page.route('**/api/v2/settings/scheduling', async route => {
     const request = route.request(), fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: 'synthetic-only', retryable: status >= 500 } })
     if (mode === 'denied') return fail(404, 'NOT_FOUND')
     if (mode === 'error') return fail(503, 'SCHEDULING_POLICY_UNAVAILABLE')

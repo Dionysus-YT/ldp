@@ -60,16 +60,16 @@ export function nodeCategoryStates(node: ExecutionNodeSummary): { key: string; l
 export function nodeTimeLabel(value: string | null | undefined): string {
   if (!value) return '尚未收到'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '控制面未提供有效时间' : date.toLocaleString('zh-CN')
+  return Number.isNaN(date.getTime()) ? '服务端未提供有效时间' : date.toLocaleString('zh-CN')
 }
 
 export function nodeCapacitySummary(node: ExecutionNodeSummary): string {
-  if (!node.agentFacts) return node.capacityStatus === 'UNKNOWN' ? '尚未收到容量快照' : '控制面未提供容量快照'
+  if (!node.agentFacts) return node.capacityStatus === 'UNKNOWN' ? '尚未收到容量快照' : '服务端未提供容量快照'
   return `${node.agentFacts.capacityUsed} / ${node.agentFacts.capacityTotal}`
 }
 
 export function nodeUnavailableReasonLabel(reason: string, context?: Pick<ExecutionNodeDetail, 'environmentStatus' | 'environmentCheck'>): string {
-  if (!reason) return '控制面未提供具体阻断原因'
+  if (!reason) return '服务端未提供具体阻断原因'
   const check = context?.environmentCheck
   // 只用当前异常或待核验清单解释阻断，避免旧结果或可选项异常被误认为本次原因。
   if (['TOOL_RUNTIME_INVALID', 'TOOL_RUNTIME_UNAVAILABLE', 'ENVIRONMENT_CHECK_ABNORMAL'].includes(reason) && (context?.environmentStatus === 'ABNORMAL' || context?.environmentStatus === 'UNCONFIRMED') && check?.status === 'FAILED' && check.inspection?.checkId === check.checkId) {
@@ -95,7 +95,7 @@ export function nodeUnavailableReasonLabel(reason: string, context?: Pick<Execut
     NODE_DISABLED: '节点尚未启用；环境检查通过后请点击「启用节点」。',
     NODE_MAINTENANCE: '节点处于维护中',
   }
-  return labels[reason] ?? '控制面返回了未识别的阻断原因，请在节点详情中核对'
+  return labels[reason] ?? '服务端返回了未识别的阻断原因，请在节点详情中核对'
 }
 
 // nodeCanRequestEnvironmentCheck 统一主动复验资格；待授权允许替换尚未启动版本查询的自动检查。
@@ -113,18 +113,10 @@ export function nodePrimaryAction(node: ExecutionNodeSummary): 'environment-chec
   return undefined
 }
 
-export function percentageLabel(value: number | undefined) {
-  return value === undefined ? '尚未采集' : `${value.toFixed(1)}%`
-}
-
 export function byteLabel(value: number) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   let size = value
   let index = 0
   while (size >= 1024 && index < units.length - 1) { size /= 1024; index++ }
   return `${size.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
-}
-
-export function bootIdSummary(value: string) {
-  return value.length <= 20 ? value : `${value.slice(0, 12)}…${value.slice(-4)}`
 }

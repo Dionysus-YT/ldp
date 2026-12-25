@@ -17,10 +17,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
-// MappingTable 只保留映射所需的结构，不把文件内容送往 JDBC、控制面或日志。
+// MappingTable 只保留映射所需的结构，不把文件内容送往 JDBC、服务端或日志。
 type MappingTable struct {
 	Name    string
 	Columns int

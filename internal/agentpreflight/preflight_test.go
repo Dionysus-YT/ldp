@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"testing"
 
-	"ob-data-orch/internal/agentstate"
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/precheckcontract"
+	"ldp/internal/agentstate"
+	"ldp/internal/commandgen"
+	"ldp/internal/precheckcontract"
 )
 
 func TestValidateRequestAcceptsMoreThanOneHundredObjects(t *testing.T) {

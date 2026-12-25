@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createNormalImportApi, type NormalImportConfig } from './normalImport'
 
 function config(): NormalImportConfig { return { dataSourceId: 'source', nodeId: 'node', database: 'synthetic_db', filePath: 'E:\\input', content: 'DATA_ONLY', format: 'CSV', scope: 'ALL', parser: {}, execution: {}, cleanup: 'NONE' } }
-function draft() { return { id: 'draft', revision: 1, configVersion: 'normal-import-v1' as const, config: config(), configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', executionEnabled: false } }
-function check() { return { id: 'check', draftId: 'draft', draftRevision: 1, configFingerprint: 'a'.repeat(64), status: 'SUCCEEDED', integrityStatus: 'COMPLETE', checkKind: 'NORMAL_IMPORT_FILES', validUntil: '2099-01-01T00:00:00Z', executionEnabled: false, results: [{ check: 'INPUT_FILES', status: 'PASSED', evidenceCode: 'IMPORT_VERIFIED' }], inputManifest: { fileCount: 1, totalBytes: 2, digest: 'b'.repeat(64), files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 2, modified: '1790000000000000000', sha256: 'c'.repeat(64) }] } } }
+function draft() { return { id: 'draft', revision: 1, configVersion: 'normal-import-v1' as const, config: config(), configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' } }
+function check() { return { id: 'check', draftId: 'draft', draftRevision: 1, configFingerprint: 'a'.repeat(64), status: 'SUCCEEDED', integrityStatus: 'COMPLETE', checkKind: 'NORMAL_IMPORT_FILES', validUntil: '2099-01-01T00:00:00Z', results: [{ check: 'INPUT_FILES', status: 'PASSED', evidenceCode: 'IMPORT_VERIFIED' }], inputManifest: { fileCount: 1, totalBytes: 2, digest: 'b'.repeat(64), files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 2, modified: '1790000000000000000', sha256: 'c'.repeat(64) }] } } }
 function apiWith(value: Record<string, unknown>) { const read = vi.fn(async () => value), write = vi.fn(async () => value); return { api: createNormalImportApi({ read, write }), read, write } }
 
 describe('普通导入独立 API 解码与请求', () => {
@@ -16,7 +16,7 @@ describe('普通导入独立 API 解码与请求', () => {
     }
     const s = apiWith({ id: 'created-task' })
     await s.api.submitNormalImport(draft(), 'check', undefined, '合成任务', 'fixed-synthetic-intent-key')
-    expect(s.write.mock.calls[0]).toEqual(['/api/v1/normal-import-drafts/draft:submit', { precheckId: 'check', taskName: '合成任务' }, 1, 'POST', 'fixed-synthetic-intent-key'])
+    expect(s.write.mock.calls[0]).toEqual(['/api/v2/task-drafts/normal-import/draft:submit', { precheckId: 'check', taskName: '合成任务' }, 1, 'POST', 'fixed-synthetic-intent-key'])
   })
   it('控制文件摘要保留冻结绑定且拒绝无效摘要', async () => {
     const value = check()
@@ -50,9 +50,9 @@ describe('普通导入独立 API 解码与请求', () => {
   it('提交名称是可选平台字段，空值省略且不改写冻结配置', async () => {
     const saved = draft(), s = apiWith({ id: 'task-normal' })
     await s.api.submitNormalImport(saved, 'check', undefined, '  合成名称  ')
-    expect(s.write.mock.calls[0]).toEqual(['/api/v1/normal-import-drafts/draft:submit', { precheckId: 'check', taskName: '合成名称' }, 1, 'POST', undefined])
+    expect(s.write.mock.calls[0]).toEqual(['/api/v2/task-drafts/normal-import/draft:submit', { precheckId: 'check', taskName: '合成名称' }, 1, 'POST', undefined])
     await s.api.submitNormalImport(saved, 'check', undefined, '  ')
-    expect(s.write.mock.calls[1]).toEqual(['/api/v1/normal-import-drafts/draft:submit', { precheckId: 'check' }, 1, 'POST', undefined])
+    expect(s.write.mock.calls[1]).toEqual(['/api/v2/task-drafts/normal-import/draft:submit', { precheckId: 'check' }, 1, 'POST', undefined])
     expect(saved.config.taskName).toBeUndefined()
   })
   it('未装配证据只允许用于独立检查的未知状态', async () => {
@@ -66,8 +66,8 @@ describe('普通导入独立 API 解码与请求', () => {
   })
   it('只发送独立配置与草稿修订，保留纳秒时间精度', async () => {
     const saved = apiWith(draft()); await saved.api.createNormalImportDraft(config()); await saved.api.updateNormalImportDraft(draft(), config())
-    expect(saved.write.mock.calls[0]).toEqual(['/api/v1/normal-import-drafts', { configVersion: 'normal-import-v1', config: config() }])
-    expect(saved.write.mock.calls[1]).toEqual(['/api/v1/normal-import-drafts/draft', { configVersion: 'normal-import-v1', config: config() }, 1, 'PATCH'])
+    expect(saved.write.mock.calls[0]).toEqual(['/api/v2/task-drafts/normal-import', { configVersion: 'normal-import-v1', config: config() }])
+    expect(saved.write.mock.calls[1]).toEqual(['/api/v2/task-drafts/normal-import/draft', { configVersion: 'normal-import-v1', config: config() }, 1, 'PATCH'])
     const files = apiWith(check()); expect((await files.api.getNormalImportCheck('check')).inputManifest?.files[0]?.modified).toBe('1790000000000000000')
   })
   it('兼容版本响应只接纳官方枚举并保留未选择的旧草稿', async () => {
@@ -99,9 +99,9 @@ describe('普通导入独立 API 解码与请求', () => {
   })
   it('真实密码或错误工具命令拒绝展示，合法预览保持只读', async () => {
     for (const command of ['obloader --password synthetic-value', 'obloader -p synthetic-value', 'obdumper -p ******', 'obloader password=synthetic-value']) {
-      await expect(apiWith({ redactedCommand: command, configFingerprint: 'a'.repeat(64), executionEnabled: false }).api.previewNormalImportCommand(draft())).rejects.toThrow('普通导入响应无效')
+      await expect(apiWith({ redactedCommand: command, configFingerprint: 'a'.repeat(64) }).api.previewNormalImportCommand(draft())).rejects.toThrow('普通导入响应无效')
     }
-    const preview = apiWith({ redactedCommand: 'obloader --csv -p ******', configFingerprint: 'a'.repeat(64), executionEnabled: false })
+    const preview = apiWith({ redactedCommand: 'obloader --csv -p ******', configFingerprint: 'a'.repeat(64) })
     expect((await preview.api.previewNormalImportCommand(draft())).redactedCommand).toBe('obloader --csv -p ******')
   })
 })

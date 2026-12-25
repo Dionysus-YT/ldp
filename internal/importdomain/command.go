@@ -1,7 +1,7 @@
 package importdomain
 
 import (
-	"ob-data-orch/internal/commandgen"
+	"ldp/internal/commandgen"
 	"strconv"
 )
 

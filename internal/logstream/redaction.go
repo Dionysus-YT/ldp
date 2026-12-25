@@ -11,10 +11,10 @@ var sysIdentityPattern = regexp.MustCompile(`(?i)(--sys-user(?:=|\s+)|\bsys[_-]u
 
 // Policy 定义一个执行期间短时有效的脱敏上下文。
 // BytesSecrets/BytesIdentifiers 用于真实执行路径，避免把已解析秘密长期保存在字符串字段中；
-// Secrets/Identifiers 仅为既有合成契约与控制面二次脱敏兼容，真实 Agent 不得使用它们保存密码。
+// Secrets/Identifiers 仅为既有合成契约与服务端二次脱敏兼容，真实 Agent 不得使用它们保存密码。
 type Policy struct {
 	Version string // 策略版本必须与日志批次及凭据引用一致。
-	// Secrets 与 Identifiers 仅供既有合成契约及控制面兼容路径使用。
+	// Secrets 与 Identifiers 仅供既有合成契约及服务端兼容路径使用。
 	Secrets     []string
 	Identifiers []string
 	// BytesSecrets 与 BytesIdentifiers 是真实 Agent 的可清零短时敏感值。

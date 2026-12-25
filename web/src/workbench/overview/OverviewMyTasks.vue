@@ -3,7 +3,7 @@ import { Alert as AAlert, Badge as ABadge, Button as AButton, Empty as AEmpty, T
 import { useRouter } from 'vue-router'
 import type { OverviewSection, OverviewTask } from '@/api/overview'
 import TaskProgress from '@/workbench/tasks/TaskProgress.vue'
-import { taskStateBadge, taskStateText, taskTypeText } from '@/workbench/tasks/taskStatePresentation'
+import { isKnownTaskState, taskStateBadge, taskStateText, taskTypeText } from '@/workbench/tasks/taskStatePresentation'
 import { overviewTime } from './overviewPresentation'
 import { overviewTableComponents } from './overviewTable'
 
@@ -26,7 +26,7 @@ const columns = [
       <ATable v-if="section.status === 'READY' && section.data.length" :components="tableComponents" :data-source="[...section.data]" :columns="columns" row-key="id" :pagination="false" :scroll="{ x: 600 }">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'"><AButton type="link" class="overview-object-link" :title="record.displayName" @click="router.push({ name: 'task-detail', params: { id: record.id } })">{{ record.displayName }}</AButton><p class="overview-meta">{{ taskTypeText(record.type) }} · <span class="overview-identifier">{{ record.id }}</span></p></template>
-          <template v-else-if="column.key === 'state'"><ABadge :status="taskStateBadge(record.state, record.reconciliationRequired)" :text="taskStateText(record.state)" /><ATag v-if="record.reconciliationRequired" color="warning">状态核对中</ATag></template>
+          <template v-else-if="column.key === 'state'"><ABadge :status="taskStateBadge(record.state, record.reconciliationRequired)" :text="taskStateText(record.state)" /><span v-if="!isKnownTaskState(record.state)">请检查版本兼容性</span><ATag v-if="record.reconciliationRequired" color="warning">状态核对中</ATag></template>
           <TaskProgress v-else-if="column.key === 'progress'" :progress="record.progress" :state="record.state" :type="record.type" :reconciliation="record.reconciliationRequired" time-zone="UTC" />
           <span v-else-if="column.key === 'time'" class="overview-meta">{{ overviewTime(record.updatedAt) }}</span>
         </template>

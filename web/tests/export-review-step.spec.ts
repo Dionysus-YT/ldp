@@ -4,26 +4,26 @@ import { precheckChecksForOutput } from '../src/workbench/export/exportPrecheckP
 import { DATA_SOURCE_UI_FIXTURES } from '../src/workbench/sources/dataSourceUiFixture'
 import { mockFacts } from './fixtures/facts'
 
-// 全部请求由合成响应接管，隔离 Vite 无控制面代理，不解析真实凭据或连接数据库。
-async function openReview(page: Page, storage = false) {
+// 全部请求由合成响应接管，隔离 Vite 无服务端代理，不解析真实凭据或连接数据库。
+async function openReview(page: Page, storage = false, scope?: GeneralizedExportConfig['objectScope']) {
   await mockFacts(page)
   const source = DATA_SOURCE_UI_FIXTURES[0]!
   const state = { starts: 0, reads: 0, revision: 1, outcome: 'DIRECTORY_FAILED', pending: false, rejectNext: false, rejectReadAt: 0, submittedTaskId: '', loseSubmitResponse: false, submitKeys: [] as string[] }
   let config: GeneralizedExportConfig = {
-    objectScope: { database: 'synthetic_database', scopeKind: 'SPECIFIED', objectTypes: ['TABLE'], expressions: [{ objectType: 'TABLE', name: 'synthetic_table' }] },
+    objectScope: scope ?? { database: 'synthetic_database', scopeKind: 'SPECIFIED', objectTypes: ['TABLE'], expressions: [{ objectType: 'TABLE', name: 'synthetic_table' }] },
     contentSelection: { contentKind: 'DATA_ONLY' },
     dataFormat: { formatKind: 'CSV', csvOptions: { columnSeparator: ',' } },
     outputConfig: { outputKind: storage ? 'OSS' : 'LOCAL', filePath: storage ? 'oss://synthetic-bucket/exports?endpoint=storage.synthetic.test' : '/E:/synthetic-output', ...(storage ? { tmpPath: '/E:/synthetic-tmp' } : {}) },
   }
   const fingerprint = () => `synthetic-review-fingerprint-${state.revision}`
-  await page.route('**/api/v1/export-drafts/**', async route => {
+  await page.route('**/api/v2/task-drafts/export/**', async route => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith(':submit')) {
       state.submitKeys.push(route.request().headers()['idempotency-key']!)
       state.submittedTaskId = 'synthetic-recovered-export-task'
       if (state.loseSubmitResponse) { state.loseSubmitResponse = false; await route.abort('connectionreset') }
       else await route.fulfill({ status: 201, json: { id: state.submittedTaskId } })
-    } else if (path.endsWith(':preview-command')) {
+    } else if (path.endsWith(':preview')) {
       await route.fulfill({ json: { command: 'obdumper --csv --table synthetic_table -p ****** --file-path /E:/synthetic-output --file-encoding UTF-8 --date-value-format yyyy-MM-dd --datetime-value-format "yyyy-MM-dd HH:mm:ss" --thread 8 --fetch-size 1000', configFingerprint: fingerprint() } })
     } else if (path.endsWith(':precheck')) {
       state.starts++
@@ -39,7 +39,7 @@ async function openReview(page: Page, storage = false) {
       await route.fulfill({ json: { item: { id: 'synthetic-review-draft', dataSourceId: source.id, nodeId: 'synthetic-node', revision: state.revision, configVersion: 'v6', config: { config }, configFingerprint: fingerprint(), ...(state.submittedTaskId ? { submittedTaskId: state.submittedTaskId } : {}) } } })
     }
   })
-  await page.route('**/api/v1/prechecks/**', async route => {
+  await page.route('**/api/v2/prechecks/**', async route => {
     state.reads++
     if (state.reads === state.rejectReadAt) {
       await route.fulfill({ status: 503, json: { error: { code: 'SYNTHETIC_UNAVAILABLE', message: '合成读取失败' } } })
@@ -63,6 +63,7 @@ async function openReview(page: Page, storage = false) {
         if (check === 'STORAGE_AUTH') return { check, status: 'UNKNOWN', evidenceCode: 'PRECHECK_BLOCKED_BY_STORAGE_CONNECTIVITY' }
         if (check === 'STORAGE_WRITE') return { check, status: 'UNKNOWN', evidenceCode: 'PRECHECK_BLOCKED_BY_STORAGE_AUTH' }
       }
+      if (check === 'OBJECT_ACCESS') return { check, status: 'PASSED', evidenceCode: 'OBJECT_ACCESSIBLE' }
       return { check, status: 'PASSED', evidenceCode: 'SYNTHETIC_OK' }
     })
     await route.fulfill({ json: { item: {
@@ -79,7 +80,25 @@ async function openReview(page: Page, storage = false) {
   }
 }
 
+test('E03 整库连接成功时提示核对库名和权限，保留提交入口', async ({ page }) => {
+  const review = await openReview(page, false, { scopeKind: 'ALL', database: 'synthetic_missing' })
+  review.state.outcome = 'PASSED'
+  await review.enter()
+  const warning = page.locator('.precheck-list .ant-alert-warning')
+  await expect(warning).toContainText('源库和对象权限尚未核实')
+  await expect(warning).toContainText('synthetic_missing')
+  const row = reviewRows(page, '数据库与对象').filter({ hasText: '全部对象访问' })
+  await expect(row).toContainText('仅验证连接')
+  await expect(row.locator('.ant-badge-status-success')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '提交并启动导出' })).toBeEnabled()
+})
+
 test('导出提交已受理但响应中断时找回同一任务，刷新草稿不再创建提交意图', async ({ page }) => {
+  const receiptKeys: string[] = []
+  page.on('request', request => {
+    const key = request.headers()['idempotency-key']
+    if (key && request.method() === 'GET' && request.url().includes('prechecks/')) receiptKeys.push(key)
+  })
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   const fixture = await openReview(page)
@@ -97,6 +116,7 @@ test('导出提交已受理但响应中断时找回同一任务，刷新草稿�
   expect(fixture.state.starts).toBe(checks)
   expect(fixture.state.submitKeys).toHaveLength(1)
   expect(errors).toEqual([])
+  expect(receiptKeys).toEqual([fixture.state.submitKeys[0]])
 })
 
 function captureErrors(page: Page) {

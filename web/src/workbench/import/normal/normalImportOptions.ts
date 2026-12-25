@@ -53,7 +53,7 @@ export const importExecutionFields: readonly ImportExecutionField[] = [
 export const importPrecheckItems = [
   { check: 'DATABASE_CONNECTIVITY', name: '目标数据库连接', description: '当前租约与凭据绑定的目标数据库连接。', step: normalImportSteps.source },
   { check: 'WRITE_ACCESS', name: '对象写入权限', description: '本次写入、建表与高风险操作所需权限。', step: normalImportSteps.source },
-  { check: 'TOOL_ENVIRONMENT', name: '执行工具', description: '固定 OBLOADER 4.3.5 与 Java 运行环境。', step: normalImportSteps.input },
+  { check: 'TOOL_ENVIRONMENT', name: '执行工具', description: '检查 OBLOADER 与 Java 运行环境。', step: normalImportSteps.input },
   { check: 'NODE_RESOURCE', name: '节点资源', description: '当前节点内存事实与任务资源额度。', step: normalImportSteps.execution },
   { check: 'INPUT_FILES', name: '文件集合', description: '路径可读性、完整匹配集合与文件摘要。', step: normalImportSteps.input },
   { check: 'INPUT_MAPPING', name: '对象与列映射', description: '目标结构、控制文件及列数、列名。', step: normalImportSteps.objects },

@@ -139,7 +139,7 @@ export interface TaskListConditionChip {
 }
 
 const stateNames: Readonly<Record<TaskListState, string>> = {
-  WAITING_SCHEDULE: '等待调度', STARTING: '启动中', RUNNING: '运行中', CANCELLING: '取消中', SUCCEEDED: '成功', FAILED: '失败', CANCELLED: '已取消',
+  WAITING_SCHEDULE: '等待调度', STARTING: '启动中', RUNNING: '运行中', CANCELLING: '取消中', SUCCEEDED: '成功', FAILED: '失败', CANCELLED: '已取消', TIMED_OUT: '已超时',
 }
 const environmentNames: Readonly<Record<TaskEnvironment, string>> = { DEVELOPMENT: '开发', TEST: '测试', STAGING: '预生产', PRODUCTION: '生产' }
 

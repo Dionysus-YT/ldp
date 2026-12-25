@@ -10,7 +10,6 @@ const content = ref<HTMLElement>(), state = useSecurityPolicy(browserApi()), rou
 usePageEntryPosition(content)
 watch(() => route.fullPath, () => { state.reset(); void state.read() }, { flush: 'sync' })
 onMounted(() => { void state.read() })
-const enabled = (value: boolean) => value ? '开启' : '关闭'
 </script>
 
 <template>
@@ -42,19 +41,15 @@ const enabled = (value: boolean) => value ? '开启' : '关闭'
         <div class="settings-group-label"><h3 id="security-controls-title">执行能力与审计</h3></div>
         <div class="settings-group-body">
           <ADescriptions :column="1" size="small" :colon="false" :label-style="{ width: 'min(168px, 40%)', flexShrink: 0, color: 'var(--ob-color-form-secondary)' }" :content-style="{ minWidth: 0 }">
-            <ADescriptionsItem label="控制面真实执行"><ABadge :status="state.policy.value.realExecutionEnabled ? 'success' : 'default'" :text="enabled(state.policy.value.realExecutionEnabled)" /></ADescriptionsItem>
-            <ADescriptionsItem label="普通导入执行"><ABadge :status="state.policy.value.normalImportExecutionEnabled ? 'success' : 'default'" :text="enabled(state.policy.value.normalImportExecutionEnabled)" /></ADescriptionsItem>
-            <ADescriptionsItem label="旁路导入探针"><ABadge :status="state.policy.value.directLoadProbeEnabled ? 'success' : 'default'" :text="enabled(state.policy.value.directLoadProbeEnabled)" /></ADescriptionsItem>
-            <ADescriptionsItem label="旁路导入执行"><ABadge :status="state.policy.value.directLoadExecutionEnabled ? 'success' : 'default'" :text="enabled(state.policy.value.directLoadExecutionEnabled)" /></ADescriptionsItem>
             <ADescriptionsItem label="审计日志保留">未配置期限，当前不自动清理；普通任务日志期限不适用于审计。</ADescriptionsItem>
           </ADescriptions>
-          <p class="orch-context-label">开启仅表示控制面许可，执行仍需满足节点开关、用户授权及任务预检查。</p>
+          <p class="orch-context-label">任务执行需满足用户授权、节点环境、预检查及风险确认要求。</p>
         </div>
       </section>
       <ACollapse ghost class="settings-details">
         <ACollapsePanel key="details" header="配置详情">
           <ADescriptions :column="1" size="small">
-            <ADescriptionsItem label="配置来源">本次控制面启动配置</ADescriptionsItem>
+            <ADescriptionsItem label="配置来源">本次服务端启动配置</ADescriptionsItem>
             <ADescriptionsItem label="密钥来源">本机受保护密钥载体</ADescriptionsItem>
             <ADescriptionsItem label="启动载入时间">{{ state.policy.value.loadedAt }} · UTC</ADescriptionsItem>
             <ADescriptionsItem label="本次读取时间">{{ state.policy.value.capturedAt }} · UTC</ADescriptionsItem>

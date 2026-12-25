@@ -1,15 +1,15 @@
-// Package outputpath 定义导出目录在控制面、Agent 协议与本机文件系统之间一致的安全路径语义。
+// Package outputpath 定义导出目录在服务端、Agent 协议与本机文件系统之间一致的安全路径语义。
 // 它只处理固定导出目录，不能用于任意文件访问或跨平台路径转换。
 package outputpath
 
 import "strings"
 
 const (
-	// PlatformWindowsAMD64 是 Windows AMD64 执行节点的平台标识。
+	// PlatformWindowsAMD64 是 Windows x86_64 执行节点的协议标识。
 	PlatformWindowsAMD64 = "WINDOWS_AMD64"
-	// PlatformLinuxAMD64 是 Linux AMD64 执行节点的平台标识。
+	// PlatformLinuxAMD64 是 Linux x86_64 执行节点的协议标识。
 	PlatformLinuxAMD64 = "LINUX_AMD64"
-	// PlatformLinuxARM64 是 Linux ARM64 执行节点的平台标识。
+	// PlatformLinuxARM64 是 Linux aarch64 执行节点的协议标识。
 	PlatformLinuxARM64 = "LINUX_ARM64"
 )
 

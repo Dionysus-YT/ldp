@@ -24,11 +24,11 @@ async function fixture(page: Page) {
     { id: 'cancelled-complete', displayName: '合成取消百分百进度', type: types[0], state: 'CANCELLED', progress: percent('EXPORT_DATA', 100) },
   ].map(item => ({ ...item, dataSourceId: 'synthetic-source', nodeId: 'synthetic-node', stageEvidence: item.progress ? 'RELIABLE' : 'UNAVAILABLE', progressEvidence: item.progress && 'percent' in item.progress ? 'PERCENT' : 'UNAVAILABLE', reconciliationRequired: false, ownedByCurrentUser: true, submittedAt: time, startedAt: time, updatedAt: time, dataSourceDeleted: false, nodeDeleted: false, cancelRequested: false, availableActions: ['COPY_COMMAND', 'VIEW_LOGS'] }))
   let denied = false
-  await page.route('**/api/v1/tasks**', route => {
+  await page.route('**/api/v2/tasks**', route => {
     const path = new URL(route.request().url()).pathname
     if (denied) return route.fulfill({ status: 403, json: {} })
-    if (path === '/api/v1/tasks/filter-options') return route.fulfill({ json: { dataSources: [], nodes: [], creators: [], environments: [], creatorFilterAvailable: false } })
-    if (path === '/api/v1/tasks') return route.fulfill({ json: { items, totalPages: 1 } })
+    if (path === '/api/v2/tasks/filter-options') return route.fulfill({ json: { dataSources: [], nodes: [], creators: [], environments: [], creatorFilterAvailable: false } })
+    if (path === '/api/v2/tasks') return route.fulfill({ json: { items, totalPages: 1 } })
     const item = items.find(item => item.id === path.split('/')[4])!
     if (path.endsWith('/execution')) return route.fulfill({ json: { item: { state: item.state, stageEvidence: item.stageEvidence, progressEvidence: item.progressEvidence, progress: item.progress, reconciliationRequired: false, startedAt: time, updatedAt: time } } })
     if (path.endsWith('/snapshot')) return route.fulfill({ json: { item: { type: item.type, snapshotVersion: item.type === types[0] ? 'v2' : 'normal-import-v1', dataSourceId: item.dataSourceId, nodeId: item.nodeId, precheckId: 'synthetic-check', configFingerprint: 'synthetic-fingerprint', toolVersion: '4.3.5-RELEASE', metadataVersion: 'synthetic', capabilityVersion: 'synthetic', format: 'CSV' } } })
@@ -137,7 +137,7 @@ test('未知执行状态只展示最后可信进度，不以活跃进度暗示�
   f.items[0]!.state = 'UNKNOWN_STATE'
   await page.goto('/tasks')
   const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: '合成导出进度', exact: true }) })
-  await expect(row).toContainText('状态核对中')
+  await expect(row).toContainText('未知状态')
   await expect(row).toContainText('最后记录')
   await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '63.25')
   await expect(row.getByRole('progressbar')).toHaveClass(/ant-progress-status-normal/)
@@ -145,7 +145,7 @@ test('未知执行状态只展示最后可信进度，不以活跃进度暗示�
     f.items[0]!.state = state
     await page.getByRole('button', { name: '刷新', exact: true }).click()
     await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeEnabled()
-    await expect(row).toContainText('状态核对中')
+    await expect(row).toContainText('未知状态')
     await expect(row).toContainText('最后记录')
     await expect(row.getByRole('progressbar')).toHaveClass(/ant-progress-status-normal/)
   }

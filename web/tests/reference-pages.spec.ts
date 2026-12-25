@@ -11,11 +11,11 @@ test('候选策略读取失败撤下旧节点选项，重试保持原绑定且�
   await mockFacts(page); await page.goto('/exports/new'); await page.getByRole('radio').first().check(); await page.getByRole('button', { name: '下一步：导出内容与对象' }).click(); await chooseDataContent(page)
   const selector = page.locator('.export-node-select'), select = selector.locator('.ant-select')
   await select.click(); await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText('合成执行节点 · Windows · x86_64', { exact: true }).click()
-  await page.route('**/api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT', route => route.fulfill({ status: 503, json: { code: 'EXECUTION_NODE_QUERY_UNAVAILABLE', message: '执行节点候选暂不可用，请稍后重试。', retryable: true } }))
+  await page.route('**/api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT', route => route.fulfill({ status: 503, json: { code: 'EXECUTION_NODE_QUERY_UNAVAILABLE', message: '执行节点候选暂不可用，请稍后重试。', retryable: true } }))
   await selector.getByRole('button', { name: '刷新', exact: true }).click(); await expect(page.getByText(/执行节点候选暂不可用|无法加载可选执行节点/)).toBeVisible()
   await select.click(); await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option')).toHaveCount(0); await page.keyboard.press('Escape')
   await page.screenshot({ path: info.outputPath('candidate-read-failure-clears-options.png'), animations: 'disabled' })
-  await page.route('**/api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT', route => route.fulfill({ json: { items: [{ id: 'synthetic-node', displayName: '合成原节点已恢复', platform: 'WINDOWS_AMD64' }, { id: 'synthetic-another-node', displayName: '合成其他在线节点', platform: 'WINDOWS_AMD64' }] } }))
+  await page.route('**/api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT', route => route.fulfill({ json: { items: [{ id: 'synthetic-node', displayName: '合成原节点已恢复', platform: 'WINDOWS_AMD64' }, { id: 'synthetic-another-node', displayName: '合成其他在线节点', platform: 'WINDOWS_AMD64' }] } }))
   await selector.getByRole('button', { name: '刷新', exact: true }).click(); await expect(select).toContainText('合成原节点已恢复'); await expect(select).not.toContainText('合成其他在线节点')
 })
 
@@ -67,11 +67,11 @@ function catalogGroups(names: Partial<Record<'TABLE' | 'VIEW' | 'FUNCTION' | 'PR
 }
 
 async function mockExportCatalog(page: Page, names: Partial<Record<'TABLE' | 'VIEW' | 'FUNCTION' | 'PROCEDURE' | 'SEQUENCE', string[]>>) {
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     await route.fulfill({ json: { item: {
       id: 'synthetic-catalog', status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
-      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : [],
+      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : input.objectType === 'TABLE' ? names.TABLE ?? [] : [],
       groups: input.objectType === 'ALL' ? catalogGroups(names) : [],
       truncated: false, validUntil: '2099-01-01T00:00:00Z',
     } } })
@@ -89,7 +89,7 @@ async function selectSyntheticTable(page: Page) {
 test('数据源迁移保留分页、编辑焦点和独立 Save/Test', async ({ page }, info) => {
   const unexpected: string[] = []
   page.on('pageerror', (error) => unexpected.push(error.message))
-  await page.route('**/api/v1/**', (route) => route.abort())
+  await page.route('**/api/v2/**', (route) => route.abort())
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto('/data-sources?uiFixture=data-sources')
   await expect(page.getByRole('heading', { name: '数据源管理' })).toBeVisible()
@@ -208,14 +208,15 @@ test('部分导出从节点元数据加载对象并清除跨库旧选择', async
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
   await mockFacts(page)
   const observed: Array<{ database: string; nodeId: string; objectType: string }> = []
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { database: string; nodeId: string; objectType: string; keyword: string }
     observed.push({ database: input.database, nodeId: input.nodeId, objectType: input.objectType })
+    const tables = input.database === 'finance_reporting' ? ['orders', 'users'] : ['fresh_table']
     await route.fulfill({ json: { item: {
       id: `catalog-${observed.length}`, status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
       nodeId: input.nodeId, database: input.database, objectType: input.objectType, keyword: input.keyword,
-      objects: input.objectType === 'DATABASE' ? ['finance_reporting', 'other_db'] : [],
-      groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: input.database === 'finance_reporting' ? ['orders', 'users'] : ['fresh_table'] }) : [],
+      objects: input.objectType === 'DATABASE' ? ['finance_reporting', 'other_db'] : input.objectType === 'TABLE' ? tables : [],
+      groups: [],
       truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
@@ -240,7 +241,7 @@ test('部分导出从节点元数据加载对象并清除跨库旧选择', async
   await expect(candidates.getByRole('checkbox', { name: 'fresh_table' })).toBeVisible()
   await expect(candidates.getByRole('checkbox', { name: 'orders' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '已选 0 项' })).toBeVisible()
-  expect(observed.filter(({ objectType }) => objectType === 'ALL').map(({ database }) => database)).toEqual(['finance_reporting', 'other_db'])
+  expect(observed.filter(({ objectType }) => objectType !== 'DATABASE').map(({ database, objectType }) => [database, objectType])).toEqual([['finance_reporting', 'TABLE'], ['other_db', 'TABLE']])
   await candidates.getByRole('checkbox', { name: 'fresh_table' }).check()
   await page.getByRole('button', { name: '下一步：选择数据格式' }).click()
   await page.getByRole('button', { name: '下一步：执行与输出' }).click()
@@ -265,17 +266,17 @@ test('步骤 2 刷新恢复同会话选择并重新读取目录，数据源修�
   await mockFacts(page)
   let sourceRevision = 101
   const catalogRequests: string[] = []
-  await page.route('**/api/v1/data-sources', (route) => route.fulfill({ json: {
+  await page.route('**/api/v2/data-sources', (route) => route.fulfill({ json: {
     items: DATA_SOURCE_UI_FIXTURES.map((source) => source.id === 'ui-fixture-production-finance-reporting' ? { ...source, revision: sourceRevision } : source),
     total: 7, nextCursor: '',
   } }))
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     catalogRequests.push(input.objectType)
     await route.fulfill({ json: { item: {
       id: `catalog-${catalogRequests.length}`, status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
-      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : [],
-      groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: ['synthetic_table'] }) : [],
+      ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : input.objectType === 'TABLE' ? ['synthetic_table'] : [],
+      groups: [],
       truncated: false, validUntil: '2099-01-01T00:00:00Z',
     } } })
   })
@@ -293,7 +294,8 @@ test('步骤 2 刷新恢复同会话选择并重新读取目录，数据源修�
   await expect(page.getByRole('heading', { name: '已选 1 项' })).toBeVisible()
   await expect(candidates.getByRole('button', { name: '表（1）' })).toBeVisible()
   await expect.poll(() => catalogRequests.filter((type) => type === 'DATABASE').length).toBeGreaterThanOrEqual(2)
-  await expect.poll(() => catalogRequests.filter((type) => type === 'ALL').length).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => catalogRequests.filter((type) => type === 'TABLE').length).toBeGreaterThanOrEqual(2)
+  expect(catalogRequests).not.toContain('ALL')
 
   await page.getByRole('button', { name: '下一步：选择数据格式' }).click()
   await page.reload()
@@ -435,9 +437,9 @@ test('结果集 SQL 工具栏提供本地编辑操作', async ({ page }, info) =
   await page.screenshot({ path: info.outputPath('query-result-toolbar.png'), fullPage: true })
 })
 
-test('旧控制面拒绝数据库目录时提示版本不匹配且下拉保留手动入口', async ({ page }) => {
+test('旧服务端拒绝数据库目录时提示版本不匹配且下拉保留手动入口', async ({ page }) => {
   await mockFacts(page)
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     if (input.objectType === 'DATABASE') {
       await route.fulfill({ status: 422, json: { code: 'EXPORT_OBJECT_CATALOG_FIELDS_INVALID', message: '对象查询条件无效' } })
@@ -446,7 +448,7 @@ test('旧控制面拒绝数据库目录时提示版本不匹配且下拉保留�
     await route.fulfill({ json: { item: {
       id: 'catalog-objects', status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting',
       nodeId: input.nodeId, database: input.database, objectType: input.objectType, keyword: input.keyword,
-      objects: [], groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: ['orders'] }) : [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
+      objects: input.objectType === 'TABLE' ? ['orders'] : [], groups: [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
   await page.goto('/exports/new')
@@ -454,7 +456,7 @@ test('旧控制面拒绝数据库目录时提示版本不匹配且下拉保留�
   await page.getByRole('button', { name: '下一步：导出内容与对象' }).click()
   await page.locator('.export-field-body .ant-select').first().click()
   await page.getByText('合成执行节点 · Windows · x86_64').last().click()
-  await expect(page.getByText('目录查询条件与当前控制面版本不兼容。请更新控制面与 Agent 后重新加载。')).toBeVisible()
+  await expect(page.getByText('目录查询条件与当前服务端版本不兼容。请更新服务端与 Agent 后重新加载。')).toBeVisible()
   await page.getByRole('button', { name: '展开数据库列表' }).click()
   const manualOption = page.locator('.ant-select-dropdown:visible').getByText('手动输入其他数据库', { exact: true })
   await expect(manualOption).toBeVisible(); await manualOption.click()
@@ -590,7 +592,7 @@ test('五万对象完整加载，虚拟列表控制 DOM，尾部搜索和全选�
   const types = ['TABLE', 'VIEW', 'FUNCTION', 'PROCEDURE', 'SEQUENCE'] as const
   const names = Object.fromEntries(types.map(type => [type, Array.from({ length: 10000 }, (_, index) => `${type}_${index}`)]))
   let requests = 0
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async route => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async route => {
     const input = route.request().postDataJSON() as { objectType: string }
     requests++
     await route.fulfill({ json: { item: { id: 'large-catalog', status: 'SUCCEEDED', dataSourceId: 'ui-fixture-production-finance-reporting', ...input,
@@ -660,7 +662,7 @@ test('五类对象从固定元数据目录加载并可同时勾选', async ({ pa
   const names: Record<string, string> = { TABLE: 'table_fixture', VIEW: 'view_fixture', FUNCTION: 'fn_fixture', PROCEDURE: 'proc_fixture', SEQUENCE: 'seq_fixture' }
   const labels: Record<string, string> = { TABLE: '表', VIEW: '视图', FUNCTION: '函数', PROCEDURE: '存储过程', SEQUENCE: '序列' }
   const requested: string[] = []
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     requested.push(input.objectType)
     await route.fulfill({ json: { item: {
@@ -676,7 +678,7 @@ test('五类对象从固定元数据目录加载并可同时勾选', async ({ pa
   await page.getByRole('button', { name: '下一步：导出内容与对象' }).click()
   await chooseDatabase(page)
   const candidates = page.getByRole('region', { name: '选择导出对象' })
-  await expect.poll(() => requested.filter((type) => type !== 'DATABASE').length).toBe(1)
+  await expect.poll(() => requested.filter((type) => type !== 'DATABASE')).toEqual(['TABLE'])
   await expect(page.getByRole('heading', { name: '选择对象(1)' })).toBeVisible()
   await expect(candidates.getByRole('button', { name: '视图（1）' })).toHaveCount(0)
   await page.getByText('导出结构和数据', { exact: true }).click()
@@ -700,7 +702,7 @@ test('五类对象从固定元数据目录加载并可同时勾选', async ({ pa
   await expect(candidates.getByRole('button', { name: '展开序列分类' })).toHaveCount(0)
   await page.getByText('仅导出结构', { exact: true }).click()
   await expect(page.getByRole('heading', { name: '已选 5 项' })).toBeVisible()
-  expect(requested.filter((type) => type !== 'DATABASE')).toEqual(['ALL'])
+  expect(requested.filter((type) => type !== 'DATABASE')).toEqual(['TABLE', 'ALL'])
   await candidates.getByRole('button', { name: '展开序列分类' }).click()
   await page.getByRole('textbox', { name: '搜索候选对象' }).fill('seq_fixture')
   await page.getByRole('button', { name: '搜索或刷新对象' }).click()
@@ -711,7 +713,7 @@ test('五类对象从固定元数据目录加载并可同时勾选', async ({ pa
 
 test('对象目录接口返回 404 时提示版本或授权且不提供手动候选', async ({ page }, info) => {
   await mockFacts(page)
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     await route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '数据源不存在或当前身份无权访问。' } } })
   })
   await page.goto('/exports/new')
@@ -743,7 +745,7 @@ test('对象目录接口返回 404 时提示版本或授权且不提供手动候
 test('对象查询未被节点领取后停止轮询并提示重试', async ({ page }) => {
   await mockFacts(page)
   let requests = 0
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     if (input.objectType === 'DATABASE') {
       await route.fulfill({ json: { item: {
@@ -758,10 +760,10 @@ test('对象查询未被节点领取后停止轮询并提示重试', async ({ pa
       ...input, objects: [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
-  await page.route('**/api/v1/export-object-catalog-queries/catalog-pending', async (route) => {
+  await page.route('**/api/v2/export-object-catalog-queries/catalog-pending', async (route) => {
     await route.fulfill({ json: { item: {
       id: 'catalog-pending', status: 'EXPIRED', dataSourceId: 'ui-fixture-production-finance-reporting',
-      nodeId: 'synthetic-node', database: 'finance_reporting', objectType: 'ALL', keyword: '',
+      nodeId: 'synthetic-node', database: 'finance_reporting', objectType: 'TABLE', keyword: '',
       objects: [], truncated: false, validUntil: '2026-09-30T12:00:00Z',
     } } })
   })
@@ -771,7 +773,7 @@ test('对象查询未被节点领取后停止轮询并提示重试', async ({ pa
   await page.locator('.export-field-body .ant-select').first().click()
   await page.getByText('合成执行节点 · Windows · x86_64').last().click()
   await chooseDatabase(page)
-  await expect(page.getByRole('alert').filter({ hasText: '执行节点未及时完成对象查询' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: '执行节点未及时领取或完成对象查询' })).toBeVisible()
   await expect(page.getByText('手动添加候选对象', { exact: true })).toHaveCount(0)
   await expect.poll(() => requests).toBe(1)
 })
@@ -802,13 +804,13 @@ for (const mode of ['MYSQL', 'ORACLE'] as const) {
     await mockFacts(page)
     await mockExportCatalog(page, { TABLE: ['synthetic_table'] })
     const source = { ...DATA_SOURCE_UI_FIXTURES[0]!, compatibilityMode: mode }
-    await page.route('**/api/v1/data-sources', (route) => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
+    await page.route('**/api/v2/data-sources', (route) => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
     let saved: GeneralizedExportConfig | undefined
-    await page.route('**/api/v1/export-drafts**', async (route) => {
-      if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v1/export-drafts') {
+    await page.route('**/api/v2/task-drafts/export**', async (route) => {
+      if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v2/task-drafts/export') {
         saved = (route.request().postDataJSON() as { config: GeneralizedExportConfig }).config
         await route.fulfill({ json: { id: 'synthetic-checkbox-draft' } })
-      } else if (route.request().url().includes(':preview-command')) {
+      } else if (route.request().url().includes(':preview')) {
         await route.fulfill({ json: { command: 'obdumper --ddl --sql', configFingerprint: 'synthetic-checkbox-fingerprint' } })
       } else {
         await route.fulfill({ json: { item: { id: 'synthetic-checkbox-draft', dataSourceId: source.id, nodeId: 'synthetic-node', revision: 1, configVersion: 'v6', config: { config: saved }, configFingerprint: 'synthetic-checkbox-fingerprint' } } })
@@ -966,7 +968,7 @@ for (const mode of ['MYSQL', 'ORACLE'] as const) {
     page.on('pageerror', (error) => errors.push(error.message))
     await mockFacts(page)
     await mockExportCatalog(page, { TABLE: ['synthetic_table'] })
-    await page.route('**/api/v1/data-sources', (route) => route.fulfill({ json: { items: [{ ...DATA_SOURCE_UI_FIXTURES[0]!, compatibilityMode: mode }], total: 1, nextCursor: '' } }))
+    await page.route('**/api/v2/data-sources', (route) => route.fulfill({ json: { items: [{ ...DATA_SOURCE_UI_FIXTURES[0]!, compatibilityMode: mode }], total: 1, nextCursor: '' } }))
     await page.setViewportSize({ width: 1440, height: 1024 })
     const checkHint = async (label: string, parameter: string) => {
       const hint = page.getByRole('button', { name: `${label}参数说明`, exact: true })
@@ -1060,7 +1062,7 @@ for (const mode of ['MYSQL', 'ORACLE'] as const) {
     await mockFacts(page)
     await mockExportCatalog(page, { TABLE: ['synthetic_table'] })
     const source = { ...DATA_SOURCE_UI_FIXTURES[0]!, compatibilityMode: mode }
-    await page.route('**/api/v1/data-sources', (route) => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
+    await page.route('**/api/v2/data-sources', (route) => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
     await page.setViewportSize({ width: 1440, height: 1024 })
     await page.goto('/exports/new')
     await page.getByRole('radio').first().check()
@@ -1125,11 +1127,11 @@ test('筛选入口保留适用原因，快照与 SCN 在第三步互斥并保留
   await mockFacts(page)
   await mockExportCatalog(page, { TABLE: ['synthetic_table'], VIEW: ['synthetic_view'] })
   let saved: GeneralizedExportConfig | undefined
-  await page.route('**/api/v1/export-drafts**', async (route) => {
-    if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v1/export-drafts') {
+  await page.route('**/api/v2/task-drafts/export**', async (route) => {
+    if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v2/task-drafts/export') {
       saved = (route.request().postDataJSON() as { config: GeneralizedExportConfig }).config
       await route.fulfill({ json: { id: 'synthetic-consistency-draft' } })
-    } else if (route.request().url().includes(':preview-command')) {
+    } else if (route.request().url().includes(':preview')) {
       await route.fulfill({ json: { command: 'obdumper --csv', configFingerprint: 'synthetic-consistency-fingerprint' } })
     } else {
       await route.fulfill({ json: { item: { id: 'synthetic-consistency-draft', dataSourceId: DATA_SOURCE_UI_FIXTURES[0]!.id, nodeId: 'synthetic-node', revision: 1, configVersion: 'v6', config: { config: saved }, configFingerprint: 'synthetic-consistency-fingerprint' } } })
@@ -1207,19 +1209,19 @@ test('导出参数按租户显隐，切换 MySQL 清除 Oracle 专属活动值',
   await mockFacts(page)
   await mockExportCatalog(page, { TABLE: ['synthetic_table'] })
   const base = DATA_SOURCE_UI_FIXTURES[0]!
-  await page.route('**/api/v1/data-sources', (route) => route.fulfill({ json: { items: [base, { ...base, id: 'synthetic-oracle-source', displayName: '合成 Oracle 数据源', compatibilityMode: 'ORACLE' }], total: 2, nextCursor: '' } }))
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async (route) => {
+  await page.route('**/api/v2/data-sources', (route) => route.fulfill({ json: { items: [base, { ...base, id: 'synthetic-oracle-source', displayName: '合成 Oracle 数据源', compatibilityMode: 'ORACLE' }], total: 2, nextCursor: '' } }))
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async (route) => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     const sourceID = new URL(route.request().url()).pathname.split('/').at(-1)!.split(':')[0]
     await route.fulfill({ json: { item: { id: 'synthetic-catalog', status: 'SUCCEEDED', dataSourceId: sourceID, ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : [], groups: input.objectType === 'ALL' ? catalogGroups({ TABLE: ['synthetic_table'] }) : [], truncated: false, validUntil: '2099-01-01T00:00:00Z' } } })
   })
   let saved: GeneralizedExportConfig | undefined
-  await page.route('**/api/v1/export-drafts', async (route) => {
+  await page.route('**/api/v2/task-drafts/export', async (route) => {
     saved = (route.request().postDataJSON() as { config: GeneralizedExportConfig }).config
     await route.fulfill({ json: { id: 'synthetic-mode-draft' } })
   })
-  await page.route('**/api/v1/export-drafts/synthetic-mode-draft', (route) => route.fulfill({ json: { item: { id: 'synthetic-mode-draft', dataSourceId: base.id, nodeId: 'synthetic-node', revision: 1, configVersion: 'v6', config: { config: saved }, configFingerprint: 'synthetic-mode-fingerprint' } } }))
-  await page.route('**/api/v1/export-drafts/synthetic-mode-draft:preview-command', (route) => route.fulfill({ json: { command: 'obdumper --csv', configFingerprint: 'synthetic-mode-fingerprint' } }))
+  await page.route('**/api/v2/task-drafts/export/synthetic-mode-draft', (route) => route.fulfill({ json: { item: { id: 'synthetic-mode-draft', dataSourceId: base.id, nodeId: 'synthetic-node', revision: 1, configVersion: 'v6', config: { config: saved }, configFingerprint: 'synthetic-mode-fingerprint' } } }))
+  await page.route('**/api/v2/task-drafts/export/synthetic-mode-draft:preview', (route) => route.fulfill({ json: { command: 'obdumper --csv', configFingerprint: 'synthetic-mode-fingerprint' } }))
   await page.goto('/exports/new')
   await page.getByRole('radio', { name: /合成 Oracle 数据源/ }).check()
   await page.getByRole('button', { name: /^下一步：/ }).click()
@@ -1460,21 +1462,21 @@ test('导出草稿修改后沿用原标识，预检查通过后仍需提交确�
   let revision = 1
   let stalePrecheck = true
   let input: Record<string, unknown> | undefined
-  await page.route('**/api/v1/export-drafts**', async (route) => {
+  await page.route('**/api/v2/task-drafts/export**', async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
-    if (path === '/api/v1/export-drafts' && request.method() === 'POST') {
+    if (path === '/api/v2/task-drafts/export' && request.method() === 'POST') {
       created += 1
       input = request.postDataJSON() as Record<string, unknown>
       await route.fulfill({ json: { id: 'synthetic-draft' } })
       return
     }
-    if (path === '/api/v1/export-drafts/synthetic-draft' && request.method() === 'PATCH') {
+    if (path === '/api/v2/task-drafts/export/synthetic-draft' && request.method() === 'PATCH') {
       updated += 1
       revision += 1
       input = request.postDataJSON() as Record<string, unknown>
     }
-    if (path.endsWith(':preview-command')) {
+    if (path.endsWith(':preview')) {
       await route.fulfill({ json: { command: 'obdumper --csv -p ******', configFingerprint: `synthetic-fingerprint-${revision}` } })
       return
     }
@@ -1489,7 +1491,7 @@ test('导出草稿修改后沿用原标识，预检查通过后仍需提交确�
     }
     await route.fulfill({ json: { item: { id: 'synthetic-draft', dataSourceId: input?.dataSourceId, nodeId: input?.nodeId, revision, configVersion: 'v6', config: { config: input?.config }, configFingerprint: `synthetic-fingerprint-${revision}` } } })
   })
-  await page.route('**/api/v1/prechecks/**', async (route) => {
+  await page.route('**/api/v2/prechecks/**', async (route) => {
     const checks = ['DATABASE_CONNECTIVITY', 'OBJECT_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'OUTPUT_PATH', 'OUTPUT_EMPTY', 'AVAILABLE_SPACE']
     await route.fulfill({ json: { item: { id: 'synthetic-precheck', draftId: 'synthetic-draft', draftRevision: stalePrecheck ? revision - 1 : revision, configFingerprint: `synthetic-fingerprint-${revision}`, nodeId: 'synthetic-node', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', results: checks.map((check) => ({ check, status: 'PASSED', evidenceCode: 'SYNTHETIC_PASSED' })) } } })
   })
@@ -1553,24 +1555,24 @@ test('导出草稿修改后沿用原标识，预检查通过后仍需提交确�
 test('更换执行节点后创建新草稿以遵守绑定不可变契约', async ({ page }) => {
   await mockFacts(page)
   await mockExportCatalog(page, { TABLE: ['synthetic_table'] })
-  await page.route('**/api/v1/execution-nodes**', (route) => route.fulfill({ json: { items: [
+  await page.route('**/api/v2/execution-nodes**', (route) => route.fulfill({ json: { items: [
     { id: 'synthetic-node', displayName: '合成执行节点', platform: 'WINDOWS_AMD64' },
     { id: 'synthetic-node-2', displayName: '合成执行节点 2', platform: 'WINDOWS_AMD64' },
   ] } }))
   let created = 0
   let updated = 0
   let input: Record<string, unknown> | undefined
-  await page.route('**/api/v1/export-drafts**', async (route) => {
+  await page.route('**/api/v2/task-drafts/export**', async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
-    if (path === '/api/v1/export-drafts' && request.method() === 'POST') {
+    if (path === '/api/v2/task-drafts/export' && request.method() === 'POST') {
       created += 1
       input = request.postDataJSON() as Record<string, unknown>
       await route.fulfill({ json: { id: `synthetic-draft-${created}` } })
       return
     }
     if (request.method() === 'PATCH') updated += 1
-    if (path.endsWith(':preview-command')) {
+    if (path.endsWith(':preview')) {
       await route.fulfill({ json: { command: 'obdumper --csv -p ******', configFingerprint: 'synthetic-fingerprint' } })
       return
     }
@@ -1607,11 +1609,11 @@ test('卸数整改保留空格分隔符、整库排除表、自动压缩与文�
   await mockFacts(page)
   await mockExportCatalog(page, { TABLE: ['synthetic_table'] })
   let saved: { dataSourceId: string; nodeId: string; config: GeneralizedExportConfig } | undefined
-  await page.route('**/api/v1/export-drafts**', async (route) => {
-    if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v1/export-drafts') {
+  await page.route('**/api/v2/task-drafts/export**', async (route) => {
+    if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v2/task-drafts/export') {
       saved = route.request().postDataJSON()
       await route.fulfill({ json: { id: 'format-audit-draft' } })
-    } else if (route.request().url().includes(':preview-command')) {
+    } else if (route.request().url().includes(':preview')) {
       await route.fulfill({ json: { command: 'obdumper --csv', configFingerprint: 'synthetic-format-fingerprint' } })
     } else {
       await route.fulfill({ json: { item: { id: 'format-audit-draft', dataSourceId: saved?.dataSourceId, nodeId: saved?.nodeId, revision: 1, configVersion: 'v6', config: { config: saved?.config }, configFingerprint: 'synthetic-format-fingerprint' } } })

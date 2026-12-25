@@ -15,7 +15,6 @@ export const router = createRouter({
     { path: '/tasks/:id', name: 'task-detail', component: () => import('@/views/TaskDetailView.vue'), meta: { title: '任务详情' } },
     { path: '/templates', name: 'templates', component: () => import('@/views/TemplateCenterView.vue'), meta: { title: '模板中心' } },
     { path: '/nodes', name: 'nodes', component: () => import('@/views/ExecutionNodeView.vue'), meta: { title: '执行节点' }, children: [
-      { path: 'new', name: 'node-new', component: () => import('@/views/ExecutionNodeFormView.vue'), meta: { title: '注册执行节点' } },
       { path: ':id/edit', name: 'node-edit', component: () => import('@/views/ExecutionNodeFormView.vue'), meta: { title: '编辑执行节点' } },
     ] },
     { path: '/nodes/:id', name: 'node-detail', component: () => import('@/views/ExecutionNodeDetailView.vue'), meta: { title: '执行节点详情' } },

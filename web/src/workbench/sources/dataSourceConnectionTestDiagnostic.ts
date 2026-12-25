@@ -37,7 +37,7 @@ export function dataSourceConnectionTestDiagnostic(result: DataSourceConnectionT
       return {
         title: '数据库主机无法解析', stage: '主机名解析', moduleLabel: '连接信息 · ODP 地址', target: 'connection',
         summary: '所选执行节点无法解析当前登记的 ODP 域名，测试尚未进入端口连接和身份认证。',
-        checks: ['确认 ODP 地址拼写正确，且不是仅控制面可解析的内部域名。', '确认所选执行节点的 DNS 配置能够解析该域名。'],
+        checks: ['确认 ODP 地址拼写正确，且不是仅服务端可解析的内部域名。', '确认所选执行节点的 DNS 配置能够解析该域名。'],
       }
     case 'DATABASE_TCP_REFUSED':
       return networkDiagnostic('目标端口拒绝连接', 'ODP 地址与 SQL 端口', '目标主机明确拒绝了 TCP 连接，测试尚未进入身份认证。', ['确认 ODP 服务已经启动并监听当前 SQL 端口。', '确认目标侧防火墙或访问控制没有主动拒绝该执行节点。'])

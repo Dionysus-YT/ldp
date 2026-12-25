@@ -1,6 +1,6 @@
 package logstream
 
-import "ob-data-orch/internal/toolprogress"
+import "ldp/internal/toolprogress"
 
 // ProgressRecord 是已双层脱敏批次中的固定进度事实或完整性中断，不包含日志正文。
 type ProgressRecord struct {

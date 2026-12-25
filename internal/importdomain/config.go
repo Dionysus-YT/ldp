@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ob-data-orch/internal/inputpath"
+	"ldp/internal/inputpath"
 )
 
 const (
@@ -314,6 +314,11 @@ func Normalize(input Config, mode, platform string, complete bool) (Config, []Is
 	}
 	if c.Execution.Memory != "" && !memoryPattern.MatchString(c.Execution.Memory) {
 		add("memory", "INVALID_MEMORY")
+	}
+	c.FilePath = inputpath.LoaderPath(platform, c.FilePath)
+	c.LogPath = inputpath.LoaderPath(platform, c.LogPath)
+	if c.Mapping != nil {
+		c.Mapping.CtlPath = inputpath.LoaderPath(platform, c.Mapping.CtlPath)
 	}
 	for _, field := range []struct{ name, value string }{{"filePath", c.FilePath}, {"logPath", c.LogPath}} {
 		if field.value != "" && (complete || platform != "") && !inputpath.Valid(platform, field.value) {

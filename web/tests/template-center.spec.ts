@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { writeFile } from 'node:fs/promises'
@@ -17,7 +18,7 @@ async function fixture(page: Page, items = [template()]) {
   const consoleErrors: string[] = [], warnings: string[] = []
   page.on('console', message => {
     // 仅识别隔离用例主动注入的 API HTTP 失败；资产、框架和业务脚本错误均保留。
-    const expectedHttp = message.location().url.includes('/api/v1/') && message.text().startsWith('Failed to load resource:')
+    const expectedHttp = message.location().url.includes('/api/v2/') && message.text().startsWith('Failed to load resource:')
     if (message.type() === 'error' && !expectedHttp) consoleErrors.push(message.text())
     if (message.type() === 'warning') warnings.push(message.text())
   })
@@ -28,9 +29,9 @@ async function fixture(page: Page, items = [template()]) {
     await test.info().attach('console-health', { body: JSON.stringify({ errors: consoleErrors, warnings }), contentType: 'application/json' })
   })
   await mockFacts(page)
-  await page.route('**/api/v1/config-templates', route => route.fulfill({ json: { items } }))
-  await page.route('**/api/v1/data-sources', route => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
-  await page.route('**/api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT', route => route.fulfill({ json: { items: [{ id: 'synthetic-node', displayName: '合成节点', platform: 'WINDOWS_AMD64' }] } }))
+  await page.route('**/api/v2/config-templates', route => route.fulfill({ json: { items } }))
+  await page.route('**/api/v2/data-sources', route => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
+  await page.route('**/api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT', route => route.fulfill({ json: { items: [{ id: 'synthetic-node', displayName: '合成节点', platform: 'WINDOWS_AMD64' }] } }))
 }
 async function useFirst(page: Page) { await page.getByRole('button', { name: '使用模板 合成模板 1', exact: true }).click(); await expect(page.getByRole('dialog', { name: '使用模板', exact: true })).toBeVisible() }
 async function bind(page: Page) {
@@ -77,7 +78,7 @@ test('使用与管理资格分别裁剪，旧服务缺少资格保持只读', as
 test('改名字节校验、失败保留与版本冲突不自动覆盖', async ({ page }, info) => {
   await fixture(page)
   let writes = 0
-  await page.route('**/api/v1/config-templates/template-1', route => { writes++; return route.fulfill({ status: 412, json: { code: 'REVISION_CONFLICT' } }) })
+  await page.route('**/api/v2/config-templates/template-1', route => { writes++; return route.fulfill({ status: 412, json: { code: 'REVISION_CONFLICT' } }) })
   await page.goto('/templates'); await more(page, '改名')
   const dialog = page.getByRole('dialog', { name: '改名', exact: true })
   await dialog.getByRole('textbox', { name: '模板名称', exact: true }).fill('中'.repeat(86))
@@ -97,7 +98,7 @@ test('改名字节校验、失败保留与版本冲突不自动覆盖', async ({
 
 test('删除取消零请求，失败不移除，成功只移除模板', async ({ page }) => {
   await fixture(page); let deletes = 0
-  await page.route('**/api/v1/config-templates/template-1', route => { deletes++; return deletes === 1 ? route.fulfill({ status: 503, json: { code: 'TEMPLATE_DELETE_UNAVAILABLE' } }) : route.fulfill({ status: 204 }) })
+  await page.route('**/api/v2/config-templates/template-1', route => { deletes++; return deletes === 1 ? route.fulfill({ status: 503, json: { code: 'TEMPLATE_DELETE_UNAVAILABLE' } }) : route.fulfill({ status: 204 }) })
   await page.goto('/templates'); await more(page, '删除')
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
   expect(deletes).toBe(0)
@@ -112,7 +113,7 @@ test('删除取消零请求，失败不移除，成功只移除模板', async ({
 
 test('创建结果未知冻结绑定，原键重试只进入同类型草稿', async ({ page }, info) => {
   await fixture(page); const writes: { key: string | undefined; body: unknown }[] = []
-  await page.route('**/api/v1/config-templates/template-1:create-draft', route => {
+  await page.route('**/api/v2/config-templates/template-1:create-draft', route => {
     writes.push({ key: route.request().headers()['idempotency-key'], body: route.request().postDataJSON() })
     return writes.length === 1 ? route.fulfill({ status: 503, json: { code: 'TEMPLATE_DRAFT_CREATE_FAILED' } }) : route.fulfill({ json: { templateId: 'template-1', taskType: 'OBDUMPER_EXPORT', draftId: 'synthetic-created' } })
   })
@@ -131,7 +132,7 @@ test('创建结果未知冻结绑定，原键重试只进入同类型草稿', as
 
 test('抽屉键盘关闭回到原按钮，关闭不创建草稿', async ({ page }) => {
   await fixture(page); let writes = 0
-  await page.route('**/api/v1/config-templates/*:create-draft', route => { writes++; return route.fulfill({ status: 500 }) })
+  await page.route('**/api/v2/config-templates/*:create-draft', route => { writes++; return route.fulfill({ status: 500 }) })
   await page.goto('/templates'); await useFirst(page)
   for (let index = 0; index < 8; index++) { await page.keyboard.press('Tab'); expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.ant-drawer-content')))).toBe(true) }
   await page.keyboard.press('Escape')
@@ -162,14 +163,14 @@ test('模板列表和抽屉原生 200% 仍可达', async ({ browserName }, info)
   try {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker')
     const page = await context.newPage(); await fixture(page)
-    await page.goto('http://127.0.0.1:15174/templates')
+    await page.goto(platformTestOrigin() + '/templates')
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const target = (await api.tabs.query({})).find(tab => tab.url.includes('15174/templates'))
+      const target = (await api.tabs.query({})).find(tab => tab.url?.startsWith(origin + '/templates'))
       if (!target) throw new Error('隔离模板页面不存在')
       await api.tabs.setZoom(target.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await useFirst(page)
@@ -183,10 +184,10 @@ test('模板列表和抽屉原生 200% 仍可达', async ({ browserName }, info)
 
 test('普通导入使用自身候选并进入独立向导', async ({ page }) => {
   await fixture(page, [template(2)])
-  await page.route('**/api/v1/data-sources', route => route.fulfill({ json: { items: normalImportSources, total: normalImportSources.length, nextCursor: '' } }))
-  await page.route('**/api/v1/execution-nodes', route => route.fulfill({ json: { items: [normalImportNode] } }))
+  await page.route('**/api/v2/data-sources', route => route.fulfill({ json: { items: normalImportSources, total: normalImportSources.length, nextCursor: '' } }))
+  await page.route('**/api/v2/execution-nodes', route => route.fulfill({ json: { items: [normalImportNode] } }))
   let writes = 0
-  await page.route('**/api/v1/config-templates/template-2:create-draft', route => { writes++; expect(route.request().postDataJSON()).toEqual({ dataSourceId: normalImportSources[0]!.id, nodeId: normalImportNode.id }); return route.fulfill({ json: { templateId: 'template-2', taskType: 'OBLOADER_NORMAL_IMPORT', draftId: 'synthetic-normal-draft' } }) })
+  await page.route('**/api/v2/config-templates/template-2:create-draft', route => { writes++; expect(route.request().postDataJSON()).toEqual({ dataSourceId: normalImportSources[0]!.id, nodeId: normalImportNode.id }); return route.fulfill({ json: { templateId: 'template-2', taskType: 'OBLOADER_NORMAL_IMPORT', draftId: 'synthetic-normal-draft' } }) })
   await page.goto('/templates')
   await page.getByRole('button', { name: '使用模板 合成模板 2', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '使用模板', exact: true })
@@ -202,7 +203,7 @@ test('普通导入使用自身候选并进入独立向导', async ({ page }) => 
 test('首次错误、可信空集合和撤权状态不混淆', async ({ page }) => {
   await fixture(page)
   let status = 503, items: ReturnType<typeof template>[] = []
-  await page.route('**/api/v1/config-templates', route => route.fulfill({ status, json: status === 200 ? { items } : { code: 'SYNTHETIC_UNAVAILABLE' } }))
+  await page.route('**/api/v2/config-templates', route => route.fulfill({ status, json: status === 200 ? { items } : { code: 'SYNTHETIC_UNAVAILABLE' } }))
   await page.goto('/templates')
   await expect(page.getByText('模板读取未完成', { exact: true })).toBeVisible()
   await expect(page.getByText('暂无模板', { exact: true })).toHaveCount(0)

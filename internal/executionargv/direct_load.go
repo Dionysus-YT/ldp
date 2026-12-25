@@ -4,9 +4,9 @@ import (
 	"strconv"
 	"strings"
 
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/directload"
-	"ob-data-orch/internal/parammeta"
+	"ldp/internal/commandgen"
+	"ldp/internal/directload"
+	"ldp/internal/parammeta"
 )
 
 // ValidDirectLoad 只接受旁路已启用的非秘密长参数；普通导入、恢复和自由 SQL 不能混入。

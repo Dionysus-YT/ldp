@@ -1,3 +1,4 @@
+import { importLocalPath } from '../importLocalPath'
 import type { DataSourceSummary, ExecutionNodeSummary } from '@/api/browser'
 import { importContents, importFormats, importObjectTypes, type ImportFormat, type NormalImportForm } from './normalImportForm'
 import { importExecutionFields, importObjectLabels, normalImportSteps } from './normalImportOptions'
@@ -8,14 +9,14 @@ export interface ImportReferenceFacts { source?: DataSourceSummary; node?: Execu
 function containsControl(value: string) { return Array.from(value).some(character => character.charCodeAt(0) < 32) }
 
 export function isNormalImportSource(source: DataSourceSummary): boolean {
-  return source.state === 'ENABLED' && source.lastTestStatus === 'SUCCEEDED' && source.connectionKind === 'ODP'
+  return source.state === 'ENABLED' && source.lastTestStatus === 'SUCCEEDED'
+    && (source.connectionKind === 'ODP' || (source.connectionKind === 'OBSERVER_DIRECT' && !source.clusterName))
     && ['MYSQL', 'ORACLE'].includes(source.compatibilityMode)
 }
 
-// 路径只做匹配平台的语法检查，原字符串保留；不推断目录存在、权限或文件集合。
 export function isImportAbsolutePath(path: string, platform?: ExecutionNodeSummary['platform']): boolean {
   if (!path || containsControl(path)) return false
-  if (platform === 'WINDOWS_AMD64') return /^[a-zA-Z]:[\\/]/.test(path) && !/[<>"|?*]/.test(path.slice(2)) && !path.slice(2).includes(':')
+  if (platform === 'WINDOWS_AMD64') return /^[a-zA-Z]:\\[^<>":|?*]*$/.test(importLocalPath(path, platform))
   if (platform === 'LINUX_AMD64' || platform === 'LINUX_ARM64') return path.startsWith('/')
   return false
 }
@@ -40,6 +41,7 @@ export function importAvailableObjectTypes(form: NormalImportForm, mode?: string
 
 // 活动配置用于本地摘要与校验；不是请求 DTO，更不是 argv 或可执行命令。
 export function projectNormalImport(form: NormalImportForm, facts: ImportReferenceFacts) {
+  const localPath = (path: string) => importLocalPath(path, facts.node?.platform)
   const traits = importTraits(form)
   const fields = traits.format ? form.formats[traits.format] : undefined
   const parser: Record<string, string | boolean> = {}
@@ -72,7 +74,7 @@ export function projectNormalImport(form: NormalImportForm, facts: ImportReferen
   // 显式列名单冲突时不擅自选边；保留原输入供修正，活动摘要不带冲突名单，校验负责阻断。
   const mapping = fields ? {
     kind: fields.mapping,
-    ...(fields.mapping === 'CONTROL' ? { ctlPath: fields.ctlPath } : {}),
+    ...(fields.mapping === 'CONTROL' ? { ctlPath: localPath(fields.ctlPath) } : {}),
     ...(fields.mapping === 'EXPLICIT' && !(fields.includeColumns.trim() && fields.excludeColumns.trim()) ? { includeColumns: fields.includeColumns, excludeColumns: fields.excludeColumns } : {}),
     ...(fields.excludeDataTypes ? { excludeDataTypes: fields.excludeDataTypes } : {}),
   } : undefined
@@ -86,8 +88,8 @@ export function projectNormalImport(form: NormalImportForm, facts: ImportReferen
     dataSourceId: form.dataSourceId, sourceRevision: facts.source?.revision, credentialRevision: facts.source?.credentialRevision,
     compatibilityMode: facts.source?.compatibilityMode, environment: facts.source?.environment,
     nodeId: form.nodeId, nodeRevision: facts.node?.revision, platform: facts.node?.platform,
-    database: form.database, filePath: form.filePath, fileSuffix: form.fileSuffix, fileEncoding: form.fileEncoding,
-    fileRegex: form.fileRegex, logPath: form.logPath, content: importContents.includes(form.content) ? form.content : '', format: traits.format,
+    database: form.database, filePath: localPath(form.filePath), fileSuffix: form.fileSuffix, fileEncoding: form.fileEncoding,
+    fileRegex: form.fileRegex, logPath: localPath(form.logPath), content: importContents.includes(form.content) ? form.content : '', format: traits.format,
     scope: form.scope, objects, excludeTables: form.scope === 'ALL' || objects.table ? form.excludeTables : '',
     parser, mapping, execution, compatMysql: traits.hasDdl && facts.source?.compatibilityMode === 'MYSQL' && form.compatMysql,
     compatMysqlVersion: traits.hasDdl && facts.source?.compatibilityMode === 'MYSQL' && form.compatMysql ? form.compatMysqlVersion : '',
@@ -102,13 +104,13 @@ export function validateNormalImport(form: NormalImportForm, facts: ImportRefere
   const config = projectNormalImport(form, facts)
   const traits = importTraits(form)
   if (config.compatMysql && !['mysql56', 'mysql57', 'mysql80'].includes(config.compatMysqlVersion)) add(normalImportSteps.execution, 'compatMysqlVersion', '请选择源 MySQL 版本：5.6、5.7 或 8.0。')
-  if (!facts.source || !isNormalImportSource(facts.source)) add(normalImportSteps.source, 'dataSourceId', '请选择已启用、基础连接测试成功的 ODP 数据源。')
-  if (!form.database.trim() || containsControl(form.database)) add(normalImportSteps.source, 'database', '请填写有效的目标数据库 / Schema。')
+  if (!facts.source || !isNormalImportSource(facts.source)) add(normalImportSteps.source, 'dataSourceId', '请选择已启用且基础连接测试成功的数据源。')
   if (!facts.node?.acceptsNewTasks) add(normalImportSteps.input, 'nodeId', '请选择当前可接收任务的执行节点；普通导入资格仍待任务预检查。')
   if (!isImportAbsolutePath(form.filePath, facts.node?.platform)) add(normalImportSteps.input, 'filePath', '请填写与执行节点平台匹配的本地绝对路径。')
   if (form.logPath && !isImportAbsolutePath(form.logPath, facts.node?.platform)) add(normalImportSteps.input, 'logPath', '日志目录必须是执行节点上的绝对路径。')
   if (containsControl(form.fileSuffix)) add(normalImportSteps.input, 'fileSuffix', '文件后缀不能包含控制字符。')
   if (form.fileRegex.includes(String.fromCharCode(0))) add(normalImportSteps.input, 'fileRegex', '文件正则不能包含空字符；正则语义由工具预检查核对。')
+  if (!form.database.trim() || containsControl(form.database)) add(normalImportSteps.objects, 'database', '请填写有效的目标数据库 / Schema。')
   if (!importContents.includes(form.content)) add(normalImportSteps.input, 'content', '请选择导入结构和数据、仅导入数据或仅导入结构。')
   if (traits.structuredData && !traits.format) add(normalImportSteps.input, 'format', '请选择一种数据格式；当前仅支持 CSV、CUT、SQL。')
   const fields = traits.format ? form.formats[traits.format] : undefined

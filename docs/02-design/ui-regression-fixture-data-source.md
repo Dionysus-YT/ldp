@@ -68,7 +68,7 @@ Fixture 模式下，现役 `SourceWorkspace` 和 `SourceEditor` 使用内存数�
 每次影响数据源管理页面的视觉或交互修改，至少检查：
 
 - 1920×1080、1440×1024、1280×720 下没有非预期整表横向滚动；
-- 表格行高、可见列和低优先级 metadata 按 [P0 MASTER](../../design-system/MASTER.md#8-responsive-architecture) 的密度与降级规则验证；
+- 表格行高、可见列和低优先级 metadata 按 [P0 MASTER](../../design-system/MASTER.md#9-responsive-architecture) 的密度与降级规则验证；
 - 长名称只截断本列，不抬高行高；完整值仍可获得；
 - Host、Port、Tenant、Username 能快速纵向扫描；
 - 环境、连接测试与可用状态不混用业务含义；

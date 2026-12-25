@@ -1,16 +1,25 @@
+import { isKnownTaskState } from './taskStatePresentation'
 import type { TaskExecution, TaskListAction, TaskListItem, TaskLog, TaskSnapshot, TaskSnapshotGroup } from '@/api/browser'
 
 /** 主操作仍须在服务端资格中；状态只决定已有资格的显示顺序。 */
-export function taskDetailPrimary(task?: Pick<TaskListItem, 'state' | 'availableActions'>): TaskListAction | undefined {
-  if (!task) return
-  const order: readonly TaskListAction[] = task.state === 'SUCCEEDED' ? ['SAVE_TEMPLATE'] : task.state === 'FAILED' ? ['CHECKPOINT_RESUME', 'REBUILD_FROM_CONFIG'] : task.state === 'CANCELLED' ? ['REBUILD_FROM_CONFIG'] : ['CANCEL']
+export function taskDetailPrimary(task?: Pick<TaskListItem, 'state' | 'availableActions' | 'waitingReasonCode'>): TaskListAction | undefined {
+  if (!task || !isKnownTaskState(task.state)) return
+  if (task.state === 'WAITING_SCHEDULE' && task.waitingReasonCode === 'CREDENTIAL_ROTATED' && task.availableActions.includes('REBUILD_FROM_CONFIG')) return 'REBUILD_FROM_CONFIG'
+  const order: readonly TaskListAction[] = task.state === 'SUCCEEDED' ? ['SAVE_TEMPLATE'] : task.state === 'FAILED' ? ['CHECKPOINT_RESUME', 'REBUILD_FROM_CONFIG'] : task.state === 'CANCELLED' || task.state === 'TIMED_OUT' ? ['REBUILD_FROM_CONFIG'] : ['CANCEL']
   return order.find(action => task.availableActions.includes(action))
+}
+
+/** 等待原因不授予操作资格，提示只引用当前可用的入口。 */
+export function credentialRotationAdvice(actions: readonly TaskListAction[] = []): string {
+  if (actions.includes('REBUILD_FROM_CONFIG')) return '请选择“基于原配置新建”，使用更新后的凭据重新验证并提交。原任务不会自动启动。'
+  if (actions.includes('CANCEL')) return '原任务不会自动启动。可取消此任务，再联系有权限的人员重新验证并提交。'
+  return '原任务不会自动启动。请联系有权限的人员使用更新后的凭据重新验证并提交。'
 }
 
 /** 只识别工具明确标注的 ERROR，不把全部 stderr 当作错误。 */
 export function taskLogIsError(record: TaskLog): boolean { return /\[ERROR\]/.test(record.message) && !/\bSystem exit \d+\b/i.test(record.message) }
 export function taskLogSource(kind: string): string { return ({ STDOUT: '标准输出', STDERR: '标准错误', TOOL_FILE: '工具日志', AGENT_EVENT: 'Agent 事件' })[kind] ?? kind }
-export function taskOperationLabel(action: string): string { return ({ TASK_SUBMITTED: '提交任务', TASK_CLAIMED: 'Agent 领取', TASK_CANCELLATION_REQUESTED: '请求取消', TASK_CANCELLATION_NOOP: '取消未改变终态', TASK_CANCELLATION_TIMEOUT: '取消超时核对', TASK_RESUMED_FROM_CHECKPOINT: '从检查点继续', TASK_EXECUTION_LEASE_EXPIRED: '执行租约过期', TASK_EXECUTION_RECONCILIATION_REQUIRED: '请求状态核对', TASK_TEMPLATE_SAVED: '保存模板', TASK_DRAFT_DERIVED: '派生草稿', STARTING: '开始启动', RUNNING: '工具运行', PROCESS_STARTED: '进程启动', SUCCEEDED: '执行成功', FAILED: '执行失败', CANCELLED: '确认取消' } as Record<string, string>)[action] ?? action }
+export function taskOperationLabel(action: string): string { return ({ TIMED_OUT: '核对超时', TASK_EXECUTION_TIMED_OUT: '核对超时', TASK_SUBMITTED: '提交任务', TASK_CLAIMED: 'Agent 领取', TASK_CANCELLATION_REQUESTED: '请求取消', TASK_CANCELLATION_NOOP: '取消未改变终态', TASK_CANCELLATION_TIMEOUT: '取消超时核对', TASK_RESUMED_FROM_CHECKPOINT: '从检查点继续', TASK_EXECUTION_LEASE_EXPIRED: '执行租约过期', TASK_EXECUTION_RECONCILIATION_REQUIRED: '请求状态核对', TASK_TEMPLATE_SAVED: '保存模板', TASK_DRAFT_DERIVED: '派生草稿', STARTING: '开始启动', RUNNING: '工具运行', PROCESS_STARTED: '进程启动', SUCCEEDED: '执行成功', FAILED: '执行失败', CANCELLED: '确认取消' } as Record<string, string>)[action] ?? action }
 export function taskOperationResult(result: string): string { return ({ SUCCEEDED: '成功', FAILED: '失败', DENIED: '拒绝', RECORDED: '已记录' } as Record<string, string>)[result] ?? '未知' }
 
 /** 结果失败优先于远端取证说明；未上报结果时不提前给出结论。 */

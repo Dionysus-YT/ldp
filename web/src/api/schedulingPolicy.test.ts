@@ -15,7 +15,7 @@ describe('调度策略安全投影', () => {
     const read = vi.fn(async () => ({ item: base() })), write = vi.fn(async () => ({ item: { revision: 2, changed: true, replayed: false } }))
     const api = createSchedulingPolicyApi({ read, write }), controller = new AbortController(), body = { maxConcurrentExecutions: 8, reason: '合成并发上限', confirmed: true }
     await api.getSchedulingPolicy(controller.signal); await api.changeSchedulingPolicy(1, body, 'synthetic-key', controller.signal)
-    expect(write).toHaveBeenCalledWith('/api/v1/settings/scheduling', body, 1, 'synthetic-key', controller.signal)
+    expect(write).toHaveBeenCalledWith('/api/v2/settings/scheduling', body, 1, 'synthetic-key', controller.signal)
     write.mockResolvedValueOnce({ item: { revision: 3, changed: true, replayed: false } }); await expect(api.changeSchedulingPolicy(1, body, 'synthetic-key')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
   })
 })

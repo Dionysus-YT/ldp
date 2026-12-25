@@ -14,6 +14,7 @@ import TaskActionMenu from '@/workbench/tasks/TaskActionMenu.vue'
 import TaskDraftList from '@/workbench/tasks/TaskDraftList.vue'
 import TaskProgress from '@/workbench/tasks/TaskProgress.vue'
 import { Tabs as ATabs, TabPane as ATabPane } from 'ant-design-vue'
+import { isKnownTaskState, waitingReasons } from '@/workbench/tasks/taskStatePresentation'
 import { taskHistoricalName, taskMoreActions, taskNeedsReconciliation, taskRowPrimary, taskStageLabel, taskStateBadgeStatus, taskStateLabel, taskTypeLabel } from '@/workbench/tasks/taskListPresentation'
 import { hasTaskListConditions } from '@/workbench/tasks/taskListQuery'
 import { taskDateTimeText, taskDurationText, taskEnvironmentLabel } from '@/workbench/tasks/taskStatePresentation'
@@ -74,9 +75,9 @@ function rowAction(task: TaskListItem, action: string) { actions.request(task, a
       <AAlert v-if="failure && tasks.length" class="orch-feedback" type="error" message="刷新未完成" :description="`${failure} 当前仍展示上一次加载的任务。`" show-icon><template #action><AButton @click="list.refresh()">重试</AButton></template></AAlert>
       <AAlert v-if="actionFailure" class="orch-feedback" type="error" message="操作未完成" :description="actionFailure" show-icon />
 
-      <ATabs :active-key="activeView" :destroy-inactive-tab-pane="true" @change="switchView">
+      <ATabs class="orch-management orch-sheet" :active-key="activeView" :destroy-inactive-tab-pane="true" @change="switchView">
         <ATabPane key="submitted" tab="已提交任务">
-          <section v-if="activeView === 'submitted'" class="orch-management" aria-label="任务列表">
+          <section v-if="activeView === 'submitted'" aria-label="任务列表">
             <div class="orch-table-meta">
               <h2>任务列表</h2>
               <div class="task-page-actions">
@@ -105,6 +106,8 @@ function rowAction(task: TaskListItem, action: string) { actions.request(task, a
                   <template v-else-if="column.key === 'state'">
                     <ABadge :status="taskStateBadgeStatus(task)" :text="taskStateLabel(task)" />
                     <span v-if="taskStageLabel(task)" class="task-secondary">{{ taskStageLabel(task) }}</span>
+                    <span v-if="!isKnownTaskState(task.state)">请检查版本兼容性</span>
+                    <span v-if="task.waitingReasonCode">{{ waitingReasons[task.waitingReasonCode] }}</span>
                     <ATag v-if="taskNeedsReconciliation(task)" color="warning" class="task-flag">状态核对中</ATag>
                     <ATag v-else-if="task.cancelRequested && task.state !== 'CANCELLING'" class="task-flag">取消请求中</ATag>
                   </template>

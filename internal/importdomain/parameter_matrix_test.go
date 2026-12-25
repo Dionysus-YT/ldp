@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/executionargv"
-	"ob-data-orch/internal/parammeta"
+	"ldp/internal/commandgen"
+	"ldp/internal/executionargv"
+	"ldp/internal/parammeta"
 )
 
 // 参数矩阵只验证合成配置到执行边界，不代替真实工具语义和目标库结果。
@@ -144,7 +144,7 @@ func Test普通导入72参数配置生成与执行边界矩阵(t *testing.T) {
 	}
 }
 
-// matrixRequest 模拟控制面受管上下文，仅使用合成引用且按配置派生清理确认。
+// matrixRequest 模拟服务端受管上下文，仅使用合成引用且按配置派生清理确认。
 func matrixRequest(c Config) commandgen.Request {
 	fields := []commandgen.FieldInput{
 		{Name: "--host", Source: commandgen.SourceDataSource, Value: commandgen.Value{Kind: commandgen.ValueString, String: "synthetic.invalid"}},

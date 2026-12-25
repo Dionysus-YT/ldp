@@ -13,7 +13,7 @@ test('同实例节点和范围切换隔离迟到请求；授权失败清空任�
   const held: Route[] = []
   const seen: string[] = []
   let reject = false
-  await page.route('**/api/v1/tasks?*', async route => {
+  await page.route('**/api/v2/tasks?*', async route => {
     const url = new URL(route.request().url()); const node = url.searchParams.get('nodeId')!; seen.push(`${node}:${url.searchParams.get('scope')}`)
     if (node === 'A' || node === 'C') { held.push(route); return }
     if (reject) { await route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '合成权限已撤销' } }); return }

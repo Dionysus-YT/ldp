@@ -4,13 +4,18 @@
 /.qoder/
 /.firecrawl/
 
-# 本地构建产物（控制面/Agent 二进制为本地构建工件，按 AGENTS.md 6.1 删除后重建，不纳入 Git）
+# 本地构建产物（含历史组件名）
 /control-plane
 /control-plane.exe
 /agent
 /agent.exe
+/ldp_server
+/ldp_server.exe
+/ldp_agent
+/ldp_agent.exe
 
 # Local runtime output
+/.tmp-login-preview/
 /ob-data/
 /tmp/
 /artifacts/
@@ -41,5 +46,6 @@ __pycache__/
 Thumbs.db
 
 # IDE/Agent tool configuration
+/.claude/launch.json
 /.codex/
 /.codex-diagnose-precheck/

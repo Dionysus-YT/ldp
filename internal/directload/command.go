@@ -1,12 +1,12 @@
 package directload
 
 import (
-	"ob-data-orch/internal/commandgen"
+	"ldp/internal/commandgen"
 	"strconv"
 )
 
 // Fields 把已规范化配置映射给唯一生成器，不读取秘密、不拼接 Shell，不把客户端事实写入命令。
-// 数据源连接、数据库与凭据引用由控制面使用已授权快照另外提供。
+// 数据源连接、数据库与凭据引用由服务端使用已授权快照另外提供。
 func Fields(c Config) []commandgen.FieldInput {
 	var fields []commandgen.FieldInput
 	text := func(name, value string) {

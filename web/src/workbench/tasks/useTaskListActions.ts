@@ -1,3 +1,4 @@
+import { requestUUID, copyPlainText } from '@/platform/httpBrowser'
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { browserApi, taskDetailErrorMessage, type BrowserApi, type TaskListAction, type TaskListItem } from '@/api/browser'
@@ -25,7 +26,7 @@ type TaskActionOutcome = { readonly kind: 'NOTICE'; readonly text: string } | { 
 export function useTaskListActions(deps: TaskListActionDependencies) {
   let controller = new AbortController()
   let api = (deps.createApi ?? browserApi)(controller.signal)
-  const copyText = deps.copyText ?? (value => navigator.clipboard.writeText(value))
+  const copyText = deps.copyText ?? (value => copyPlainText(value))
   const busyTaskId = ref('')
   const failure = ref('')
   const notice = ref('')
@@ -119,7 +120,7 @@ export function useTaskListActions(deps: TaskListActionDependencies) {
     const name = templateName.value.trim()
     templateNameError.value = validateTemplateName(name)
     if (templateNameError.value) return
-    if (!templateRequest || templateRequest.taskId !== task.id || templateRequest.name !== name) templateRequest = { taskId: task.id, name, key: crypto.randomUUID() }
+    if (!templateRequest || templateRequest.taskId !== task.id || templateRequest.name !== name) templateRequest = { taskId: task.id, name, key: requestUUID() }
     const key = templateRequest.key
     return run(task, '保存模板失败。', false, async () => { await withTemplateWriteDeadline(() => api.saveTaskTemplate(task.id, name, key), controller.signal); return { kind: 'NOTICE', text: `模板「${name}」已保存。` } })
   }

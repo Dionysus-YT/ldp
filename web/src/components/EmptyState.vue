@@ -4,8 +4,11 @@ defineProps<{ title: string; description: string; action?: string }>()
 defineEmits<{ action: [] }>()
 </script>
 <template>
-  <Empty>
-    <template #description><h2>{{ title }}</h2><p>{{ description }}</p></template>
+  <Empty class="orch-empty-state">
+    <template #description>
+      <h2>{{ title }}</h2>
+      <p v-if="description">{{ description }}</p>
+    </template>
     <AButton v-if="action" type="primary" @click="$emit('action')">{{ action }}</AButton>
     <slot />
   </Empty>

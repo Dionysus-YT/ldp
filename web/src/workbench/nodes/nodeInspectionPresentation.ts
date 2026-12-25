@@ -1,4 +1,4 @@
-import type { ExecutionNodeDetail, NodeInspectionItem, NodeRuntimeInspection, NodeActivityItem } from '@/api/browser'
+import type { ExecutionNodeDetail, NodeInspectionItem, NodeRuntimeInspection } from '@/api/browser'
 
 export const inspectionLabels: Record<NodeInspectionItem['kind'], string> = { JAVA_RUNTIME: 'Java 环境', OBDUMPER_RUNTIME: '导出工具', OBLOADER_RUNTIME: '导入工具', CONNECTOR: '数据库连接组件', WORKSPACE: '工作目录', LOG_QUEUE: '日志缓存目录', TOOL_LOG: '工具日志目录', DIRECT_LOAD_CONFIG: '旁路导入配置', RESOURCES: '系统资源', RUNTIME_LAYOUT: '工具安装完整性' }
 export const inspectionStatusLabels: Record<NodeInspectionItem['status'], string> = { PASSED: '通过', FAILED: '未通过', UNKNOWN: '未确认', NOT_APPLICABLE: '不适用' }
@@ -19,25 +19,25 @@ export function inspectionItemGuidance(item: NodeInspectionItem): { reason: stri
       return { reason: `${name}的启动文件不可执行。`, action: '请核对安装文件完整性及 Agent 运行账号的执行权限，再重新检查。' }
     case 'VERSION_UNSUPPORTED': {
       if (!['JAVA_RUNTIME', 'OBDUMPER_RUNTIME', 'OBLOADER_RUNTIME'].includes(item.kind)) return { reason: '这项组件的版本没有通过校验。', action: '请按安装说明核对组件版本，再重新检查。' }
-      const expected = item.kind === 'JAVA_RUNTIME' ? 'Java 8' : '4.3.5'
-      return { reason: `${item.version ? `检测到版本 ${item.version}` : '检测到不支持的版本'}，当前要求 ${expected}。`, action: item.kind === 'JAVA_RUNTIME' ? '在「编辑节点」中选择 Java 8 的程序位置，再重新检查。' : '使用完整的官方 4.3.5 工具包，更新「工具安装目录」后重新检查。' }
+      if (item.kind === 'JAVA_RUNTIME') return { reason: `${item.version ? `检测到版本 ${item.version}` : '检测到不支持的版本'}，当前要求 Java 8。`, action: '在「编辑节点」中选择 Java 8 的程序位置，再重新检查。' }
+      return { reason: `${name}版本不兼容。`, action: '从「执行节点」下载匹配的 OB Loader/Dumper 安装包，更新「工具安装目录」后重新检查。' }
     }
     case 'VERSION_PROBE_NOT_REQUESTED':
-      return { reason: '本次没有执行版本检查，尚不能确认实际版本。', action: '若节点待授权，请点击「授权并检查环境」；已授权时请确认控制面与 Agent 已同步更新后重新检查。' }
+      return { reason: '本次没有执行版本检查，尚不能确认实际版本。', action: '若节点待授权，请点击「授权并检查环境」；已授权时请确认服务端与 Agent 已同步更新后重新检查。' }
     case 'VERSION_PROBE_TIMEOUT':
       return { reason: '版本查询超过等待时间，尚未取得结果。', action: '确认 Agent 与 Java 可正常运行后重新检查；若反复超时，请检查 Agent 运行日志。' }
     case 'VERSION_OUTPUT_INVALID':
-      return { reason: '版本查询返回的信息中没有可确认的唯一版本号。', action: item.kind === 'JAVA_RUNTIME' ? '请核对 Java 8 安装是否完整，再重新检查。' : '请核对是否使用完整的官方 4.3.5 工具包，再重新检查。' }
+      return { reason: '版本查询返回的信息中没有可确认的唯一版本号。', action: item.kind === 'JAVA_RUNTIME' ? '请核对 Java 8 安装是否完整，再重新检查。' : '请核对是否使用完整的官方工具包，再重新检查。' }
     case 'VERSION_UNAVAILABLE':
       return { reason: '版本查询未能完成，尚不能确认实际版本。', action: '确认 Agent 在线后重新检查；若仍失败，请检查 Java 安装和 Agent 运行日志。' }
     case 'CONFIG_INVALID':
-      return { reason: item.kind === 'DIRECT_LOAD_CONFIG' ? '旁路导入配置文件的格式或内容无法通过校验。' : '工具安装布局或必需组件没有通过校验。', action: item.kind === 'DIRECT_LOAD_CONFIG' ? '请按官方工具说明核对配置文件。' : '请按安装说明核对完整的 4.3.5 工具包、支持平台及所需组件，再重新检查。' }
+      return { reason: item.kind === 'DIRECT_LOAD_CONFIG' ? '旁路导入配置文件的格式或内容无法通过校验。' : '工具安装布局或必需组件没有通过校验。', action: item.kind === 'DIRECT_LOAD_CONFIG' ? '请按官方工具说明核对配置文件。' : '请按安装说明核对完整的工具包、支持平台及所需组件，再重新检查。' }
     case 'NOT_CONFIGURED':
       return { reason: '尚未取得这项配置。', action: item.required ? '请补齐所需配置后重新检查。' : '需要使用该功能时，再按安装说明补齐配置。' }
     case 'SAMPLING_UNAVAILABLE':
       return { reason: item.kind === 'RESOURCES' ? 'Agent 尚未取得完整的系统资源信息。' : 'Agent 尚未完成这项核验。', action: '确认 Agent 正常运行并可访问所需文件后，重新检查。' }
     default:
-      return { reason: '尚未取得可解释的检查结果。', action: '请重新检查；若仍无结果，请确认控制面与 Agent 已同步更新。' }
+      return { reason: '尚未取得可解释的检查结果。', action: '请重新检查；若仍无结果，请确认服务端与 Agent 已同步更新。' }
   }
 }
 
@@ -52,12 +52,7 @@ export function inspectionBlockingSummary(inspection: NodeRuntimeInspection): st
 
 export function inspectionEmptyMessage(check: ExecutionNodeDetail['environmentCheck']): string {
   if (check?.status === 'PENDING') return '正在等待 Agent 返回检查结果；可稍后点击「刷新」查看。'
-  if (check?.status === 'FAILED') return '本次检查没有返回逐项结果。请确认控制面与 Agent 已同步更新后重新检查。'
+  if (check?.status === 'FAILED') return '本次检查没有返回逐项结果。请确认服务端与 Agent 已同步更新后重新检查。'
   if (check?.status === 'PASSED') return '上次检查通过，但未提供逐项明细；可重新检查以取得明细。'
   return '还没有环境检查结果。Agent 在线后可点击「检查节点环境」。'
 }
-
-export const activityLabels: Record<string, string> = { EXECUTION_NODE_CREATED: '注册节点', EXECUTION_NODE_UPDATED: '编辑节点', EXECUTION_NODE_ENABLED: '启用节点', EXECUTION_NODE_ARCHIVED: '历史归档', EXECUTION_NODE_DELETED: '删除节点', AGENT_ENROLLMENT_ISSUED: '签发关联材料', AGENT_ENROLLED: 'Agent 完成关联', EXECUTION_NODE_ENVIRONMENT_CHECK_REQUESTED: '请求环境检查', EXECUTION_NODE_ENVIRONMENT_CHECK_REQUEUED: '重新排队环境检查', EXECUTION_NODE_ENVIRONMENT_CHECK_COMPLETED: '环境检查回传' }
-
-export function activitySourceLabel(source: NodeActivityItem['source'] | 'UNKNOWN' | undefined): string { return source === 'SUBJECT' ? '用户操作' : source === 'AGENT' ? 'Agent 上报' : source === 'SYSTEM' ? '系统' : '尚无来源记录' }
-export function activityResultLabel(result: NodeActivityItem['result']): string { return result === 'SUCCEEDED' ? '完成' : result === 'FAILED' ? '失败' : '拒绝' }

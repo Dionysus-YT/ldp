@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { expect, test, type Page } from '@playwright/test'
 import { normalImportNode, normalImportSources } from './fixtures/normal-import'
 
@@ -5,25 +6,25 @@ const account = (page: Page) => page.getByRole('button', { name: /^(当前用户
 const passwordDialog = (page: Page) => page.getByRole('dialog', { name: '修改密码', exact: true })
 
 async function fixture(page: Page, result = 'success', username = 'admin') {
-  await page.context().grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:15174' })
+  await page.context().grantPermissions(['local-network-access'], { origin: platformTestOrigin() })
   const errors: string[] = [], writes: { csrf: string | undefined; current: boolean; next: boolean }[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
-    if (message.type() === 'error' && !/\/api\/v1\/session\/password$/.test(message.location().url)) errors.push(message.text())
+    if (message.type() === 'error' && !/\/api\/v2\/session\/password$/.test(message.location().url)) errors.push(message.text())
   })
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
   // 镜像认证 Handler 的 HTML 注入，直接渲染已核实用户名，不依赖前端写死账户。
   await page.route('**/data-sources?uiFixture=data-sources', async route => {
     const response = await route.fetch()
-    await route.fulfill({ response, body: (await response.text()).replaceAll('local-mvp-username-v1', username) })
+    await route.fulfill({ response, body: (await response.text()).replaceAll('ldp-username-v1', username) })
   })
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/v1/session') return route.fulfill({ json: { username } })
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/storage-credentials') return route.fulfill({ json: { items: [] } })
-    if (path === '/api/v1/session/password') {
+    if (path === '/api/v2/session') return route.fulfill({ json: { username } })
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/storage-credentials') return route.fulfill({ json: { items: [] } })
+    if (path === '/api/v2/session/password') {
       const body = new URLSearchParams(route.request().postData() ?? '')
       writes.push({ csrf: route.request().headers()['x-csrf-token'], current: body.get('currentPassword') === 'synthetic-current', next: body.get('newPassword') === 'synthetic-new-password' })
       if (result === 'network') return route.abort('failed')
@@ -109,7 +110,7 @@ test('字段校验不发送请求；保存使用当前会话并返回登录页',
   await dialog.getByLabel('确认新密码', { exact: true }).fill('synthetic-new-password')
   await dialog.getByRole('button', { name: '确定', exact: true }).click()
   await expect(page).toHaveURL(/\/login$/)
-  expect(model.writes).toEqual([{ csrf: 'local-mvp-csrf-v1', current: true, next: true }])
+  expect(model.writes).toEqual([{ csrf: 'ldp-csrf-v1', current: true, next: true }])
   expect(model.errors).toEqual([])
 })
 
@@ -136,12 +137,12 @@ test('保存期间重复点击只发送一次，卸载后的迟到成功不跳�
   const model = await fixture(page)
   let release!: () => void
   const waiting = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/api/v1/session/password', async route => { await waiting; await route.fulfill({ status: 204 }).catch(() => undefined) })
+  await page.route('**/api/v2/session/password', async route => { await waiting; await route.fulfill({ status: 204 }).catch(() => undefined) })
   await page.goto('/data-sources?uiFixture=data-sources')
   await openPassword(page)
   await fillPassword(page)
   const requests: string[] = []
-  page.on('request', request => { if (new URL(request.url()).pathname === '/api/v1/session/password') requests.push(request.method()) })
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/v2/session/password') requests.push(request.method()) })
   const save = passwordDialog(page).getByRole('button', { name: '确定', exact: true })
   await save.click()
   await expect.poll(() => requests.length).toBe(1)
@@ -182,7 +183,7 @@ test('安全令牌缺失不改密，长用户名和窄屏保留可见入口', as
   await expect(account(page)).toBeInViewport()
   await openPassword(page)
   await fillPassword(page)
-  await page.evaluate(() => document.querySelector('meta[name="ob-data-orch-csrf-token"]')?.remove())
+  await page.evaluate(() => document.querySelector('meta[name="ldp-csrf-token"]')?.remove())
   await passwordDialog(page).getByRole('button', { name: '确定', exact: true }).click()
   await expect(passwordDialog(page).getByRole('alert').filter({ hasText: '页面安全校验失效' })).toBeVisible()
   expect(model.writes).toHaveLength(0)

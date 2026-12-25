@@ -3,7 +3,7 @@ import type { DataSourceWrite } from '@/api/browser'
 export type ParsedDataSourceConnection = Pick<DataSourceWrite, 'compatibilityMode' | 'host' | 'port' | 'clusterName' | 'tenantName' | 'username' | 'defaultDatabase' | 'password'>
 
 // parseDataSourceConnectionString 只解析 ODC 支持的固定客户端参数，绝不执行输入的连接串。
-// 返回值仅用于回填结构化字段，调用方不得将原始连接串提交给控制面。
+// 返回值仅用于回填结构化字段，调用方不得将原始连接串提交给服务端。
 export function parseDataSourceConnectionString(value: string): ParsedDataSourceConnection | undefined {
   const tokens = tokenize(value)
   if (!tokens || tokens.length < 2) return undefined

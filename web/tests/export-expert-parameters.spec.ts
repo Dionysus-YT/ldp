@@ -6,8 +6,8 @@ import type { ExportDraftInput } from '../src/api/browser'
 async function openExpertForm(page: Page, mode: 'MYSQL' | 'ORACLE', sys: 'AVAILABLE' | 'UNAVAILABLE' = 'AVAILABLE') {
   await mockFacts(page)
   const source = { ...DATA_SOURCE_UI_FIXTURES[0]!, compatibilityMode: mode, sysCredentialState: sys }
-  await page.route('**/api/v1/data-sources', route => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async route => {
+  await page.route('**/api/v2/data-sources', route => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async route => {
     const input = route.request().postDataJSON() as { nodeId: string; database: string; objectType: string; keyword: string }
     await route.fulfill({ json: { item: { id: 'synthetic-catalog', status: 'SUCCEEDED', dataSourceId: source.id, ...input, objects: input.objectType === 'DATABASE' ? ['finance_reporting'] : [], groups: [], truncated: false, validUntil: '2099-01-01T00:00:00Z' } } })
   })
@@ -30,11 +30,11 @@ for (const mode of ['MYSQL', 'ORACLE'] as const) {
     await page.setViewportSize({ width: 1440, height: 1024 })
     const source = await openExpertForm(page, mode)
     let saved: ExportDraftInput | undefined
-    await page.route('**/api/v1/export-drafts**', async route => {
-      if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v1/export-drafts') {
+    await page.route('**/api/v2/task-drafts/export**', async route => {
+      if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/v2/task-drafts/export') {
         saved = route.request().postDataJSON() as ExportDraftInput
         await route.fulfill({ json: { id: 'synthetic-expert-draft' } })
-      } else if (route.request().url().endsWith(':preview-command')) {
+      } else if (route.request().url().endsWith(':preview')) {
         await route.fulfill({ json: { command: 'obdumper --sequence-policy restart --weak-read --enable-hidden-pk --add-extra-message --sys-user ******', configFingerprint: 'synthetic-expert-fingerprint' } })
       } else if (route.request().url().endsWith(':precheck')) {
         await route.fulfill({ json: { id: 'synthetic-expert-check' } })
@@ -42,7 +42,7 @@ for (const mode of ['MYSQL', 'ORACLE'] as const) {
         await route.fulfill({ json: { item: { id: 'synthetic-expert-draft', dataSourceId: source.id, nodeId: 'synthetic-node', configVersion: 'v6', revision: 1, config: { config: saved?.config }, configFingerprint: 'synthetic-expert-fingerprint' } } })
       }
     })
-    await page.route('**/api/v1/prechecks/**', route => route.fulfill({ json: { item: { id: 'synthetic-expert-check', draftId: 'synthetic-expert-draft', draftRevision: 1, nodeId: 'synthetic-node', configFingerprint: 'synthetic-expert-fingerprint', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', results: ['DATABASE_CONNECTIVITY', 'OBJECT_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'OUTPUT_PATH', 'OUTPUT_EMPTY', 'AVAILABLE_SPACE'].map(check => ({ check, status: 'PASSED', evidenceCode: 'SYNTHETIC_OK' })) } } }))
+    await page.route('**/api/v2/prechecks/**', route => route.fulfill({ json: { item: { id: 'synthetic-expert-check', draftId: 'synthetic-expert-draft', draftRevision: 1, nodeId: 'synthetic-node', configFingerprint: 'synthetic-expert-fingerprint', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', results: ['DATABASE_CONNECTIVITY', 'OBJECT_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'OUTPUT_PATH', 'OUTPUT_EMPTY', 'AVAILABLE_SPACE'].map(check => ({ check, status: 'PASSED', evidenceCode: 'SYNTHETIC_OK' })) } } }))
     await page.getByRole('button', { name: /高级设置 · DDL、对象与数据筛选/ }).click()
     await page.locator('.ant-select').filter({ has: page.getByRole('combobox', { name: /序列策略/ }) }).click()
     await page.locator('.ant-select-dropdown:visible').getByText('使用初始值（restart）', { exact: true }).click()

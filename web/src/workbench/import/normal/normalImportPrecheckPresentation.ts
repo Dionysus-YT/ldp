@@ -12,6 +12,8 @@ const reasons: Record<string, string> = {
   IMPORT_JVM_HEAP_TOO_SMALL: '包含数据的普通导入要求 JVM 堆至少 700 MiB，请在执行参数中调高 JVM 内存后重新检查；节点额度仍须另行满足。',
   NODE_RESOURCE_UNAVAILABLE: '未能取得当前节点资源事实，请刷新节点状态后重试。',
   IMPORT_REJECTED: '当前输入或配置未通过检查，请核对对应配置后重新检查。',
+  IMPORT_INPUT_PATH_UNAVAILABLE: '无法安全访问输入路径。请核对路径拼写、执行节点的允许目录和读取权限，避免使用符号链接。',
+  IMPORT_INPUT_SET_INCOMPLETE: '未匹配到完整文件集合。请核对导入内容、格式、后缀、正则和对象范围。SQL 数据文件默认使用 .sql，-schema.sql 属于结构文件。',
   IMPORT_UNAVAILABLE: '当前未能取得这项普通导入检查的有效证据，无法确认是否满足要求。',
   IMPORT_WRITE_PERMISSION_REJECTED: '当前账号的授权未覆盖本次导入所需的写入或对象定义权限，请核对数据源账号授权。',
   IMPORT_WRITE_PERMISSION_UNAVAILABLE: '未能可靠核实本次导入的有效权限，请核对账号与角色授权；预检查不会尝试写入。',
@@ -48,9 +50,13 @@ export function normalImportPrecheckPresentation(check: NormalImportCheck | null
   if (['PENDING', 'LEASED'].includes(check.status)) return { status: 'processing', text: '等待检查结果', detail: '等待 Agent 返回当前配置的检查结果。' }
   if (!result) return { status: 'warning', text: '未返回结果', detail: '未取得本项结果，请重新检查。' }
   if (result.status === 'PASSED') return { status: 'success', text: '通过', detail: '' }
+  if (result.check === 'INPUT_FILES' && result.status === 'FAILED' && result.evidenceCode === 'IMPORT_REJECTED') {
+    return { status: 'error', text: '未通过', detail: '无法确认完整文件集合。请核对节点允许目录、文件可读性、导入格式、后缀和对象范围。' }
+  }
   if (result.status === 'FAILED') return { status: 'error', text: '未通过', detail: reasons[result.evidenceCode] ?? '检查未通过，请核对对应配置后重新检查。' }
   if (result.evidenceCode === 'PRECHECK_BLOCKED_BY_TOOL') return { status: 'warning', text: '前置阻断，未执行', detail: '执行工具检查未通过，当前检查尚未执行；请先检查执行节点的工具环境。' }
   if (result.evidenceCode === 'PRECHECK_BLOCKED_BY_DATABASE') return { status: 'warning', text: '前置阻断，未执行', detail: '目标数据库连接检查未通过，当前检查尚未执行。' }
+  if (result.evidenceCode === 'PRECHECK_BLOCKED_BY_INPUT_FILES') return { status: 'warning', text: '前置阻断，未执行', detail: '未取得有效文件清单，请先修正导入文件与格式。' }
   if (result.evidenceCode === 'NORMAL_IMPORT_PROBE_NOT_CONFIGURED') return { status: 'warning', text: '未启用', detail: '节点未配置这项检查。' }
   return { status: 'warning', text: '无法确认', detail: reasons[result.evidenceCode] ?? '未能取得有效检查证据，请重试或核对节点状态。' }
 }
@@ -58,7 +64,7 @@ export function normalImportPrecheckPresentation(check: NormalImportCheck | null
 // 只按普通导入的固定六项汇总，不使用导出清单或客户端推测检查依赖。
 export function normalImportBlockingSummary(check: NormalImportCheck) {
   const results = importPrecheckItems.map(item => check.results.find(result => result.check === item.check))
-  const blocked = (result: CheckResult | undefined) => result?.status === 'UNKNOWN' && ['PRECHECK_BLOCKED_BY_TOOL', 'PRECHECK_BLOCKED_BY_DATABASE'].includes(result.evidenceCode)
+  const blocked = (result: CheckResult | undefined) => result?.status === 'UNKNOWN' && ['PRECHECK_BLOCKED_BY_TOOL', 'PRECHECK_BLOCKED_BY_DATABASE', 'PRECHECK_BLOCKED_BY_INPUT_FILES'].includes(result.evidenceCode)
   const failed = results.filter(result => result?.status === 'FAILED').length
   const blockedCount = results.filter(blocked).length
   const unknown = results.filter(result => !result || result.status === 'UNKNOWN' && !blocked(result)).length

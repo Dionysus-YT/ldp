@@ -1,42 +1,38 @@
-import { spawn } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, readFile, writeFile, copyFile, readdir, stat, rm, rename } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, copyFile, readdir, stat, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { developmentSettings, shouldReload } from './dev-settings.mjs'
-import { buildDevelopmentAgentPackages } from './dev-agent-packages.mjs'
-import { waitForDevelopmentHealth } from './dev-readiness.mjs'
-import https from 'node:https'
+import buildTargets from './build-targets.json' with { type: 'json' }
+import { developmentSettings } from './dev/dev-settings.mjs'
+import { buildDevelopmentAgentPackages } from './dev/dev-agent-packages.mjs'
+import { waitForDevelopmentHealth } from './dev/dev-readiness.mjs'
+import { developmentPaths, assertDevelopmentDirectory } from './dev/dev-paths.mjs'
+import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const mode = process.argv[2] ?? 'control-plane'
-if (!['control-plane', 'agent'].includes(mode) || process.argv.slice(3).some(value => !['--real-execution', '--normal-import'].includes(value))) throw new Error('用法：dev.ps1 [-Agent] [-RealExecution] [-NormalImport]')
-const enableRealExecution = process.argv.includes('--real-execution')
-const enableNormalImport = process.argv.includes('--normal-import')
-if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('当前开发入口仅验证 Windows AMD64')
-const base = path.join(repository, 'var', 'dev', mode)
-const executable = path.join(base, `${mode}.exe`)
-const controlBase = path.join(repository, 'var', 'dev', 'control-plane')
-const publicURL = 'https://127.0.0.1:18443'
-const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OB_DATA_ORCH_')))
-Object.assign(environment, { CGO_ENABLED: '0', GOOS: 'windows', GOARCH: 'amd64' })
-let child, vite, closing = false, lock, input, realExecutionEnabled = false, reloadRequested = false
+const mode = process.argv[2]
+if (!['server', 'agent'].includes(mode) || process.argv.length !== 3) throw new Error('用法：dev.ps1 [-Agent]')
+if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('当前开发入口仅验证 Windows x86_64')
+const paths = developmentPaths(repository, mode)
+const { base, component, serverBase } = paths
+const localTarget = buildTargets.find(target => target.id === 'windows-x86_64')
+const executable = path.join(base, `${component}${localTarget.extension}`)
+const publicURL = 'http://127.0.0.1:18443'
+const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LDP_')))
+// 启动器自身的变动在重新打开终端后生效，不把旧进程生成的产物标为新版。
+const buildScripts = createHash('sha256').update(JSON.stringify(buildTargets))
+  .update(await readFile(import.meta.filename)).update(await readFile(new URL('./dev/dev-agent-packages.mjs', import.meta.url))).digest()
+let child, vite, closing = false, lock, input, reloadRequested = false
 
 async function configure(file) {
   const original = JSON.parse(await readFile(file))
-  const settings = developmentSettings(original, mode, enableRealExecution, enableNormalImport)
-  if (settings.realExecutionEnabled !== original.realExecutionEnabled || settings.normalImportExecutionEnabled !== original.normalImportExecutionEnabled) {
-    const temporary = `${file}.${process.pid}.tmp`
-    try {
-      await writeFile(temporary, JSON.stringify(settings, null, 2), { flag: 'wx', mode: 0o600 })
-      await rename(temporary, file)
-    } finally { await rm(temporary, { force: true }) }
-  }
-  realExecutionEnabled = settings.realExecutionEnabled
+  developmentSettings(original, mode)
 }
 
 function launch(command, args, options = {}) {
@@ -54,30 +50,79 @@ async function command(program, args, options) {
   if (result !== 0) throw new Error(`${path.basename(program)} 执行失败 (${result})`)
 }
 async function exists(file) { try { await stat(file); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } }
-async function build() {
-  // 固定开发目录中的旧程序已停止；删除后重建，不覆盖运行中的二进制。
-  await rm(executable, { force: true })
-  await command('go', ['build', '-trimpath', '-o', executable, `./cmd/${mode}`])
-  if (mode === 'control-plane') {
-    // 下载处理器读取控制面目录中的素材；启动和重建均生成三平台 Agent，不依赖历史交付目录。
-    await buildDevelopmentAgentPackages(repository, controlBase, (output, goOS, goArch) =>
-      command('go', ['build', '-trimpath', '-o', output, './cmd/agent'], { env: { ...environment, GOOS: goOS, GOARCH: goArch } }))
-  }
+function buildGo(output, componentName, target) {
+  const env = { ...environment, CGO_ENABLED: '0', GOOS: target.goos, GOARCH: target.goarch }
+  return command('go', ['build', '-trimpath', '-o', output, `./cmd/${componentName}`], { env })
 }
-async function snapshot() {
-  const hash = createHash('sha256')
-  async function visit(directory) {
-    for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      const file = path.join(directory, entry.name)
-      if (entry.isDirectory()) await visit(file)
-      else if (/\.(go|sql|json|cmd|ps1|sh)$/.test(entry.name)) { hash.update(file); hash.update(await readFile(file)) }
+async function build() {
+  const began = performance.now()
+  if (mode === 'agent') {
+    await rm(executable, { force: true })
+    await buildGo(executable, component, localTarget)
+    return
+  }
+  const [source, { stdout }] = await Promise.all([
+    snapshot(),
+    promisify(execFile)('go', ['env', '-json', 'GOVERSION', 'GOROOT', 'GOFLAGS', 'GOEXPERIMENT', 'GOAMD64', 'GOARM64', 'GOWORK', 'GOTOOLCHAIN'], { env: environment, windowsHide: true }),
+  ])
+  const env = JSON.parse(stdout)
+  const cacheable = !env.GOFLAGS && (!env.GOWORK || env.GOWORK === 'off')
+  const key = createHash('sha256').update(source).update(stdout).update(buildScripts).digest('hex')
+  const manifest = path.join(base, 'dev-build.json')
+  const outputs = [executable, ...buildTargets.flatMap(target => {
+    const files = target.goos === 'windows' ? ['启动.cmd', 'manage.ps1'] : ['start.sh']
+    return ['ldp_agent' + target.extension, ...files].map(file => path.join(base, 'agents', target.id, file))
+  })]
+  const digest = async () => {
+    const hash = createHash('sha256')
+    for (const file of outputs) hash.update(createHash('sha256').update(await readFile(file)).digest())
+    return hash.digest('hex')
+  }
+  if (cacheable) {
+    try {
+      const saved = JSON.parse(await readFile(manifest, 'utf8'))
+      if (saved?.key === key && saved.digest === await digest()) {
+        console.log('复用已校验的控制面与三平台 Agent，耗时 %d ms', Math.round(performance.now() - began))
+        return source
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && error.code !== 'ENOENT') throw error
     }
   }
-  const directories = [`cmd/${mode}`, 'internal', 'contracts', 'migrations']
-  // 控制面下载的 Agent 与自身源码同步，分发入口修改也沿用既有重建授权策略。
-  if (mode === 'control-plane') directories.push('cmd/agent', 'scripts/distribution')
-  for (const directory of directories) await visit(path.join(repository, directory))
-  for (const file of ['go.mod', 'go.sum']) hash.update(await readFile(path.join(repository, file)))
+  await rm(manifest, { force: true })
+  console.log('正在构建控制面…')
+  await rm(executable, { force: true })
+  await buildGo(executable, component, localTarget)
+  console.log('控制面构建耗时 %d ms，正在并行构建三平台 Agent…', Math.round(performance.now() - began))
+  await buildDevelopmentAgentPackages(repository, serverBase, (output, target) => buildGo(output, 'ldp_agent', target))
+  if (source !== await snapshot()) throw new Error('构建中源码发生变化，请重新构建')
+  if (cacheable) await writeFile(manifest, JSON.stringify({ key, digest: await digest() }), { flag: 'wx' })
+  console.log('构建总耗时 %d ms', Math.round(performance.now() - began))
+  return source
+}
+
+async function snapshot() {
+  const files = []
+  async function visit(directory) {
+    const entries = await readdir(directory, { withFileTypes: true })
+    await Promise.all(entries.map(async entry => {
+      const file = path.join(directory, entry.name)
+      if (entry.isDirectory()) await visit(file)
+      else files.push(file)
+    }))
+  }
+  const directories = [`cmd/${component}`, 'internal', 'contracts', 'migrations']
+  if (mode === 'server') directories.push('cmd/ldp_agent', 'scripts/distribution')
+  await Promise.all(directories.map(directory => visit(path.join(repository, directory))))
+  for (const file of ['go.mod', 'go.sum']) files.push(path.join(repository, file))
+  // 包含 go:embed 的图片、登录页和 JDBC 资源；限制并发并按固定顺序合并摘要。
+  files.sort()
+  const hash = createHash('sha256')
+  for (let i = 0; i < files.length; i += 32) {
+    const batch = files.slice(i, i + 32)
+    const data = await Promise.all(batch.map(file => readFile(file)))
+    batch.forEach((file, index) => hash.update(file).update(createHash('sha256').update(data[index]).digest()))
+  }
   return hash.digest('hex')
 }
 async function stop() {
@@ -94,13 +139,12 @@ async function checkPort(port) {
   await new Promise(resolve => server.close(resolve))
 }
 async function health(timeoutMs = 2000) {
-  const ca = await readFile(path.join(controlBase, 'data', 'control-plane-ca.pem'))
   return new Promise((resolve, reject) => {
-    const request = https.get(`${publicURL}/healthz`, { ca }, response => {
+    const request = http.get(`${publicURL}/healthz`, response => {
       response.resume()
       response.statusCode === 200 ? resolve() : reject(new Error(`健康响应无效（HTTP ${response.statusCode}）`))
     })
-    // 从请求创建起计时，覆盖连接、TLS 和等待响应；完成后清理计时器。
+    // 从请求创建起计时，覆盖连接和等待响应；完成后清理计时器。
     const timer = setTimeout(() => request.destroy(new Error('健康检查超时')), timeoutMs)
     request.once('close', () => clearTimeout(timer))
     request.on('error', error => reject(new Error(error.code ? `健康连接失败（${error.code}）` : error.message)))
@@ -108,37 +152,42 @@ async function health(timeoutMs = 2000) {
 }
 async function start() {
   await rm(path.join(base, 'dev.stop'), { force: true })
-  if (mode === 'control-plane') await checkPort(18443)
-  child = launch(executable, mode === 'control-plane' ? ['-dev-web-url', 'http://127.0.0.1:15173'] : ['-dev-watch'])
-  if (mode === 'control-plane') {
+  if (mode === 'server') await checkPort(18443)
+  child = launch(executable, mode === 'server' ? ['-dev-web-url', 'http://127.0.0.1:15173'] : ['-dev-watch'])
+  if (mode === 'server') {
     console.log('正在等待开发控制面就绪（最多 120 秒，包含 SQLite 校验与迁移）…')
     await waitForDevelopmentHealth({
-      probe: health,
-      exited: () => child.exitCode ?? child.signalCode,
+      // 编译期间 Vite 已并行预热，确认前后端都能响应后才报告可访问。
+      probe: async timeout => {
+        await health(timeout)
+        const response = await fetch('http://127.0.0.1:15173/@vite/client', { signal: AbortSignal.timeout(Math.ceil(timeout)), redirect: 'error' })
+        await response.body?.cancel()
+        if (!response.ok) throw new Error('Vite 尚未就绪')
+      },
+      exited: () => child.exitCode ?? child.signalCode ?? vite.exitCode ?? vite.signalCode,
       canceled: () => closing,
     })
   } else {
     await delay(1000)
     if (child.exitCode !== null) throw new Error('开发 Agent 启动失败')
   }
-  console.log(mode === 'control-plane' ? `开发服务：${publicURL}；前端保存即更新。` : '开发 Agent 已启动；请在节点页确认心跳。')
-  console.log(realExecutionEnabled ? '真实能力已开启。Go 改动不会自动重启；结束测试后输入 r 并回车应用修改。' : '合成模式：Go 改动自动重启。输入 r 并回车也可重编译重启。')
+  console.log(mode === 'server' ? `开发服务：${publicURL}；前端保存即更新。` : '开发 Agent 已启动；首次启动请在「执行节点」核对识别码并确认接入。')
+  console.log('Go 改动不会自动重启；结束任务后输入 r 并回车应用修改。')
 }
 async function initialize() {
-  if (mode === 'control-plane') {
+  if (mode === 'server') {
     await mkdir(path.join(base, 'web'), { recursive: true })
     await copyFile(path.join(repository, 'web', 'index.html'), path.join(base, 'web', 'index.html'))
     if (!await exists(path.join(base, 'data', 'settings.json'))) {
       // 由 PowerShell 隐藏密码输入，仅通过标准输入传给初始化程序。
-      await command('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repository, 'scripts', 'dev-initialize.ps1')])
+      await command('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repository, 'scripts', 'dev', 'dev-initialize.ps1')])
     }
     await configure(path.join(base, 'data', 'settings.json'))
   } else {
     await health()
     const configPath = path.join(base, 'agent-config.json')
     if (!await exists(configPath)) {
-      await copyFile(path.join(controlBase, 'data', 'control-plane-ca.pem'), path.join(base, 'control-plane-ca.pem'))
-      await writeFile(configPath, JSON.stringify({ formatVersion: 'agent-bundle-config-v1', controlPlaneUrl: publicURL, controlPlaneCaFile: 'control-plane-ca.pem', stateDirectory: 'data/agent-security', realExecutionEnabled: false }))
+      await writeFile(configPath, JSON.stringify({ formatVersion: 'agent-bundle-config-v1', controlPlaneUrl: publicURL, stateDirectory: 'data/agent-security' }))
     }
     await configure(configPath)
     await command(executable, ['-initialize'])
@@ -151,21 +200,20 @@ async function cleanup() {
 process.on('SIGINT', () => { closing = true })
 process.on('SIGTERM', () => { closing = true })
 try {
+  await assertDevelopmentDirectory(paths)
   await mkdir(base, { recursive: true })
   // 用本机独占端口防止重复监视器；进程退出后系统释放，不遗留锁文件。
   lock = net.createServer()
-  lock.listen(mode === 'control-plane' ? 18444 : 18445, '127.0.0.1')
+  lock.listen(mode === 'server' ? 18444 : 18445, '127.0.0.1')
   await once(lock, 'listening')
-  if (mode === 'control-plane') { await checkPort(18443); await checkPort(15173) }
-  await build()
-  await initialize()
-  if (mode === 'control-plane') {
+  if (mode === 'server') { await checkPort(18443); await checkPort(15173) }
+  if (mode === 'server') {
     // Vite 不能与启动器争抢终端输入；r 只触发控制面的正常停止、重建和恢复。
     vite = launch(process.execPath, [path.join(repository, 'web/node_modules/vite/bin/vite.js')], { cwd: path.join(repository, 'web'), stdio: ['ignore', 'inherit', 'inherit'] })
-    await delay(1000)
-    if (vite.exitCode !== null) throw new Error('Vite 启动失败，请先执行 npm --prefix web ci')
   }
-  let previous = await snapshot()
+  const built = await build()
+  await initialize()
+  let previous = built ?? await snapshot()
   await start()
   input = createInterface({ input: process.stdin, terminal: false })
   input.on('line', line => { if (line.trim().toLowerCase() === 'r') reloadRequested = true })
@@ -176,15 +224,15 @@ try {
     const current = await snapshot()
     const changed = current !== previous
     previous = current
-    if (changed && realExecutionEnabled) console.log('检测到 Go/契约源码变化；当前测试继续运行。结束测试后输入 r 并回车重启。')
-    if (!shouldReload(realExecutionEnabled, changed, reloadRequested)) continue
+    if (changed) console.log('检测到 Go/契约源码变化；当前测试继续运行。结束测试后输入 r 并回车重启。')
+    if (!reloadRequested) continue
     reloadRequested = false
     await stop()
     try { await build(); if (!closing) await start() }
     catch (error) {
       await stop()
       child = undefined
-      console.error(`${error.message}；保留数据，${realExecutionEnabled ? '修复后输入 r 并回车重试' : '等待下一次源码修改后重试'}。`)
+      console.error(`${error.message}；保留数据，修复后输入 r 并回车重试。`)
     }
   }
 } catch (error) {

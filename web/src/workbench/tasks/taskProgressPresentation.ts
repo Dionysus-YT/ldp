@@ -10,7 +10,7 @@ const phases: Readonly<Record<TaskProgress['phase'], string>> = {
 export function taskProgressPresentation(progress: TaskProgress | undefined, state?: string, reconciliation = false, type?: string, timeZone?: 'UTC') {
   if (progress && type && (type === 'OBLOADER_DIRECT_LOAD' || !progress.phase.startsWith(type === 'OBLOADER_NORMAL_IMPORT' ? 'IMPORT_' : 'EXPORT_'))) progress = undefined
   const phase = progress ? phases[progress.phase] : ''
-  const historical = Boolean(progress && (progress.incomplete || reconciliation || state !== undefined && !isKnownTaskState(state) || ['FAILED', 'CANCELLED'].includes(state ?? '')))
+  const historical = Boolean(progress && (progress.incomplete || reconciliation || state !== undefined && !isKnownTaskState(state) || ['FAILED', 'CANCELLED', 'TIMED_OUT'].includes(state ?? '')))
   const amount = progress?.percent === undefined ? '工具仅报告阶段，尚无可靠百分比。' : `数据子任务 ${progress.percent}%（已完成 ${progress.completedTasks}，运行中 ${progress.runningTasks}）。百分比不表示记录数、字节数或数据库结果。`
   const tail = state === 'SUCCEEDED' ? '任务已完成。' : historical ? '仅为最后可信记录，当前执行情况须核对。' : progress?.percent === 100 ? '工具报告数据进度 100%，任务仍在等待收尾与结果核验。' : ''
   // 首页声明 UTC；其他调用继续使用既有本地时区，不改变进度证据或终态语义。

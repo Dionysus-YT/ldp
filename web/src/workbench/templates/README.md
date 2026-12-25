@@ -17,6 +17,6 @@
 | 有界写入等待 | `templateWrites.ts`；保存与创建共用，不持有业务输入或自动重试，超时/卸载清理计时器 |
 | HTTP、修订、安全投影与请求键 | `api/browser.ts`；现役保存/创建方法显式接收会话原键，动作只读投影不代替授权 |
 
-目录不是通用模板引擎。每类事实和编辑状态只创建一次，页面消费原 ref；读写成功、失败、finally 和导航均核验页面会话，卸载取消 HTTP。方法共享操作锁，写入使先前列表读取失效；编辑及删除取消有独立代号。`templateLifecycle.test.ts` 与 `tests/business-lifecycle.spec.ts` 覆盖关键负例；详见[第三阶段证据](../../../../docs/03-technical/evidence/frontend-business-phase3-2026-10-09.md)。
+目录不是通用模板引擎。每类事实和编辑状态只创建一次，页面消费原 ref；读写成功、失败、finally 和导航均核验页面会话，卸载取消 HTTP。方法共享操作锁，写入使先前列表读取失效；编辑及删除取消有独立代号。`templateLifecycle.test.ts` 与 `tests/business-lifecycle.spec.ts` 覆盖关键负例；详见[第三阶段证据](../../../../docs/03-technical/evidence/engineering-history.md#archived-review-3)。
 
 2026-10-27 检查整改后，列表标题、刷新、错误与表格复用管理列表的单一工作面；空态只说明从成功任务保存模板，所需绑定由创建区的现有控件表达。改名、删除、候选读取和草稿派生的所有者及失效边界不变。

@@ -26,7 +26,7 @@ const columns: TableColumnsType<TaskDraftListItem> = [{ key: 'draft', title: '�
 
 <template>
   <MessageContext />
-  <section class="orch-management" aria-label="我的草稿">
+  <section aria-label="我的草稿">
     <div class="orch-table-meta draft-meta"><h2>我的草稿</h2><div class="draft-actions"><AButton type="text" :loading="refreshing" :disabled="loading || Boolean(busyId)" @click="drafts.load(true)"><template #icon><ReloadOutlined /></template>刷新草稿</AButton><TaskActionMenu :actions="['CREATE_EXPORT', 'CREATE_NORMAL_IMPORT', 'CREATE_DIRECT_LOAD']" label="新建任务" creation @select="action => navigate(action === 'CREATE_DIRECT_LOAD' ? '/imports/direct/new' : action === 'CREATE_NORMAL_IMPORT' ? '/imports/normal/new' : '/exports/new')" /></div></div>
     <div class="draft-filters"><AInput :value="keywordInput" aria-label="草稿名称 / ID 关键字" placeholder="草稿名称 / ID" allow-clear :maxlength="128" class="draft-keyword" @update:value="value => updateKeyword(String(value))" /></div>
     <AAlert v-if="failure" class="orch-feedback" :type="restricted ? 'warning' : 'error'" :message="restricted ? '当前身份无法读取草稿' : '操作未完成'" :description="failure" show-icon><template #action><AButton v-if="!restricted" @click="drafts.load(true)">重试</AButton></template></AAlert>

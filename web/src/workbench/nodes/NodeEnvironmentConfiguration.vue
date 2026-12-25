@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { Badge as ABadge } from 'ant-design-vue'
 import { computed } from 'vue'
-import type { ExecutionNodeDetail, InstalledRuntimeVersion, NodeInspectionItem } from '@/api/browser'
+import type { ExecutionNodeDetail } from '@/api/browser'
 import { byteLabel, nodePlatformLabel, nodeTimeLabel } from './executionNodePresentation'
+import { inspectionStatusLabels } from './nodeInspectionPresentation'
 import { nodeAgentPlatformLabel } from './nodePlatformRules'
 
 // 配置页只展示直观环境、已配置目录与日志摘要；标识、协议、哈希及检查绑定不进入页面。
@@ -21,11 +22,19 @@ const reportedPlatformDifference = computed(() => {
 })
 const uploadLabels = { UNKNOWN: '尚无上传结果', SUCCEEDED: '上传已确认', FAILED: '上传失败，等待重试' } as const
 
-function versionLabel(kind: NodeInspectionItem['kind'], installed: InstalledRuntimeVersion | undefined): string {
-  const report = props.node.environmentCheck?.inspection
-  const actual = report?.items.find(item => item.kind === kind)?.version
-  if (actual) return actual + (report?.checkId !== props.node.environmentCheck?.checkId ? '（上次检查）' : '')
+const inspection = computed(() => props.node.environmentCheck?.inspection)
+const previousCheck = computed(() => inspection.value?.checkId !== props.node.environmentCheck?.checkId ? '（上次检查）' : '')
+const javaVersion = computed(() => {
+  const actual = inspection.value?.items.find(item => item.kind === 'JAVA_RUNTIME')?.version
+  if (actual) return actual + previousCheck.value
+  const installed = props.node.agentDiagnostics?.runtimeVersions?.java
   return installed ? installed.version + '（待检查）' : '尚未取得版本'
+})
+function toolStatus(tool: 'obloader' | 'obdumper'): string {
+  const kind = tool === 'obloader' ? 'OBLOADER_RUNTIME' : 'OBDUMPER_RUNTIME'
+  const item = inspection.value?.items.find(item => item.kind === kind)
+  if (item) return inspectionStatusLabels[item.status] + previousCheck.value
+  return props.node.agentDiagnostics?.runtimeVersions?.[tool] ? '已检测到（待检查）' : '尚未检查'
 }
 function budgetLabel(value: number | undefined): string {
   return value ? (value / 1024 ** 3).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' GiB' : '自动'
@@ -70,11 +79,11 @@ function capacityLabel(totalBytes: number | undefined): string {
     <section aria-labelledby="node-config-title">
       <h2 id="node-config-title">工具与内存配置</h2>
       <dl class="node-definition">
-        <div><dt>Java 版本</dt><dd>{{ versionLabel('JAVA_RUNTIME', node.agentDiagnostics?.runtimeVersions?.java) }}</dd></div>
-        <div><dt>导入工具版本</dt><dd>{{ versionLabel('OBLOADER_RUNTIME', node.agentDiagnostics?.runtimeVersions?.obloader) }}</dd></div>
-        <div><dt>导出工具版本</dt><dd>{{ versionLabel('OBDUMPER_RUNTIME', node.agentDiagnostics?.runtimeVersions?.obdumper) }}</dd></div>
-        <div><dt>工具安装目录</dt><dd>{{ node.toolHome }}</dd></div>
-        <div><dt>Java 位置</dt><dd>{{ node.javaPath }}</dd></div>
+        <div><dt>Java 版本</dt><dd>{{ javaVersion }}</dd></div>
+        <div><dt>导入工具</dt><dd>{{ toolStatus('obloader') }}</dd></div>
+        <div><dt>导出工具</dt><dd>{{ toolStatus('obdumper') }}</dd></div>
+        <div><dt>工具安装目录</dt><dd>{{ node.toolHome || '尚未配置' }}</dd></div>
+        <div><dt>Java 位置</dt><dd>{{ node.javaPath || '尚未配置' }}</dd></div>
         <div>
           <dt>任务数据目录</dt>
           <dd>

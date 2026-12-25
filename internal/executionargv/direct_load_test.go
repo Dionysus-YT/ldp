@@ -3,8 +3,8 @@ package executionargv_test
 import (
 	"testing"
 
-	"ob-data-orch/internal/directload"
-	"ob-data-orch/internal/executionargv"
+	"ldp/internal/directload"
+	"ldp/internal/executionargv"
 )
 
 func Test旁路执行参数仅允许单一冻结场景(t *testing.T) {

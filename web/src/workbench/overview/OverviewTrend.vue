@@ -11,7 +11,7 @@ import type { OverviewTrendSeries, OverviewTrendSession } from './overviewTrend'
 
 const props = defineProps<{ section: OverviewSection<readonly OverviewBucket[]>; range: OverviewRange; snapshotRange: OverviewRange; snapshotAt: string; busy: boolean }>()
 const emit = defineEmits<{ 'update:range': [OverviewRange]; retry: []; 'authorization-lost': [] }>()
-const shown = ref<readonly OverviewTrendSeries[]>(['total', 'succeeded', 'failed'])
+const shown = ref<readonly OverviewTrendSeries[]>(['total', 'succeeded', 'failed', 'timedOut'])
 const buckets = computed(() => props.section.status === 'READY' ? props.section.data : [])
 const hasResults = computed(() => buckets.value.some(bucket => bucket.total > 0))
 const dialog = shallowRef<OverviewTrendSession | null>(null)
@@ -48,7 +48,7 @@ watch(dialog, async (session, _previous, cleanup) => {
 <template>
   <section class="content-card overview-section overview-fixed-panel" aria-labelledby="overview-trend-title">
     <div class="overview-section-heading">
-      <div class="overview-trend-title"><h2 id="overview-trend-title">任务结果趋势</h2><span class="overview-meta">UTC</span><ATooltip title="按任务进入终态的时间统计；终态总数包含成功、失败和已取消。" :trigger="['hover', 'focus']"><AButton type="text" class="orch-icon-action" aria-label="查看趋势统计口径"><InfoCircleOutlined aria-hidden="true" /></AButton></ATooltip></div>
+      <div class="overview-trend-title"><h2 id="overview-trend-title">任务结果趋势</h2><span class="overview-meta">UTC</span><ATooltip title="按任务进入终态的时间统计；终态总数包含成功、失败、已取消和已超时。" :trigger="['hover', 'focus']"><AButton type="text" class="orch-icon-action" aria-label="查看趋势统计口径"><InfoCircleOutlined aria-hidden="true" /></AButton></ATooltip></div>
       <div class="overview-trend-controls">
         <ARadioGroup :value="range" size="small" button-style="outline" role="radiogroup" aria-label="任务结果趋势时间范围" @update:value="selectRange"><ARadioButton value="24h">{{ overviewRangeLabels['24h'] }}</ARadioButton><ARadioButton value="7d">{{ overviewRangeLabels['7d'] }}</ARadioButton></ARadioGroup>
         <AButton type="text" size="small" :disabled="!hasResults || range !== snapshotRange" @click="openDialog('analysis')"><template #icon><LineChartOutlined aria-hidden="true" /></template>查看对应任务</AButton>

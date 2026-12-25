@@ -1,10 +1,10 @@
-// Package executionargv 统一控制面、Agent 协议与固定 Java 启动的非秘密业务参数边界。
+// Package executionargv 统一服务端、Agent 协议与固定 Java 启动的非秘密业务参数边界。
 package executionargv
 
 import (
 	"strings"
 
-	"ob-data-orch/internal/querytext"
+	"ldp/internal/querytext"
 )
 
 // Valid 只用于固定 OBDUMPER 执行信封，不能作为任意命令或 SQL 的准入接口。

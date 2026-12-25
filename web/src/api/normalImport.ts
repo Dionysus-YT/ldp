@@ -9,7 +9,7 @@ export interface NormalImportConfig {
 }
 export interface NormalImportDraft {
   submittedTaskId?: string
-  id: string; revision: number; configVersion: 'normal-import-v1'; config: NormalImportConfig; configFingerprint: string; executionEnabled: boolean
+  id: string; revision: number; configVersion: 'normal-import-v1'; config: NormalImportConfig; configFingerprint: string
   sourceTaskId?: string; sourceDerivation?: 'REBUILD_FROM_CONFIG' | 'RERUN_FROM_SCRATCH'
 }
 export interface NormalImportManifest {
@@ -23,11 +23,11 @@ export interface NormalImportCheck {
   id: string; draftId: string; draftRevision: number; configFingerprint: string
   checkKind: 'NORMAL_IMPORT_FILES' | 'NORMAL_IMPORT_PREFLIGHT'
   status: 'PENDING' | 'LEASED' | 'SUCCEEDED' | 'FAILED' | 'INVALIDATED' | 'EXPIRED'
-  integrityStatus: string; validUntil: string; executionEnabled: boolean
+  integrityStatus: string; validUntil: string
   results: { check: string; status: 'PASSED' | 'FAILED' | 'UNKNOWN'; evidenceCode: string }[]
   inputManifest?: NormalImportManifest
 }
-export interface NormalImportCommand { redactedCommand: string; configFingerprint: string; executionEnabled: boolean }
+export interface NormalImportCommand { redactedCommand: string; configFingerprint: string }
 export interface NormalImportApi {
   createNormalImportDraft(config: NormalImportConfig): Promise<NormalImportDraft>
   updateNormalImportDraft(draft: NormalImportDraft, config: NormalImportConfig): Promise<NormalImportDraft>
@@ -36,16 +36,16 @@ export interface NormalImportApi {
   deleteNormalImportDraft(draft: Pick<NormalImportDraft, 'id' | 'revision'>): Promise<void>
   previewNormalImportCommand(draft: NormalImportDraft): Promise<NormalImportCommand>
   startNormalImportCheck(draft: NormalImportDraft, filesOnly: boolean): Promise<string>
-  getNormalImportCheck(id: string): Promise<NormalImportCheck>
+  getNormalImportCheck(id: string, receiptKey?: string): Promise<NormalImportCheck>
   submitNormalImport(draft: NormalImportDraft, checkId: string, confirmedConfigFingerprint?: string, taskName?: string, idempotencyKey?: string): Promise<string>
 }
 
 type ObjectValue = Record<string, unknown>
 interface Transport {
-  read(path: string): Promise<ObjectValue>
+  read(path: string, receiptKey?: string): Promise<ObjectValue>
   write(path: string, body: unknown, revision?: number, method?: string, idempotencyKey?: string): Promise<ObjectValue>
 }
-const base = '/api/v1/normal-import-drafts'
+const base = '/api/v2/task-drafts/normal-import'
 const digest = /^[a-f0-9]{64}$/
 function invalid(): never { throw new Error('普通导入响应无效，已停止展示或提交。') }
 function object(value: unknown): ObjectValue { return value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : invalid() }
@@ -80,11 +80,11 @@ function parseConfig(raw: unknown): NormalImportConfig {
   return config as unknown as NormalImportConfig
 }
 function parseDraft(raw: ObjectValue): NormalImportDraft {
-  if (raw.configVersion !== 'normal-import-v1' || raw.metadataVersion !== 'obloader-4.3.5-normal-v1' || raw.capabilityVersion !== 'import-odp-local-v1' || typeof raw.executionEnabled !== 'boolean') invalid()
+  if (raw.configVersion !== 'normal-import-v1' || raw.metadataVersion !== 'obloader-4.3.5-normal-v1' || raw.capabilityVersion !== 'import-odp-local-v1') invalid()
   const sourceTaskId = raw.sourceTaskId === undefined || raw.sourceTaskId === '' ? undefined : identifier(raw.sourceTaskId)
   const sourceDerivation = raw.sourceDerivation === undefined || raw.sourceDerivation === '' ? undefined : raw.sourceDerivation
   if (sourceDerivation !== undefined && sourceDerivation !== 'REBUILD_FROM_CONFIG' && sourceDerivation !== 'RERUN_FROM_SCRATCH' || Boolean(sourceTaskId) !== Boolean(sourceDerivation)) invalid()
-  return { id: identifier(raw.id), revision: integer(raw.revision, 1), configVersion: raw.configVersion, config: parseConfig(raw.config), configFingerprint: fingerprint(raw.configFingerprint), executionEnabled: raw.executionEnabled, ...(raw.submittedTaskId === undefined ? {} : { submittedTaskId: identifier(raw.submittedTaskId) }), ...(sourceTaskId ? { sourceTaskId, sourceDerivation: sourceDerivation as NormalImportDraft['sourceDerivation'] } : {}) }
+  return { id: identifier(raw.id), revision: integer(raw.revision, 1), configVersion: raw.configVersion, config: parseConfig(raw.config), configFingerprint: fingerprint(raw.configFingerprint), ...(raw.submittedTaskId === undefined ? {} : { submittedTaskId: identifier(raw.submittedTaskId) }), ...(sourceTaskId ? { sourceTaskId, sourceDerivation: sourceDerivation as NormalImportDraft['sourceDerivation'] } : {}) }
 }
 function parseManifest(raw: unknown): NormalImportManifest | undefined {
   if (raw === null || raw === undefined) return undefined
@@ -104,7 +104,7 @@ function parseManifest(raw: unknown): NormalImportManifest | undefined {
 }
 function parseCheck(value: ObjectValue): NormalImportCheck {
   const kind = value.checkKind
-  if (kind !== 'NORMAL_IMPORT_FILES' && kind !== 'NORMAL_IMPORT_PREFLIGHT' || !['PENDING', 'LEASED', 'SUCCEEDED', 'FAILED', 'INVALIDATED', 'EXPIRED'].includes(string(value.status)) || typeof value.executionEnabled !== 'boolean') invalid()
+  if (kind !== 'NORMAL_IMPORT_FILES' && kind !== 'NORMAL_IMPORT_PREFLIGHT' || !['PENDING', 'LEASED', 'SUCCEEDED', 'FAILED', 'INVALIDATED', 'EXPIRED'].includes(string(value.status))) invalid()
   const checks = kind === 'NORMAL_IMPORT_FILES' ? ['INPUT_FILES'] : ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING']
   if (!Array.isArray(value.results) || value.results.length !== checks.length) invalid()
   const results = value.results.map((raw, index) => {
@@ -116,20 +116,21 @@ function parseCheck(value: ObjectValue): NormalImportCheck {
   const inputManifest = parseManifest(value.inputManifest)
   if (value.status === 'SUCCEEDED' && (value.integrityStatus !== 'COMPLETE' || results.some(item => item.status !== 'PASSED') || !inputManifest)) invalid()
   const validUntil = string(value.validUntil); if (!Number.isFinite(Date.parse(validUntil))) invalid()
-  return { id: identifier(value.id), draftId: identifier(value.draftId), draftRevision: integer(value.draftRevision, 1), configFingerprint: fingerprint(value.configFingerprint), checkKind: kind, status: value.status as NormalImportCheck['status'], integrityStatus: string(value.integrityStatus), validUntil, executionEnabled: value.executionEnabled, results, inputManifest, ...(value.submittedTaskId === undefined ? {} : { submittedTaskId: identifier(value.submittedTaskId) }) }
+  return { id: identifier(value.id), draftId: identifier(value.draftId), draftRevision: integer(value.draftRevision, 1), configFingerprint: fingerprint(value.configFingerprint), checkKind: kind, status: value.status as NormalImportCheck['status'], integrityStatus: string(value.integrityStatus), validUntil, results, inputManifest, ...(value.submittedTaskId === undefined ? {} : { submittedTaskId: identifier(value.submittedTaskId) }) }
 }
 
 function validEvidence(check: string, status: string, code: string): boolean {
   if (code === 'SYNTHETIC_OK') return true
   const common: Record<string, Record<string, readonly string[]>> = {
     DATABASE_CONNECTIVITY: { PASSED: ['DATABASE_CONNECTED'], FAILED: ['DATABASE_CONNECTION_FAILED'], UNKNOWN: ['DATABASE_CONNECTION_UNAVAILABLE', 'PRECHECK_BLOCKED_BY_TOOL', 'NORMAL_IMPORT_PROBE_NOT_CONFIGURED'] },
+    INPUT_FILES: { PASSED: ['IMPORT_VERIFIED'], FAILED: ['IMPORT_REJECTED', 'IMPORT_INPUT_SET_INCOMPLETE', 'IMPORT_INPUT_PATH_UNAVAILABLE'], UNKNOWN: ['IMPORT_UNAVAILABLE', 'PRECHECK_BLOCKED_BY_TOOL', 'PRECHECK_BLOCKED_BY_DATABASE'] },
     TOOL_ENVIRONMENT: { PASSED: ['TOOL_RUNTIME_READY'], FAILED: ['TOOL_RUNTIME_INVALID'], UNKNOWN: ['TOOL_RUNTIME_UNAVAILABLE'] },
     NODE_RESOURCE: { PASSED: ['NODE_RESOURCE_READY'], FAILED: ['NODE_RESOURCE_INSUFFICIENT', 'IMPORT_JVM_HEAP_TOO_SMALL'], UNKNOWN: ['NODE_RESOURCE_UNAVAILABLE'] },
     WRITE_ACCESS: { PASSED: ['IMPORT_VERIFIED'], FAILED: ['IMPORT_REJECTED', 'IMPORT_WRITE_PERMISSION_REJECTED', 'IMPORT_WRITE_INSERT_REQUIRED', 'IMPORT_WRITE_UPDATE_REQUIRED', 'IMPORT_WRITE_DELETE_REQUIRED', 'IMPORT_WRITE_CREATE_REQUIRED', 'IMPORT_WRITE_ALTER_REQUIRED', 'IMPORT_WRITE_DROP_REQUIRED'], UNKNOWN: ['IMPORT_UNAVAILABLE', 'PRECHECK_BLOCKED_BY_TOOL', 'PRECHECK_BLOCKED_BY_DATABASE', 'NORMAL_IMPORT_PROBE_NOT_CONFIGURED', 'IMPORT_WRITE_PERMISSION_UNAVAILABLE', 'IMPORT_WRITE_GRANTS_UNAVAILABLE', 'IMPORT_WRITE_GRANTS_UNSUPPORTED', 'IMPORT_WRITE_DDL_UNSUPPORTED', 'IMPORT_WRITE_INPUT_UNAVAILABLE', 'IMPORT_WRITE_SCHEMA_UNAVAILABLE', 'IMPORT_WRITE_CLEANUP_SCOPE_UNAVAILABLE'] },
     INPUT_MAPPING: { PASSED: ['IMPORT_VERIFIED'], FAILED: ['IMPORT_REJECTED', 'IMPORT_INPUT_MAPPING_MISMATCH', 'IMPORT_COLUMN_COUNT_MISMATCH', 'IMPORT_COLUMN_NAME_MISMATCH', 'IMPORT_REQUIRED_COLUMN_MISSING', 'IMPORT_CSV_WHITESPACE_UNQUOTED'], UNKNOWN: ['IMPORT_UNAVAILABLE', 'PRECHECK_BLOCKED_BY_TOOL', 'PRECHECK_BLOCKED_BY_DATABASE', 'NORMAL_IMPORT_PROBE_NOT_CONFIGURED', 'IMPORT_INPUT_MAPPING_UNAVAILABLE', 'IMPORT_INPUT_MAPPING_UNSUPPORTED', 'IMPORT_TARGET_METADATA_UNAVAILABLE', 'IMPORT_TARGET_STRUCTURE_MISSING', 'IMPORT_INPUT_DEFINITION_UNSUPPORTED', 'IMPORT_AUTO_COLUMNS_UNSUPPORTED', 'IMPORT_INPUT_FILES_CHANGED'] },
   }
-  const codes = common[check] ?? { PASSED: ['IMPORT_VERIFIED'], FAILED: ['IMPORT_REJECTED'], UNKNOWN: ['IMPORT_UNAVAILABLE', 'PRECHECK_BLOCKED_BY_TOOL', 'PRECHECK_BLOCKED_BY_DATABASE', ...(check === 'WRITE_ACCESS' || check === 'INPUT_MAPPING' ? ['NORMAL_IMPORT_PROBE_NOT_CONFIGURED'] : [])] }
-  return codes[status]?.includes(code) ?? false
+  if (code === 'PRECHECK_BLOCKED_BY_INPUT_FILES') return status === 'UNKNOWN' && ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'INPUT_MAPPING'].includes(check)
+  return common[check]?.[status]?.includes(code) ?? false
 }
 
 export function createNormalImportApi(transport: Transport): NormalImportApi {
@@ -144,13 +145,13 @@ export function createNormalImportApi(transport: Transport): NormalImportApi {
     },
     async deleteNormalImportDraft(draft) { const response = await transport.write(path(draft), {}, draft.revision, 'DELETE'); if (response.deleted !== true) invalid() },
     async previewNormalImportCommand(draft) {
-      const value = await transport.write(`${path(draft)}:preview-command`, {}, draft.revision)
+      const value = await transport.write(`${path(draft)}:preview`, {}, draft.revision)
       const command = string(value.redactedCommand)
-      if (!command.startsWith('obloader ') || /(?:--(?:sys-)?password|(?:^|\s)-p)(?:\s+|=)(?!["']?\*{3,}["']?(?:\s|$))\S+|\bpassword\s*[:=]\s*\S+/i.test(command) || typeof value.executionEnabled !== 'boolean') invalid()
-      return { redactedCommand: command, configFingerprint: fingerprint(value.configFingerprint), executionEnabled: value.executionEnabled }
+      if (!command.startsWith('obloader ') || /(?:--(?:sys-)?password|(?:^|\s)-p)(?:\s+|=)(?!["']?\*{3,}["']?(?:\s|$))\S+|\bpassword\s*[:=]\s*\S+/i.test(command)) invalid()
+      return { redactedCommand: command, configFingerprint: fingerprint(value.configFingerprint) }
     },
     async startNormalImportCheck(draft, filesOnly) { return identifier((await transport.write(`${path(draft)}:${filesOnly ? 'discover-files' : 'precheck'}`, {}, draft.revision)).id) },
-    async getNormalImportCheck(id) { return parseCheck(await transport.read(`/api/v1/normal-import-prechecks/${encodeURIComponent(id)}`)) },
+    async getNormalImportCheck(id, receiptKey) { return parseCheck(await transport.read(`/api/v2/normal-import-prechecks/${encodeURIComponent(id)}`, receiptKey)) },
     async submitNormalImport(draft, precheckId, confirmedConfigFingerprint, taskName, idempotencyKey) { return identifier((await transport.write(`${path(draft)}:submit`, { precheckId, ...(confirmedConfigFingerprint ? { confirmedConfigFingerprint } : {}), ...(taskName?.trim() ? { taskName: taskName.trim() } : {}) }, draft.revision, 'POST', idempotencyKey)).id) },
   }
 }

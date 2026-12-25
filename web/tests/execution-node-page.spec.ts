@@ -8,19 +8,15 @@ const pendingNode = {
   acceptsNewTasks: false, unavailableReasons: ['AGENT_ASSOCIATION_REQUIRED'],
   revision: 1, updatedAt: fixedTime,
 }
-const detail = {
-  ...pendingNode, allowedRoots: ['/E:/synthetic-exports'], toolHome: 'E:\\synthetic-tools',
-  javaPath: 'C:\\synthetic-java\\bin\\java.exe', createdAt: fixedTime,
-}
-
 test('执行节点列表保留可信事实，并区分刷新错误与权限错误', async ({ page }, info) => {
+  await page.route('**/api/v2/agent-admissions', route => route.fulfill({ json: { items: [] } }))
   let response: 'ok' | 'error' | 'restricted' = 'ok'
-  await page.route('**/api/v1/execution-nodes', route => {
+  await page.route('**/api/v2/execution-nodes', route => {
     if (response === 'error') return route.fulfill({ status: 503, json: { code: 'TEMPORARY', message: '合成读取失败' } })
     if (response === 'restricted') return route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '无权限' } })
     return route.fulfill({ json: { items: [pendingNode] } })
   })
-  await page.route('**/api/v1/execution-nodes/synthetic-node', route => route.fulfill({ json: { item: detail } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-node', route => route.fulfill({ json: { item: { ...pendingNode, createdAt: fixedTime, allowedRoots: ['/E:/synthetic-exports'], toolHome: 'E:/synthetic-tools', javaPath: 'C:/java/bin/java.exe' } } }))
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto('/nodes')
   await expect(page.getByRole('link', { name: '合成执行节点' })).toBeVisible()
@@ -53,42 +49,25 @@ test('执行节点列表保留可信事实，并区分刷新错误与权限错�
   await expect(page.getByRole('link', { name: '合成执行节点' })).toHaveCount(0)
 })
 
-test('节点表单校验、一次性注册码展示与关闭清理', async ({ page }, info) => {
-  let created = false
-  await page.route('**/api/v1/execution-nodes', route => {
-    if (route.request().method() === 'POST') { created = true; return route.fulfill({ status: 201, json: { id: pendingNode.id } }) }
-    return route.fulfill({ json: { items: [] } })
+test('拒绝接入需要明确确认，成功后清除申请', async ({ page }) => {
+  let rejected = false
+  await page.route('**/api/v2/**', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/v2/agent-admissions', route => route.fulfill({ json: { items: rejected ? [] : [{ id: 'req', hostname: 'host-a', code: '123456789A', sourceIp: '127.0.0.1', platform: 'WINDOWS_AMD64' }] } }))
+  await page.route('**/api/v2/agent-admissions/req:reject', route => {
+    rejected = true
+    return route.fulfill({ json: { requestId: 'request' } })
   })
-  await page.route('**/api/v1/execution-nodes/synthetic-node', route => route.fulfill({ json: { item: detail } }))
-  await page.route('**/api/v1/execution-nodes/synthetic-node:enrollments', route => route.fulfill({ status: 201, json: {
-    requestId: 'synthetic-request', enrollmentId: 'synthetic-enrollment', nodeId: pendingNode.id,
-    enrollmentMaterial: 'synthetic-one-time-material', expiresAt: '2026-10-01T00:00:00Z', displayedOnce: true,
-  } }))
-  await page.goto('/nodes/new')
-  await page.getByRole('button', { name: '保存并继续 Agent 关联' }).click()
-  await expect(page.getByText('请检查以下字段')).toBeVisible()
-  expect(created).toBe(false)
-  await page.screenshot({ path: info.outputPath('node-form-validation.png'), fullPage: true })
-  await page.getByLabel('节点名称', { exact: true }).fill('合成执行节点')
-  await page.getByLabel('OB Loader/Dumper 安装目录', { exact: true }).fill('E:\\synthetic-tools')
-  await page.getByLabel('工具专用 Java 8 路径', { exact: true }).fill('C:\\synthetic-java\\bin\\java.exe')
-  await page.getByLabel('任务数据目录白名单', { exact: true }).fill('/E:/synthetic-exports')
-  await page.getByRole('button', { name: '保存并继续 Agent 关联' }).click()
-  await expect(page).toHaveURL(/\/nodes\/synthetic-node\?registration=created/)
-  await expect(page.getByRole('heading', { name: '合成执行节点' })).toBeVisible()
-  await page.screenshot({ path: info.outputPath('node-detail.png'), fullPage: true })
-  await page.getByRole('button', { name: '生成一次性注册码' }).click()
-  const dialog = page.getByRole('dialog', { name: '一次性 Agent 注册码' })
-  await expect(dialog.getByLabel('一次性 Agent 注册码')).toHaveValue(/^obdo-r1\./)
-  await expect(dialog).toContainText('以管理员身份运行')
-  await expect(dialog.locator('code')).toHaveText('.\\启动.cmd')
-  await dialog.getByRole('button', { name: '关闭并清除' }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect(page.getByLabel('一次性 Agent 注册码')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '生成一次性注册码' })).toBeFocused()
-  await page.setViewportSize({ width: 640, height: 720 })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.goto('/nodes/synthetic-node/edit')
-  await expect(page.getByRole('heading', { name: '编辑执行节点' })).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.goto('/nodes')
+  await page.getByRole('tab', { name: /待接入申请/ }).click()
+  const button = page.locator('.admissions button.ant-btn-dangerous')
+  await button.click()
+  await page.locator('.ant-popconfirm').getByText('取消').click()
+  expect(rejected).toBe(false)
+  await button.click()
+  await page.locator('.ant-popconfirm').getByText('拒绝', { exact: true }).click()
+  await expect(page.getByText('123456789A', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('暂无待接入申请')).toBeVisible()
+  await expect(page.getByRole('tab', { name: '待接入申请', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载 Agent' })).toBeVisible()
+  expect(rejected).toBe(true)
 })

@@ -23,10 +23,10 @@ async function focusControl(selector: string) { const expected = ++focusVersion;
 function edit() { state.edit(); if (state.editing.value) void focusControl('input[aria-label="节点心跳超时"]') }
 function cancel() { state.cancel(); if (!state.editing.value) void focusControl('[data-timing-edit]') }
 // 只读表单从策略派生值，编辑会话才接收数值，保存与确认期间冻结输入。
-function changeNumber(field: 'heartbeatTimeoutSeconds' | 'startupTimeoutSeconds' | 'pollingIntervalSeconds', value: unknown) {
+function changeNumber(field: 'heartbeatTimeoutSeconds' | 'reconciliationTimeoutSeconds' | 'startupTimeoutSeconds' | 'pollingIntervalSeconds', value: unknown) {
   if (state.editing.value && !state.saving.value && !state.review.value) state.form[field] = typeof value === 'number' ? value : null
 }
-function review() { state.reviewChange(); const field = (['heartbeatTimeoutSeconds', 'startupTimeoutSeconds', 'pollingIntervalSeconds', 'reason'] as const).find(name => state.errors[name]); if (field) void focusControl(`[data-timing-field="${field}"] input`) }
+function review() { state.reviewChange(); const field = (['heartbeatTimeoutSeconds', 'startupTimeoutSeconds', 'reconciliationTimeoutSeconds', 'pollingIntervalSeconds', 'reason'] as const).find(name => state.errors[name]); if (field) void focusControl(`[data-timing-field="${field}"] input`) }
 function seconds(value: number | null, empty: string) { return value === null ? empty : `${value} 秒` }
 onScopeDispose(() => { focusVersion++; window.removeEventListener('beforeunload', beforeUnload); resolveLeave(false) })
 onMounted(() => { void state.read() })
@@ -49,7 +49,10 @@ onMounted(() => { void state.read() })
         <AFormItem data-timing-field="startupTimeoutSeconds" :label="!state.editing.value && (state.stale.value || state.unconfirmed.value) ? '最近读取的启动期限（待核对）' : '任务启动超时'" name="startupTimeoutSeconds" :validate-status="state.errors.startupTimeoutSeconds ? 'error' : undefined" :help="state.errors.startupTimeoutSeconds || (state.editing.value ? '15–3600 秒，仅影响后续新领取。' : undefined)" :extra="state.editing.value ? '未配置时可留空；保存后不能清空重置。' : state.policy.value.startupTimeoutSeconds === null ? '未配置额外启动期限' : undefined">
           <AInputNumber class="settings-number" :value="state.editing.value ? state.form.startupTimeoutSeconds ?? undefined : state.policy.value.startupTimeoutSeconds ?? undefined" aria-label="任务启动超时" placeholder="未配置" addon-after="秒" :readonly="!state.editing.value" :controls="state.editing.value" :min="15" :max="3600" :precision="0" :step="1" @change="changeNumber('startupTimeoutSeconds', $event)" />
         </AFormItem>
-        <AFormItem data-timing-field="pollingIntervalSeconds" :label="!state.editing.value && (state.stale.value || state.unconfirmed.value) ? '最近读取的检查间隔（待核对）' : '领取检查间隔'" name="pollingIntervalSeconds" :validate-status="state.errors.pollingIntervalSeconds ? 'error' : undefined" :help="state.errors.pollingIntervalSeconds || (state.editing.value ? '1–60 秒，仅限制控制面的检查。' : undefined)" :extra="state.editing.value ? '未配置时可留空；保存后不能清空，不改变 Agent 网络周期。' : state.policy.value.pollingIntervalSeconds === null ? '未配置额外检查间隔' : undefined">
+        <AFormItem data-timing-field="reconciliationTimeoutSeconds" label="状态核对期限" name="reconciliationTimeoutSeconds" :validate-status="state.errors.reconciliationTimeoutSeconds ? 'error' : undefined" :help="state.errors.reconciliationTimeoutSeconds || undefined" extra="默认 24 小时。修改只影响新进入计时的任务，已冻结的截止时间不变。">
+          <AInputNumber class="settings-number" :value="state.editing.value ? state.form.reconciliationTimeoutSeconds ?? undefined : state.policy.value.reconciliationTimeoutSeconds" aria-label="状态核对期限" addon-after="秒" :readonly="!state.editing.value" :controls="state.editing.value" :min="1" :max="31536000" :precision="0" @change="changeNumber('reconciliationTimeoutSeconds', $event)" />
+        </AFormItem>
+        <AFormItem data-timing-field="pollingIntervalSeconds" :label="!state.editing.value && (state.stale.value || state.unconfirmed.value) ? '最近读取的检查间隔（待核对）' : '领取检查间隔'" name="pollingIntervalSeconds" :validate-status="state.errors.pollingIntervalSeconds ? 'error' : undefined" :help="state.errors.pollingIntervalSeconds || (state.editing.value ? '1–60 秒，仅限制服务端的检查。' : undefined)" :extra="state.editing.value ? '未配置时可留空；保存后不能清空，不改变 Agent 网络周期。' : state.policy.value.pollingIntervalSeconds === null ? '未配置额外检查间隔' : undefined">
           <AInputNumber class="settings-number" :value="state.editing.value ? state.form.pollingIntervalSeconds ?? undefined : state.policy.value.pollingIntervalSeconds ?? undefined" aria-label="领取检查间隔" placeholder="未配置" addon-after="秒" :readonly="!state.editing.value" :controls="state.editing.value" :min="1" :max="60" :precision="0" :step="1" @change="changeNumber('pollingIntervalSeconds', $event)" />
         </AFormItem>
       </div>
@@ -61,12 +64,13 @@ onMounted(() => { void state.read() })
     <ACollapse v-if="state.policy.value" ghost class="settings-details">
       <ACollapsePanel key="details" header="配置详情">
         <ADescriptions :column="1" size="small">
-          <ADescriptionsItem :label="state.stale.value || state.unconfirmed.value ? '最近读取的心跳超时' : '节点心跳超时'">{{ seconds(state.policy.value.heartbeatTimeoutSeconds, '') }}<span v-if="state.stale.value || state.unconfirmed.value">（当前值待核对）</span> · {{ state.policy.value.heartbeatTimeoutSource === 'CONTROL_PLANE' ? '控制面启动配置' : '平台设置' }}</ADescriptionsItem>
+          <ADescriptionsItem :label="state.stale.value || state.unconfirmed.value ? '最近读取的心跳超时' : '节点心跳超时'">{{ seconds(state.policy.value.heartbeatTimeoutSeconds, '') }}<span v-if="state.stale.value || state.unconfirmed.value">（当前值待核对）</span> · {{ state.policy.value.heartbeatTimeoutSource === 'CONTROL_PLANE' ? '服务端启动配置' : '平台设置' }}</ADescriptionsItem>
           <ADescriptionsItem :label="state.stale.value || state.unconfirmed.value ? '最近读取的启动期限' : '任务启动期限'">{{ seconds(state.policy.value.startupTimeoutSeconds, '未配置额外启动期限') }}<span v-if="state.stale.value || state.unconfirmed.value">（当前值待核对）</span></ADescriptionsItem>
           <ADescriptionsItem :label="state.stale.value || state.unconfirmed.value ? '最近读取的检查间隔' : '领取检查间隔'">{{ seconds(state.policy.value.pollingIntervalSeconds, '未配置额外检查间隔') }}<span v-if="state.stale.value || state.unconfirmed.value">（当前值待核对）</span></ADescriptionsItem>
           <ADescriptionsItem label="时间策略最近修改">{{ state.policy.value.modifiedAt ? `${state.policy.value.modifiedAt} · ${state.policy.value.modifiedBy}` : '尚无平台修改记录' }}</ADescriptionsItem>
           <ADescriptionsItem label="时间策略版本">{{ state.policy.value.revision }} · 无需重启</ADescriptionsItem>
-          <ADescriptionsItem label="判定边界">超时或失联只附加待核对，不合成失败、不取消任务或释放预算，也不延长执行租约；Agent 网络周期保持本机规则。</ADescriptionsItem>
+          <ADescriptionsItem label="状态核对期限">{{ state.policy.value.reconciliationTimeoutSeconds }} 秒<span v-if="state.stale.value || state.unconfirmed.value">（当前值待核对）</span></ADescriptionsItem>
+          <ADescriptionsItem label="判定边界">启动超时或失联先核对状态。进程状态持续无法确认且达到核对期限后，任务标为已超时，释放平台额度，保留写入保护。</ADescriptionsItem>
         </ADescriptions>
       </ACollapsePanel>
     </ACollapse>
@@ -74,11 +78,12 @@ onMounted(() => { void state.read() })
       <div v-if="state.review.value" class="scheduling-timing-review">
         <ADescriptions :column="1">
           <ADescriptionsItem label="心跳超时">{{ seconds(state.review.value.before.heartbeatTimeoutSeconds, '') }} → {{ seconds(state.review.value.payload.heartbeatTimeoutSeconds, '') }}</ADescriptionsItem>
+          <ADescriptionsItem label="状态核对期限">{{ state.review.value.before.reconciliationTimeoutSeconds }} 秒 → {{ state.review.value.payload.reconciliationTimeoutSeconds }} 秒</ADescriptionsItem>
           <ADescriptionsItem label="启动期限">{{ seconds(state.review.value.before.startupTimeoutSeconds, '未配置') }} → {{ seconds(state.review.value.payload.startupTimeoutSeconds, '未配置') }}</ADescriptionsItem>
           <ADescriptionsItem label="检查间隔">{{ seconds(state.review.value.before.pollingIntervalSeconds, '未配置') }} → {{ seconds(state.review.value.payload.pollingIntervalSeconds, '未配置') }}</ADescriptionsItem>
           <ADescriptionsItem label="变更原因">{{ state.review.value.payload.reason }}</ADescriptionsItem>
         </ADescriptions>
-        <AAlert :type="state.review.value.payload.confirmed ? 'warning' : 'info'" show-icon message="各项按独立生效范围执行" description="心跳阈值用于下一次判定；启动期限只冻结到新领取；检查间隔用于下一次队列检查。既有执行不取消，超时待核对仍占用预算，Agent 网络周期不变。" />
+        <AAlert :type="state.review.value.payload.confirmed ? 'warning' : 'info'" show-icon message="各项按独立生效范围执行" description="心跳阈值用于下一次判定；启动期限只冻结到新领取；检查间隔用于下一次队列检查。核对期限届满后释放平台额度，仍可能写入的目标继续受保护。" />
         <ACheckbox v-if="state.review.value.payload.confirmed" v-model:checked="state.confirmed.value" :disabled="state.saving.value">我已了解离线判定、启动核对及检查频率的影响</ACheckbox>
       </div>
       <template #footer><AButton :disabled="state.saving.value" @click="state.cancelReview">返回修改</AButton><AButton type="primary" :danger="state.review.value?.payload.confirmed" :loading="state.saving.value" :disabled="Boolean(state.review.value?.payload.confirmed && !state.confirmed.value)" @click="state.save">确认保存</AButton></template>

@@ -8,8 +8,8 @@
 | 表单、快照分页、单事件与下载会话 | `useAuditLogs.ts`，按异步事务分别绑定代次与 AbortController |
 | 工作面、抽屉与安全字段标签 | `AuditLogWorkspace.vue`、`AuditDetailDrawer.vue`、`presentation.ts` |
 | 严格 DTO 与浏览器安全传输 | `api/auditLogs.ts`、`api/browser.ts` |
-| 服务端投影、令牌、预算 | `internal/auditquery` |
-| 当前对象裁剪、追加水位与访问审计事务 | `internal/store/audit_query.go`、迁移 0041 |
+| 服务端投影、令牌、预算 | `internal/server/auditquery` |
+| 当前对象裁剪、追加水位与访问审计事务 | `internal/server/store/audit_query.go`、迁移 0041 |
 
 仅处理固定审计字段；未知差异从不原样返回。初始不宽查，切换、输入与卸载使旧异步结果失效；撤权和读取失败撤下缓存。平台/API 不反向依赖本域，任务日志不持有审计表单或状态。
 

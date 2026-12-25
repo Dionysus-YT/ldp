@@ -13,112 +13,114 @@ func TestOpenAPICoversConfirmedOperations(t *testing.T) {
 	t.Parallel()
 	spec := loadOpenAPI(t)
 	expected := map[string][]string{
-		"/api/v1/logs/audit-access":                               {"get"},
-		"/api/v1/logs/audit":                                      {"get"},
-		"/api/v1/logs/audit-detail":                               {"get"},
-		"/api/v1/logs/audit:download":                             {"post"},
-		"/api/v1/logs/tasks":                                      {"get"},
-		"/api/v1/logs/task-context":                               {"get"},
-		"/api/v1/logs/tasks:download":                             {"post"},
-		"/api/v1/logs/task-context:copy":                          {"post"},
-		"/api/v1/settings/scheduling":                             {"get", "patch"},
-		"/api/v1/settings/scheduling/candidates":                  {"get", "patch"},
-		"/api/v1/settings/security":                               {"get"},
-		"/api/v1/settings/tools":                                  {"get"},
-		"/api/v1/settings/scheduling/timing":                      {"get", "patch"},
-		"/api/v1/settings/log-retention":                          {"get", "patch"},
-		"/api/v1/access-control/subjects":                         {"get"},
-		"/api/v1/access-control/subjects/{subjectId}":             {"get", "patch"},
-		"/api/v1/access-control/candidates":                       {"get"},
-		"/api/v1/session":                                         {"get"},
-		"/api/v1/session/password":                                {"post"},
-		"/api/v1/overview":                                        {"get"},
-		"/api/v1/execution-nodes":                                 {"get", "post"},
-		"/api/v1/execution-nodes/{nodeId}":                        {"get", "patch", "delete"},
-		"/api/v1/execution-nodes/{nodeId}:delete":                 {"post"},
-		"/api/v1/execution-nodes/{nodeId}:enrollments":            {"post"},
-		"/api/v1/execution-nodes/{nodeId}:environment-check":      {"post"},
-		"/api/v1/execution-nodes/{nodeId}:enable":                 {"post"},
-		"/api/v1/data-sources":                                    {"get", "post"},
-		"/api/v1/data-sources/{dataSourceId}":                     {"get", "patch", "delete"},
-		"/api/v1/data-sources/{dataSourceId}:archive":             {"post"},
-		"/api/v1/data-sources/{dataSourceId}:test-connection":     {"post"},
-		"/api/v1/data-source-connection-tests/{connectionTestId}": {"get"},
-		"/api/v1/data-sources/{dataSourceId}:disable":             {"post"},
-		"/api/v1/data-sources/{dataSourceId}:enable":              {"post"},
-		"/api/v1/export-config-templates":                         {"get", "post"},
-		"/api/v1/task-drafts":                                     {"get"},
-		"/api/v1/config-templates":                                {"get"},
-		"/api/v1/config-templates/{templateId}":                   {"patch", "delete"},
-		"/api/v1/config-templates/{templateId}:create-draft":      {"post"},
-		"/api/v1/export-config-templates/{templateId}":            {"get", "patch", "delete"},
-		"/api/v1/export-drafts":                                   {"get", "post"},
-		"/api/v1/direct-load-drafts":                              {"get", "post"},
-		"/api/v1/direct-load-drafts/{draftId}":                    {"get", "patch", "delete"},
-		"/api/v1/direct-load-drafts/{draftId}:discover-files":     {"post"},
-		"/api/v1/direct-load-drafts/{draftId}:precheck":           {"post"},
-		"/api/v1/direct-load-drafts/{draftId}:preview-command":    {"post"},
-		"/api/v1/direct-load-drafts/{draftId}:submit":             {"post"},
-		"/api/v1/direct-load-prechecks/{precheckId}":              {"get"},
-		"/api/v1/direct-load-parameter-metadata":                  {"get"},
-		"/api/v1/normal-import-drafts":                            {"get", "post"},
-		"/api/v1/normal-import-drafts/{draftId}":                  {"get", "patch", "delete"},
-		"/api/v1/normal-import-drafts/{draftId}:discover-files":   {"post"},
-		"/api/v1/normal-import-drafts/{draftId}:precheck":         {"post"},
-		"/api/v1/normal-import-drafts/{draftId}:preview-command":  {"post"},
-		"/api/v1/normal-import-drafts/{draftId}:submit":           {"post"},
-		"/api/v1/normal-import-prechecks/{precheckId}":            {"get"},
-		"/api/v1/export-drafts/{draftId}":                         {"get", "patch", "delete"},
-		"/api/v1/export-drafts/{draftId}:precheck":                {"post"},
-		"/api/v1/prechecks/{precheckId}":                          {"get"},
-		"/api/v1/export-drafts/{draftId}:preview-command":         {"post"},
-		"/api/v1/export-drafts/{draftId}:submit":                  {"post"},
-		"/api/v1/tasks":                                           {"get"},
-		"/api/v1/tasks/filter-options":                            {"get"},
-		"/api/v1/tasks/{taskId}":                                  {"get"},
-		"/api/v1/tasks/{taskId}/snapshot":                         {"get"},
-		"/api/v1/tasks/{taskId}/command-evidence":                 {"get"},
-		"/api/v1/tasks/{taskId}/execution":                        {"get"},
-		"/api/v1/tasks/{taskId}/logs":                             {"get"},
-		"/api/v1/tasks/{taskId}/operations":                       {"get"},
-		"/api/v1/tasks/{taskId}/logs/stream":                      {"get"},
-		"/api/v1/tasks/{taskId}/logs:download":                    {"post"},
-		"/agent/v1/enrollments:exchange":                          {"post"},
-		"/agent/v1/runtime-configuration:sync":                    {"post"},
-		"/agent/v1/heartbeats":                                    {"post"},
-		"/agent/v1/executions:claim":                              {"post"},
-		"/agent/v1/executions/{executionId}:acknowledge-lease":    {"post"},
-		"/agent/v1/executions/{executionId}:renew-lease":          {"post"},
-		"/agent/v1/executions/{executionId}:poll-control":         {"post"},
-		"/agent/v1/executions/{executionId}/secret-slots:resolve": {"post"},
-		"/agent/v1/executions/{executionId}/events:append":        {"post"},
-		"/agent/v1/executions/{executionId}/logs:append":          {"post"},
-		"/agent/v1/executions/{executionId}/logs:gap":             {"post"},
-		"/agent/v1/executions/{executionId}:reconcile":            {"post"},
-		"/agent/v1/executions/{executionId}:release":              {"post"},
-		"/agent/v1/prechecks:claim-next":                          {"post"},
-		"/agent/v1/prechecks/{precheckId}:acknowledge-lease":      {"post"},
-		"/agent/v1/prechecks/{precheckId}/secret-slots:resolve":   {"post"},
-		"/agent/v1/prechecks/{precheckId}:complete":               {"post"},
-		"/agent/v1/data-source-connection-tests:claim-next":       {"post"},
-		"/agent/v1/data-source-connection-tests/{connectionTestId}:acknowledge-lease": {
+		"/api/v2/logs/audit-access":                                  {"get"},
+		"/api/v2/logs/audit":                                         {"get"},
+		"/api/v2/logs/audit-detail":                                  {"get"},
+		"/api/v2/logs/audit:download":                                {"post"},
+		"/api/v2/logs/tasks":                                         {"get"},
+		"/api/v2/logs/task-context":                                  {"get"},
+		"/api/v2/logs/tasks:download":                                {"post"},
+		"/api/v2/logs/task-context:copy":                             {"post"},
+		"/api/v2/settings/scheduling":                                {"get", "patch"},
+		"/api/v2/settings/scheduling/candidates":                     {"get", "patch"},
+		"/api/v2/settings/security":                                  {"get"},
+		"/api/v2/settings/tools":                                     {"get"},
+		"/api/v2/settings/scheduling/timing":                         {"get", "patch"},
+		"/api/v2/settings/log-retention":                             {"get", "patch"},
+		"/api/v2/access-control/subjects":                            {"get"},
+		"/api/v2/access-control/subjects/{subjectId}":                {"get", "patch"},
+		"/api/v2/access-control/candidates":                          {"get"},
+		"/api/v2/session":                                            {"get"},
+		"/api/v2/session/password":                                   {"post"},
+		"/api/v2/overview":                                           {"get"},
+		"/api/v2/execution-nodes":                                    {"get"},
+		"/api/v2/agent-admissions":                                   {"get"},
+		"/api/v2/agent-admissions/{admissionId}:approve":             {"post"},
+		"/api/v2/execution-nodes/{nodeId}":                           {"get", "patch", "delete"},
+		"/api/v2/execution-nodes/{nodeId}:delete":                    {"post"},
+		"/api/v2/agent-admissions/{admissionId}:reject":              {"post"},
+		"/api/v2/execution-nodes/{nodeId}:environment-check":         {"post"},
+		"/api/v2/execution-nodes/{nodeId}:enable":                    {"post"},
+		"/api/v2/data-sources":                                       {"get", "post"},
+		"/api/v2/data-sources/{dataSourceId}":                        {"get", "patch", "delete"},
+		"/api/v2/data-sources/{dataSourceId}:archive":                {"post"},
+		"/api/v2/data-sources/{dataSourceId}:test-connection":        {"post"},
+		"/api/v2/data-source-connection-tests/{connectionTestId}":    {"get"},
+		"/api/v2/data-sources/{dataSourceId}:disable":                {"post"},
+		"/api/v2/data-sources/{dataSourceId}:enable":                 {"post"},
+		"/api/v2/export-config-templates":                            {"get", "post"},
+		"/api/v2/task-drafts":                                        {"get"},
+		"/api/v2/config-templates":                                   {"get"},
+		"/api/v2/config-templates/{templateId}":                      {"patch", "delete"},
+		"/api/v2/config-templates/{templateId}:create-draft":         {"post"},
+		"/api/v2/export-config-templates/{templateId}":               {"get", "patch", "delete"},
+		"/api/v2/task-drafts/export":                                 {"get", "post"},
+		"/api/v2/task-drafts/direct-load":                            {"get", "post"},
+		"/api/v2/task-drafts/direct-load/{draftId}":                  {"get", "patch", "delete"},
+		"/api/v2/task-drafts/direct-load/{draftId}:discover-files":   {"post"},
+		"/api/v2/task-drafts/direct-load/{draftId}:precheck":         {"post"},
+		"/api/v2/task-drafts/direct-load/{draftId}:preview":          {"post"},
+		"/api/v2/task-drafts/direct-load/{draftId}:submit":           {"post"},
+		"/api/v2/direct-load-prechecks/{precheckId}":                 {"get"},
+		"/api/v2/direct-load-parameter-metadata":                     {"get"},
+		"/api/v2/task-drafts/normal-import":                          {"get", "post"},
+		"/api/v2/task-drafts/normal-import/{draftId}":                {"get", "patch", "delete"},
+		"/api/v2/task-drafts/normal-import/{draftId}:discover-files": {"post"},
+		"/api/v2/task-drafts/normal-import/{draftId}:precheck":       {"post"},
+		"/api/v2/task-drafts/normal-import/{draftId}:preview":        {"post"},
+		"/api/v2/task-drafts/normal-import/{draftId}:submit":         {"post"},
+		"/api/v2/normal-import-prechecks/{precheckId}":               {"get"},
+		"/api/v2/task-drafts/export/{draftId}":                       {"get", "patch", "delete"},
+		"/api/v2/task-drafts/export/{draftId}:precheck":              {"post"},
+		"/api/v2/prechecks/{precheckId}":                             {"get"},
+		"/api/v2/task-drafts/export/{draftId}:preview":               {"post"},
+		"/api/v2/task-drafts/export/{draftId}:submit":                {"post"},
+		"/api/v2/tasks":                                              {"get"},
+		"/api/v2/tasks/filter-options":                               {"get"},
+		"/api/v2/tasks/{taskId}":                                     {"get"},
+		"/api/v2/tasks/{taskId}/snapshot":                            {"get"},
+		"/api/v2/tasks/{taskId}/command-evidence":                    {"get"},
+		"/api/v2/tasks/{taskId}/execution":                           {"get"},
+		"/api/v2/tasks/{taskId}/logs":                                {"get"},
+		"/api/v2/tasks/{taskId}/operations":                          {"get"},
+		"/api/v2/tasks/{taskId}/logs/stream":                         {"get"},
+		"/api/v2/tasks/{taskId}/logs:download":                       {"post"},
+		"/agent/v2/admissions:apply":                                 {"post"},
+		"/agent/v2/runtime-configuration:sync":                       {"post"},
+		"/agent/v2/heartbeats":                                       {"post"},
+		"/agent/v2/executions:claim-next":                            {"post"},
+		"/agent/v2/executions/{executionId}:acknowledge-lease":       {"post"},
+		"/agent/v2/executions/{executionId}:renew-lease":             {"post"},
+		"/agent/v2/executions/{executionId}:poll-control":            {"post"},
+		"/agent/v2/executions/{executionId}/secret-slots:resolve":    {"post"},
+		"/agent/v2/executions/{executionId}:events:append":           {"post"},
+		"/agent/v2/executions/{executionId}:logs:append":             {"post"},
+		"/agent/v2/executions/{executionId}:logs:gap":                {"post"},
+		"/agent/v2/executions/{executionId}:reconcile":               {"post"},
+		"/agent/v2/executions/{executionId}:release":                 {"post"},
+		"/agent/v2/prechecks:claim-next":                             {"post"},
+		"/agent/v2/prechecks/{precheckId}:acknowledge-lease":         {"post"},
+		"/agent/v2/prechecks/{precheckId}/secret-slots:resolve":      {"post"},
+		"/agent/v2/prechecks/{precheckId}:complete":                  {"post"},
+		"/agent/v2/data-source-connection-tests:claim-next":          {"post"},
+		"/agent/v2/data-source-connection-tests/{connectionTestId}:acknowledge-lease": {
 			"post",
 		},
-		"/agent/v1/data-source-connection-tests/{connectionTestId}/secret-slots:resolve": {
+		"/agent/v2/data-source-connection-tests/{connectionTestId}/secret-slots:resolve": {
 			"post",
 		},
-		"/agent/v1/data-source-connection-tests/{connectionTestId}:complete": {"post"},
-		"/agent/v1/execution-node-environment-checks/{checkId}:complete":     {"post"},
-		"/api/v1/storage-credentials":                                        {"get", "post"},
-		"/api/v1/storage-credentials/{storageCredentialId}:rotate":           {"post"},
-		"/api/v1/storage-credentials/{storageCredentialId}":                  {"delete"},
-		"/api/v1/tasks/{taskId}:rebuild-draft":                               {"post"},
-		"/api/v1/tasks/{taskId}:resume-checkpoint":                           {"post"},
-		"/api/v1/tasks/{taskId}:cancel":                                      {"post"},
-		"/api/v1/tasks/{taskId}:save-template":                               {"post"},
-		"/api/v1/export-config-templates/{templateId}:create-draft":          {"post"},
-		"/api/v1/data-sources/{dataSourceId}:search-export-objects":          {"post"},
-		"/api/v1/export-object-catalog-queries/{queryId}":                    {"get"},
+		"/agent/v2/data-source-connection-tests/{connectionTestId}:complete": {"post"},
+		"/agent/v2/execution-node-environment-checks/{checkId}:complete":     {"post"},
+		"/api/v2/storage-credentials":                                        {"get", "post"},
+		"/api/v2/storage-credentials/{storageCredentialId}:rotate":           {"post"},
+		"/api/v2/storage-credentials/{storageCredentialId}":                  {"delete"},
+		"/api/v2/tasks/{taskId}:rebuild-draft":                               {"post"},
+		"/api/v2/tasks/{taskId}:resume-checkpoint":                           {"post"},
+		"/api/v2/tasks/{taskId}:cancel":                                      {"post"},
+		"/api/v2/tasks/{taskId}:save-template":                               {"post"},
+		"/api/v2/export-config-templates/{templateId}:create-draft":          {"post"},
+		"/api/v2/data-sources/{dataSourceId}:search-export-objects":          {"post"},
+		"/api/v2/export-object-catalog-queries/{queryId}":                    {"get"},
 	}
 	paths := object(t, spec, "paths")
 	if len(paths) != len(expected) {
@@ -142,8 +144,8 @@ func TestOpenAPICoversConfirmedOperations(t *testing.T) {
 			assertSecurityDomain(t, path, operation)
 		}
 	}
-	if operationCount != 127 {
-		t.Fatalf("操作数量 = %d，期望 127", operationCount)
+	if operationCount != 128 {
+		t.Fatalf("操作数量 = %d，期望 128", operationCount)
 	}
 }
 
@@ -152,8 +154,8 @@ func TestOpenAPIExplainsRequestIDFailureClosureAndLegacyIDCompatibility(t *testi
 	spec := loadOpenAPI(t)
 	schemas := object(t, object(t, spec, "components"), "schemas")
 	opaqueID := object(t, schemas, "OpaqueId")
-	if opaqueID["format"] != "uuid" || !strings.Contains(fmt.Sprint(opaqueID["description"]), "Agent v1") {
-		t.Fatalf("OpaqueId must document UUID generation and Agent v1 compatibility: %#v", opaqueID)
+	if opaqueID["format"] != "uuid" || !strings.Contains(fmt.Sprint(opaqueID["description"]), "Agent v2") {
+		t.Fatalf("OpaqueId must document UUID generation and Agent v2 compatibility: %#v", opaqueID)
 	}
 	errorEnvelope := object(t, schemas, "ErrorEnvelope")
 	for _, required := range errorEnvelope["required"].([]any) {
@@ -167,22 +169,22 @@ func TestOpenAPIExplainsRequestIDFailureClosureAndLegacyIDCompatibility(t *testi
 	}
 }
 
-func TestOpenAPI限制本机MVP真实执行(t *testing.T) {
+func TestOpenAPI只通过受控提交创建任务(t *testing.T) {
 	t.Parallel()
 	spec := loadOpenAPI(t)
-	if enabled, ok := spec["x-real-execution-enabled"].(bool); !ok || enabled {
-		t.Fatal("OpenAPI must explicitly keep real execution disabled")
+	if _, ok := spec["x-real-execution-enabled"]; ok {
+		t.Fatal("不应声明部署执行开关")
 	}
 	paths := object(t, spec, "paths")
 	for path := range paths {
 		lower := strings.ToLower(path)
-		if strings.HasPrefix(path, "/api/v1/") && (strings.Contains(lower, ":retry") || strings.Contains(lower, ":execute")) {
+		if strings.HasPrefix(path, "/api/v2/") && (strings.Contains(lower, ":retry") || strings.Contains(lower, ":execute")) {
 			t.Fatalf("unconfirmed browser execution operation present: %s", path)
 		}
 	}
-	submit := object(t, object(t, paths, "/api/v1/export-drafts/{draftId}:submit"), "post")
-	if submit["x-real-execution"] != "WINDOWS_LOCAL_MVP_EXPLICIT_SUBMIT" {
-		t.Fatal("task submission contract does not expose the Windows local MVP execution gate")
+	submit := object(t, object(t, paths, "/api/v2/task-drafts/export/{draftId}:submit"), "post")
+	if submit["requestBody"] == nil {
+		t.Fatal("提交必须包含请求体")
 	}
 }
 
@@ -193,7 +195,7 @@ func TestOpenAPI导出提交只要求预检查并保留旧确认字段兼容(t *
 	paths := object(t, spec, "paths")
 	requestBodies := object(t, components, "requestBodies")
 	schemas := object(t, components, "schemas")
-	submit := object(t, object(t, paths, "/api/v1/export-drafts/{draftId}:submit"), "post")
+	submit := object(t, object(t, paths, "/api/v2/task-drafts/export/{draftId}:submit"), "post")
 	if fmt.Sprint(object(t, submit, "requestBody")["$ref"]) != "#/components/requestBodies/ExportTaskSubmit" {
 		t.Fatal("export submit must use the strict task submission request body")
 	}
@@ -364,14 +366,14 @@ func TestOpenAPITaskDerivationSurface(t *testing.T) {
 	schemas := object(t, components, "schemas")
 	responses := object(t, components, "responses")
 
-	rebuild := object(t, object(t, paths, "/api/v1/tasks/{taskId}:rebuild-draft"), "post")
+	rebuild := object(t, object(t, paths, "/api/v2/tasks/{taskId}:rebuild-draft"), "post")
 	if rebuild["x-idempotency"] != "REQUIRED" || !hasParameterReference(rebuild, "#/components/parameters/CsrfToken") || !hasParameterReference(rebuild, "#/components/parameters/IdempotencyKey") {
 		t.Fatalf("rebuild draft must require CSRF and idempotency: %#v", rebuild)
 	}
 	if responseReference(t, rebuild, "201") != "#/components/responses/TaskDerivedDraftCreated" {
 		t.Fatal("rebuild draft must use the derived-draft response")
 	}
-	resume := object(t, object(t, paths, "/api/v1/tasks/{taskId}:resume-checkpoint"), "post")
+	resume := object(t, object(t, paths, "/api/v2/tasks/{taskId}:resume-checkpoint"), "post")
 	if resume["x-idempotency"] != "REQUIRED" || !hasParameterReference(resume, "#/components/parameters/CsrfToken") {
 		t.Fatalf("resume checkpoint must require CSRF and idempotency: %#v", resume)
 	}
@@ -410,13 +412,13 @@ func TestOpenAPI任务日志仅遮蔽秘密并保留运行上下文(t *testing.T
 	t.Parallel()
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
-	for _, path := range []string{"/api/v1/tasks/{taskId}/logs", "/api/v1/tasks/{taskId}/logs/stream"} {
+	for _, path := range []string{"/api/v2/tasks/{taskId}/logs", "/api/v2/tasks/{taskId}/logs/stream"} {
 		operation := object(t, object(t, paths, path), "get")
 		if operation["x-log-content-boundary"] != "SECRETS_ONLY_WITH_OPERATIONAL_CONTEXT" {
 			t.Fatalf("%s 未声明已确认的任务日志可见边界", path)
 		}
 	}
-	agentLogs := object(t, object(t, paths, "/agent/v1/executions/{executionId}/logs:append"), "post")
+	agentLogs := object(t, object(t, paths, "/agent/v2/executions/{executionId}:logs:append"), "post")
 	if agentLogs["x-redaction"] != "AGENT_BEFORE_UPLOAD_SECRETS_ONLY" || agentLogs["x-log-content-boundary"] != "SECRETS_ONLY_WITH_OPERATIONAL_CONTEXT" {
 		t.Fatal("Agent 日志上传没有声明秘密遮蔽与运行上下文保留边界")
 	}
@@ -427,7 +429,7 @@ func TestOpenAPIWriteOperationsDeclareBrowserSafetyHeaders(t *testing.T) {
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
 	for path, rawPathItem := range paths {
-		if !strings.HasPrefix(path, "/api/v1/") {
+		if !strings.HasPrefix(path, "/api/v2/") {
 			continue
 		}
 		pathItem, ok := rawPathItem.(map[string]any)
@@ -544,14 +546,14 @@ func TestOpenAPI数据源列表与详情用户名投影分离(t *testing.T) {
 	responses := object(t, components, "responses")
 	schemas := object(t, components, "schemas")
 
-	list := object(t, object(t, paths, "/api/v1/data-sources"), "get")
+	list := object(t, object(t, paths, "/api/v2/data-sources"), "get")
 	if responseReference(t, list, "200") != "#/components/responses/DataSourceList" {
 		t.Fatal("data source list must use the authorized list response")
 	}
 	if description := fmt.Sprint(list["description"]); !strings.Contains(description, "读取范围") || !strings.Contains(description, "普通业务用户名") {
 		t.Fatal("data source list must document its read-authorized business username projection")
 	}
-	detailPath := object(t, paths, "/api/v1/data-sources/{dataSourceId}")
+	detailPath := object(t, paths, "/api/v2/data-sources/{dataSourceId}")
 	for _, method := range []string{"get", "patch"} {
 		if responseReference(t, object(t, detailPath, method), "200") != "#/components/responses/DataSourceDetail" {
 			t.Fatalf("data source %s must use the authorized detail response", method)
@@ -639,18 +641,18 @@ func TestOpenAPIStorageCredentialSurface(t *testing.T) {
 		}
 	}
 	// 创建与轮换必须声明 CSRF；轮换与删除必须声明 If-Match 乐观锁；创建/轮换必须声明幂等键。
-	create := object(t, object(t, paths, "/api/v1/storage-credentials"), "post")
+	create := object(t, object(t, paths, "/api/v2/storage-credentials"), "post")
 	if create["x-idempotency"] != "REQUIRED" || !hasParameterReference(create, "#/components/parameters/CsrfToken") || !hasParameterReference(create, "#/components/parameters/IdempotencyKey") {
 		t.Fatalf("create storage credential must require CSRF and idempotency key: %#v", create)
 	}
 	if responseReference(t, create, "201") != "#/components/responses/StorageCredentialItemCreated" {
 		t.Fatal("create storage credential must use the item-created response")
 	}
-	rotate := object(t, object(t, paths, "/api/v1/storage-credentials/{storageCredentialId}:rotate"), "post")
+	rotate := object(t, object(t, paths, "/api/v2/storage-credentials/{storageCredentialId}:rotate"), "post")
 	if rotate["x-optimistic-lock"] != "REQUIRED" || !hasParameterReference(rotate, "#/components/parameters/IfMatch") || !hasParameterReference(rotate, "#/components/parameters/IdempotencyKey") {
 		t.Fatalf("rotate storage credential must require If-Match and idempotency key: %#v", rotate)
 	}
-	del := object(t, object(t, paths, "/api/v1/storage-credentials/{storageCredentialId}"), "delete")
+	del := object(t, object(t, paths, "/api/v2/storage-credentials/{storageCredentialId}"), "delete")
 	if del["x-optimistic-lock"] != "REQUIRED" || !hasParameterReference(del, "#/components/parameters/IfMatch") || !hasParameterReference(del, "#/components/parameters/CsrfToken") {
 		t.Fatalf("delete storage credential must require CSRF and If-Match: %#v", del)
 	}
@@ -673,7 +675,7 @@ func TestOpenAPITaskListUsesDedicatedSafeProjection(t *testing.T) {
 	t.Parallel()
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
-	operation := object(t, object(t, paths, "/api/v1/tasks"), "get")
+	operation := object(t, object(t, paths, "/api/v2/tasks"), "get")
 	if responseReference(t, operation, "200") != "#/components/responses/TaskList" {
 		t.Fatal("task list must use its dedicated safe response")
 	}
@@ -718,52 +720,43 @@ func TestOpenAPIAgentEnrollmentAndHeartbeatContracts(t *testing.T) {
 	responses := object(t, components, "responses")
 	schemas := object(t, components, "schemas")
 
-	issue := object(t, object(t, paths, "/api/v1/execution-nodes/{nodeId}:enrollments"), "post")
-	if _, exists := issue["requestBody"]; exists {
-		t.Fatal("enrollment material issuance must not accept a request body")
+	for _, action := range []string{":approve", ":reject"} {
+		op := object(t, object(t, paths, "/api/v2/agent-admissions/{admissionId}"+action), "post")
+		if !hasParameterReference(op, "#/components/parameters/CsrfToken") {
+			t.Fatal("admission requires CSRF")
+		}
 	}
-	if issue["x-secret-response"] != "DISPLAY_ONCE" {
-		t.Fatal("enrollment material issuance must declare display-once semantics")
+	for _, name := range []string{"AgentAdmissions", "AdmissionRejected", "AdmissionWaiting"} {
+		assertNoStoreResponse(t, responses, name)
 	}
-	if !hasParameterReference(issue, "#/components/parameters/CsrfToken") {
-		t.Fatal("enrollment material issuance must require CSRF validation")
-	}
-	if responseReference(t, issue, "201") != "#/components/responses/EnrollmentMaterialIssued" {
-		t.Fatal("enrollment material issuance must use its dedicated response")
-	}
-	assertNoStoreResponse(t, responses, "EnrollmentMaterialIssued")
-	issued := object(t, schemas, "EnrollmentMaterialIssuedEnvelope")
-	assertRequiredProperties(t, issued, "requestId", "enrollmentId", "nodeId", "enrollmentMaterial", "expiresAt", "displayedOnce")
-	if object(t, object(t, issued, "properties"), "displayedOnce")["const"] != true {
-		t.Fatal("enrollment material issuance must mark the response as displayed once")
-	}
-
-	exchange := object(t, object(t, paths, "/agent/v1/enrollments:exchange"), "post")
+	assertRequiredProperties(t, object(t, schemas, "AdmissionWaitingEnvelope"), "status")
+	assertRequiredProperties(t, object(t, schemas, "AgentAdmissionsEnvelope"), "requestId", "items")
+	exchange := object(t, object(t, paths, "/agent/v2/admissions:apply"), "post")
 	if responseReference(t, exchange, "200") != "#/components/responses/AgentEnrollmentAccepted" {
 		t.Fatal("enrollment exchange must use a non-generic response")
 	}
 	assertNoStoreResponse(t, responses, "AgentEnrollmentAccepted")
-	exchangeBody := object(t, requestBodies, "EnrollmentExchange")
-	if fmt.Sprint(object(t, exchangeBody, "content")["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]) != "#/components/schemas/EnrollmentExchange" {
+	exchangeBody := object(t, requestBodies, "AdmissionRequest")
+	if fmt.Sprint(object(t, exchangeBody, "content")["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]) != "#/components/schemas/AdmissionRequest" {
 		t.Fatal("enrollment exchange must reference its strict request schema")
 	}
-	exchangeSchema := object(t, schemas, "EnrollmentExchange")
-	assertRequiredProperties(t, exchangeSchema, "requestId", "enrollmentId", "enrollmentMaterial", "agentId", "nodeId", "machineCredential", "protocolVersion")
+	exchangeSchema := object(t, schemas, "AdmissionRequest")
+	assertRequiredProperties(t, exchangeSchema, "requestId", "hostname", "platform", "agentId", "machineCredential", "protocolVersion")
 	exchangeProperties := object(t, exchangeSchema, "properties")
-	for _, secret := range []string{"enrollmentMaterial", "machineCredential"} {
+	for _, secret := range []string{"machineCredential"} {
 		if object(t, exchangeProperties, secret)["writeOnly"] != true {
 			t.Fatalf("enrollment exchange %s must be write-only", secret)
 		}
 	}
 	exchangeResponse := object(t, schemas, "AgentEnrollmentResponseEnvelope")
 	exchangePayload := object(t, object(t, exchangeResponse, "properties"), "payload")
-	for _, secret := range []string{"enrollmentMaterial", "machineCredential"} {
+	for _, secret := range []string{"machineCredential"} {
 		if _, exists := object(t, exchangePayload, "properties")[secret]; exists {
 			t.Fatalf("enrollment exchange response must not echo %s", secret)
 		}
 	}
 
-	heartbeat := object(t, object(t, paths, "/agent/v1/heartbeats"), "post")
+	heartbeat := object(t, object(t, paths, "/agent/v2/heartbeats"), "post")
 	if responseReference(t, heartbeat, "200") != "#/components/responses/AgentHeartbeatAccepted" {
 		t.Fatal("heartbeat must use a non-generic response")
 	}
@@ -779,7 +772,7 @@ func TestOpenAPIAgentEnrollmentAndHeartbeatContracts(t *testing.T) {
 	}
 	assertRequiredProperties(t, heartbeatSchema, "protocolVersion", "agentId", "nodeId", "bootId", "requestId", "sentAt", "payloadType", "payload")
 	heartbeatProperties := object(t, heartbeatSchema, "properties")
-	if object(t, heartbeatProperties, "protocolVersion")["const"] != "agent-v1" || object(t, heartbeatProperties, "payloadType")["const"] != "HEARTBEAT" {
+	if object(t, heartbeatProperties, "protocolVersion")["const"] != "agent-v2" || object(t, heartbeatProperties, "payloadType")["const"] != "HEARTBEAT" {
 		t.Fatal("heartbeat envelope must fix protocolVersion and payloadType")
 	}
 	payloadReference := fmt.Sprint(object(t, heartbeatProperties, "payload")["$ref"])
@@ -843,10 +836,10 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 		responseSchema  string
 		payloadType     string
 	}{
-		{"/agent/v1/prechecks:claim-next", "AgentPrecheckClaimNext", "AgentPrecheckClaimNext", "AgentPrecheckClaimed", "AgentPrecheckClaimResponseEnvelope", "EXPORT_PREFLIGHT_CLAIM_NEXT"},
-		{"/agent/v1/prechecks/{precheckId}:acknowledge-lease", "AgentPrecheckLeaseAcknowledgement", "AgentPrecheckLeaseAcknowledgement", "AgentPrecheckLeaseAcknowledged", "AgentPrecheckLeaseAcknowledgedResponseEnvelope", "EXPORT_PREFLIGHT_ACKNOWLEDGE_LEASE"},
-		{"/agent/v1/prechecks/{precheckId}/secret-slots:resolve", "AgentPrecheckSecretSlotResolve", "AgentPrecheckSecretSlotResolve", "AgentPrecheckSecretSlotResolved", "AgentPrecheckSecretSlotResponseEnvelope", "EXPORT_PREFLIGHT_RESOLVE_SECRET_SLOTS"},
-		{"/agent/v1/prechecks/{precheckId}:complete", "AgentPrecheckCompletion", "AgentPrecheckCompletion", "AgentPrecheckCompleted", "AgentPrecheckCompletedResponseEnvelope", "EXPORT_PREFLIGHT_COMPLETE"},
+		{"/agent/v2/prechecks:claim-next", "AgentPrecheckClaimNext", "AgentPrecheckClaimNext", "AgentPrecheckClaimed", "AgentPrecheckClaimResponseEnvelope", "EXPORT_PREFLIGHT_CLAIM_NEXT"},
+		{"/agent/v2/prechecks/{precheckId}:acknowledge-lease", "AgentPrecheckLeaseAcknowledgement", "AgentPrecheckLeaseAcknowledgement", "AgentPrecheckLeaseAcknowledged", "AgentPrecheckLeaseAcknowledgedResponseEnvelope", "EXPORT_PREFLIGHT_ACKNOWLEDGE_LEASE"},
+		{"/agent/v2/prechecks/{precheckId}/secret-slots:resolve", "AgentPrecheckSecretSlotResolve", "AgentPrecheckSecretSlotResolve", "AgentPrecheckSecretSlotResolved", "AgentPrecheckSecretSlotResponseEnvelope", "EXPORT_PREFLIGHT_RESOLVE_SECRET_SLOTS"},
+		{"/agent/v2/prechecks/{precheckId}:complete", "AgentPrecheckCompletion", "AgentPrecheckCompletion", "AgentPrecheckCompleted", "AgentPrecheckCompletedResponseEnvelope", "EXPORT_PREFLIGHT_COMPLETE"},
 	}
 	for _, operationContract := range operations {
 		operation := object(t, object(t, paths, operationContract.path), "post")
@@ -869,7 +862,7 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 		}
 		assertRequiredProperties(t, envelope, "protocolVersion", "agentId", "nodeId", "bootId", "requestId", "sentAt", "payloadType", "payload")
 		properties := object(t, envelope, "properties")
-		if object(t, properties, "protocolVersion")["const"] != "agent-v1" || object(t, properties, "payloadType")["const"] != operationContract.payloadType {
+		if object(t, properties, "protocolVersion")["const"] != "agent-v2" || object(t, properties, "payloadType")["const"] != operationContract.payloadType {
 			t.Fatalf("%s must fix protocol and payload type", operationContract.requestSchema)
 		}
 		response := object(t, schemas, operationContract.responseSchema)
@@ -879,7 +872,7 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 		assertRequiredProperties(t, response, "requestId", "serverTime", "status", "payload")
 	}
 
-	claimNext := object(t, object(t, paths, "/agent/v1/prechecks:claim-next"), "post")
+	claimNext := object(t, object(t, paths, "/agent/v2/prechecks:claim-next"), "post")
 	if responseReference(t, claimNext, "204") != "#/components/responses/NoWork" {
 		t.Fatal("claim-next must declare its no-work response")
 	}
@@ -1002,10 +995,7 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 	if claimResponsePayload["additionalProperties"] != false {
 		t.Fatal("precheck claim response payload must reject unknown fields")
 	}
-	assertRequiredProperties(t, claimResponsePayload, "precheckId", "leaseId", "leaseEpoch", "expiresAt", "binding", "bindingDigest", "checkSet", "executionContext", "realExecutionEnabled")
-	if object(t, object(t, claimResponsePayload, "properties"), "realExecutionEnabled")["const"] != false {
-		t.Fatal("precheck claim response must keep real execution disabled")
-	}
+	assertRequiredProperties(t, claimResponsePayload, "precheckId", "leaseId", "leaseEpoch", "expiresAt", "binding", "bindingDigest", "checkSet", "executionContext")
 	executionContext := object(t, schemas, "AgentPrecheckExecutionContext")
 	if executionContext["additionalProperties"] != false {
 		t.Fatal("precheck execution context must reject unknown fields")
@@ -1020,7 +1010,7 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 	if object(t, object(t, acknowledgedResponse, "properties"), "status")["const"] != "PRECHECK_LEASE_ACKNOWLEDGED" {
 		t.Fatal("precheck acknowledgement response must have PRECHECK_LEASE_ACKNOWLEDGED status")
 	}
-	assertPrecheckResponseExecutionDisabled(t, acknowledgedResponse)
+	assertPrecheckResponseClosedSchema(t, acknowledgedResponse)
 	secretResponse := object(t, schemas, "AgentPrecheckSecretSlotResponseEnvelope")
 	if object(t, object(t, secretResponse, "properties"), "status")["const"] != "PRECHECK_SECRET_SLOTS_RESOLVED" {
 		t.Fatal("precheck secret response must have PRECHECK_SECRET_SLOTS_RESOLVED status")
@@ -1034,8 +1024,8 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 	if databaseSlotPayload["additionalProperties"] != false || storageSlotPayload["additionalProperties"] != false {
 		t.Fatal("precheck secret slot response variants must reject unknown fields")
 	}
-	assertRequiredProperties(t, databaseSlotPayload, "agentRequestId", "precheckId", "leaseId", "leaseEpoch", "bindingDigest", "slot", "connection", "realExecutionEnabled")
-	assertRequiredProperties(t, storageSlotPayload, "agentRequestId", "precheckId", "leaseId", "leaseEpoch", "bindingDigest", "slot", "storageCredential", "realExecutionEnabled")
+	assertRequiredProperties(t, databaseSlotPayload, "agentRequestId", "precheckId", "leaseId", "leaseEpoch", "bindingDigest", "slot", "connection")
+	assertRequiredProperties(t, storageSlotPayload, "agentRequestId", "precheckId", "leaseId", "leaseEpoch", "bindingDigest", "slot", "storageCredential")
 	if object(t, object(t, databaseSlotPayload, "properties"), "slot")["const"] != "DATABASE_CONNECTION" ||
 		object(t, object(t, storageSlotPayload, "properties"), "slot")["const"] != "STORAGE_CREDENTIAL" {
 		t.Fatal("precheck secret response variants must fix their respective slots")
@@ -1068,12 +1058,12 @@ func TestOpenAPIAgentPrecheckContracts(t *testing.T) {
 	if storageSecretKey["x-agent-memory-only"] != true || storageSecretKey["contentEncoding"] != "base64" {
 		t.Fatal("precheck storage secret key must be an Agent-only short-lived byte value")
 	}
-	assertPrecheckResponseExecutionDisabled(t, secretResponse)
+	assertPrecheckResponseClosedSchema(t, secretResponse)
 	completedResponse := object(t, schemas, "AgentPrecheckCompletedResponseEnvelope")
 	if object(t, object(t, completedResponse, "properties"), "status")["const"] != "PRECHECK_COMPLETED" {
 		t.Fatal("precheck complete response must have PRECHECK_COMPLETED status")
 	}
-	assertPrecheckResponseExecutionDisabled(t, completedResponse)
+	assertPrecheckResponseClosedSchema(t, completedResponse)
 	completedPayload := object(t, object(t, completedResponse, "properties"), "payload")
 	completedStatuses, ok := object(t, object(t, completedPayload, "properties"), "status")["enum"].([]any)
 	if !ok || len(completedStatuses) != 2 || completedStatuses[0] != "SUCCEEDED" || completedStatuses[1] != "FAILED" {
@@ -1090,7 +1080,7 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 	responses := object(t, components, "responses")
 	schemas := object(t, components, "schemas")
 
-	browserTest := object(t, object(t, paths, "/api/v1/data-sources/{dataSourceId}:test-connection"), "post")
+	browserTest := object(t, object(t, paths, "/api/v2/data-sources/{dataSourceId}:test-connection"), "post")
 	if browserTest["x-idempotency"] != "REQUIRED" || browserTest["x-optimistic-lock"] != "REQUIRED" {
 		t.Fatal("connection test creation must require idempotency and optimistic locking")
 	}
@@ -1129,7 +1119,7 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 		}
 	}
 
-	readPath := object(t, paths, "/api/v1/data-source-connection-tests/{connectionTestId}")
+	readPath := object(t, paths, "/api/v2/data-source-connection-tests/{connectionTestId}")
 	if !hasParameterReference(readPath, "#/components/parameters/ConnectionTestId") {
 		t.Fatal("connection test read path must require an opaque connection test ID")
 	}
@@ -1180,10 +1170,10 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 		payloadType       string
 		responseStatus    string
 	}{
-		{"/agent/v1/data-source-connection-tests:claim-next", "AgentDataSourceConnectionTestClaimNext", "AgentDataSourceConnectionTestClaimNext", "AgentDataSourceConnectionTestClaimed", "AgentDataSourceConnectionTestClaimResponseEnvelope", "AgentDataSourceConnectionTestClaimNextPayload", "DATA_SOURCE_CONNECTION_TEST_CLAIM_NEXT", "DATA_SOURCE_CONNECTION_TEST_CLAIMED"},
-		{"/agent/v1/data-source-connection-tests/{connectionTestId}:acknowledge-lease", "AgentDataSourceConnectionTestLeaseAcknowledgement", "AgentDataSourceConnectionTestLeaseAcknowledgement", "AgentDataSourceConnectionTestLeaseAcknowledged", "AgentDataSourceConnectionTestLeaseAcknowledgedResponseEnvelope", "AgentDataSourceConnectionTestLeasePayload", "DATA_SOURCE_CONNECTION_TEST_ACKNOWLEDGE_LEASE", "DATA_SOURCE_CONNECTION_TEST_LEASE_ACKNOWLEDGED"},
-		{"/agent/v1/data-source-connection-tests/{connectionTestId}/secret-slots:resolve", "AgentDataSourceConnectionTestSecretSlotResolve", "AgentDataSourceConnectionTestSecretSlotResolve", "AgentDataSourceConnectionTestSecretSlotResolved", "AgentDataSourceConnectionTestSecretSlotResponseEnvelope", "AgentDataSourceConnectionTestSecretSlotPayload", "DATA_SOURCE_CONNECTION_TEST_RESOLVE_SECRET_SLOTS", "DATA_SOURCE_CONNECTION_TEST_SECRET_SLOTS_RESOLVED"},
-		{"/agent/v1/data-source-connection-tests/{connectionTestId}:complete", "AgentDataSourceConnectionTestCompletion", "AgentDataSourceConnectionTestCompletion", "AgentDataSourceConnectionTestCompleted", "AgentDataSourceConnectionTestCompletedResponseEnvelope", "AgentDataSourceConnectionTestCompletionPayload", "DATA_SOURCE_CONNECTION_TEST_COMPLETE", "DATA_SOURCE_CONNECTION_TEST_COMPLETED"},
+		{"/agent/v2/data-source-connection-tests:claim-next", "AgentDataSourceConnectionTestClaimNext", "AgentDataSourceConnectionTestClaimNext", "AgentDataSourceConnectionTestClaimed", "AgentDataSourceConnectionTestClaimResponseEnvelope", "AgentDataSourceConnectionTestClaimNextPayload", "DATA_SOURCE_CONNECTION_TEST_CLAIM_NEXT", "DATA_SOURCE_CONNECTION_TEST_CLAIMED"},
+		{"/agent/v2/data-source-connection-tests/{connectionTestId}:acknowledge-lease", "AgentDataSourceConnectionTestLeaseAcknowledgement", "AgentDataSourceConnectionTestLeaseAcknowledgement", "AgentDataSourceConnectionTestLeaseAcknowledged", "AgentDataSourceConnectionTestLeaseAcknowledgedResponseEnvelope", "AgentDataSourceConnectionTestLeasePayload", "DATA_SOURCE_CONNECTION_TEST_ACKNOWLEDGE_LEASE", "DATA_SOURCE_CONNECTION_TEST_LEASE_ACKNOWLEDGED"},
+		{"/agent/v2/data-source-connection-tests/{connectionTestId}/secret-slots:resolve", "AgentDataSourceConnectionTestSecretSlotResolve", "AgentDataSourceConnectionTestSecretSlotResolve", "AgentDataSourceConnectionTestSecretSlotResolved", "AgentDataSourceConnectionTestSecretSlotResponseEnvelope", "AgentDataSourceConnectionTestSecretSlotPayload", "DATA_SOURCE_CONNECTION_TEST_RESOLVE_SECRET_SLOTS", "DATA_SOURCE_CONNECTION_TEST_SECRET_SLOTS_RESOLVED"},
+		{"/agent/v2/data-source-connection-tests/{connectionTestId}:complete", "AgentDataSourceConnectionTestCompletion", "AgentDataSourceConnectionTestCompletion", "AgentDataSourceConnectionTestCompleted", "AgentDataSourceConnectionTestCompletedResponseEnvelope", "AgentDataSourceConnectionTestCompletionPayload", "DATA_SOURCE_CONNECTION_TEST_COMPLETE", "DATA_SOURCE_CONNECTION_TEST_COMPLETED"},
 	}
 	for _, operationContract := range agentOperations {
 		operation := object(t, object(t, paths, operationContract.path), "post")
@@ -1206,7 +1196,7 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 		}
 		assertRequiredProperties(t, requestSchema, "protocolVersion", "agentId", "nodeId", "bootId", "requestId", "sentAt", "payloadType", "payload")
 		requestProperties := object(t, requestSchema, "properties")
-		if object(t, requestProperties, "protocolVersion")["const"] != "agent-v1" || object(t, requestProperties, "payloadType")["const"] != operationContract.payloadType {
+		if object(t, requestProperties, "protocolVersion")["const"] != "agent-v2" || object(t, requestProperties, "payloadType")["const"] != operationContract.payloadType {
 			t.Fatalf("%s must fix the Agent protocol and payload type", operationContract.requestSchemaName)
 		}
 		if fmt.Sprint(object(t, requestProperties, "payload")["$ref"]) != "#/components/schemas/"+operationContract.payloadSchema {
@@ -1222,7 +1212,7 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 		}
 	}
 
-	claim := object(t, object(t, paths, "/agent/v1/data-source-connection-tests:claim-next"), "post")
+	claim := object(t, object(t, paths, "/agent/v2/data-source-connection-tests:claim-next"), "post")
 	if claim["x-capability"] != "DATA_SOURCE_CONNECTION_TEST" || responseReference(t, claim, "204") != "#/components/responses/NoWork" {
 		t.Fatal("connection test claim-next must fix its capability and no-work response")
 	}
@@ -1282,7 +1272,7 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 	if claimResponsePayload["additionalProperties"] != false {
 		t.Fatal("connection test claim response payload must reject unknown fields")
 	}
-	assertRequiredProperties(t, claimResponsePayload, "connectionTestId", "leaseId", "leaseEpoch", "expiresAt", "binding", "bindingDigest", "verificationSource", "realExecutionEnabled")
+	assertRequiredProperties(t, claimResponsePayload, "connectionTestId", "leaseId", "leaseEpoch", "expiresAt", "binding", "bindingDigest", "verificationSource")
 	claimResponseProperties := object(t, claimResponsePayload, "properties")
 	if fmt.Sprint(object(t, claimResponseProperties, "binding")["$ref"]) != "#/components/schemas/AgentDataSourceConnectionTestBinding" {
 		t.Fatal("connection test claim response must carry the immutable binding")
@@ -1291,12 +1281,9 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 		t.Fatal("connection test claim response must carry the binding digest")
 	}
 	assertExactStringEnum(t, object(t, claimResponseProperties, "verificationSource"), []string{"G2_SYNTHETIC", "AGENT_JDBC"})
-	if object(t, claimResponseProperties, "realExecutionEnabled")["const"] != false {
-		t.Fatal("connection test claim response must keep real execution disabled")
-	}
 
-	secretOperation := object(t, object(t, paths, "/agent/v1/data-source-connection-tests/{connectionTestId}/secret-slots:resolve"), "post")
-	if secretOperation["x-secret-response"] != "AGENT_MEMORY_ONLY_NO_STORE" || secretOperation["x-real-execution"] != "DISABLED_UNTIL_G3_VALIDATION" {
+	secretOperation := object(t, object(t, paths, "/agent/v2/data-source-connection-tests/{connectionTestId}/secret-slots:resolve"), "post")
+	if secretOperation["x-secret-response"] != "AGENT_MEMORY_ONLY_NO_STORE" {
 		t.Fatal("connection test secret resolution must remain Agent-memory-only and G3-gated")
 	}
 	secretResponse := object(t, schemas, "AgentDataSourceConnectionTestSecretSlotResponseEnvelope")
@@ -1304,7 +1291,7 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 	if secretResponsePayload["additionalProperties"] != false {
 		t.Fatal("connection test secret response payload must reject unknown fields")
 	}
-	assertRequiredProperties(t, secretResponsePayload, "agentRequestId", "connectionTestId", "leaseId", "leaseEpoch", "bindingDigest", "slot", "connection", "realExecutionEnabled")
+	assertRequiredProperties(t, secretResponsePayload, "agentRequestId", "connectionTestId", "leaseId", "leaseEpoch", "bindingDigest", "slot", "connection")
 	secretResponseProperties := object(t, secretResponsePayload, "properties")
 	assertExactStringEnum(t, object(t, secretResponseProperties, "slot"), []string{"DATABASE_CONNECTION", "SYS_CONNECTION"})
 	if fmt.Sprint(object(t, secretResponseProperties, "bindingDigest")["$ref"]) != "#/components/schemas/SHA256Digest" {
@@ -1327,24 +1314,18 @@ func TestOpenAPIDataSourceConnectionTestContracts(t *testing.T) {
 			}
 		}
 	}
-	if object(t, secretResponseProperties, "realExecutionEnabled")["const"] != false {
-		t.Fatal("connection test secret response must keep real execution disabled")
-	}
 
 	completedResponse := object(t, schemas, "AgentDataSourceConnectionTestCompletedResponseEnvelope")
 	completedPayload := object(t, object(t, completedResponse, "properties"), "payload")
 	if completedPayload["additionalProperties"] != false {
 		t.Fatal("connection test complete response payload must reject unknown fields")
 	}
-	assertRequiredProperties(t, completedPayload, "status", "evidenceCode", "verificationSource", "sysVerificationStatus", "sysEvidenceCode", "realExecutionEnabled")
+	assertRequiredProperties(t, completedPayload, "status", "evidenceCode", "verificationSource", "sysVerificationStatus", "sysEvidenceCode")
 	completedProperties := object(t, completedPayload, "properties")
 	assertExactStringEnum(t, object(t, completedProperties, "status"), []string{"SUCCEEDED", "FAILED", "UNKNOWN"})
 	assertExactStringEnum(t, object(t, completedProperties, "evidenceCode"), []string{"SYNTHETIC_OK", "DATABASE_CONNECTED", "DATABASE_HOST_UNRESOLVABLE", "DATABASE_TCP_REFUSED", "DATABASE_TCP_TIMEOUT", "DATABASE_TCP_UNREACHABLE", "DATABASE_CONNECTION_FAILED", "DATABASE_CONNECTION_UNAVAILABLE"})
 	assertExactStringEnum(t, object(t, completedProperties, "verificationSource"), []string{"G2_SYNTHETIC", "AGENT_JDBC"})
 	assertExactStringEnum(t, object(t, completedProperties, "sysVerificationStatus"), []string{"NOT_CONFIGURED", "SUCCEEDED", "FAILED", "UNKNOWN"})
-	if object(t, completedProperties, "realExecutionEnabled")["const"] != false {
-		t.Fatal("connection test complete response must keep real execution disabled")
-	}
 }
 
 func requestBodyReference(t *testing.T, requestBody map[string]any) string {
@@ -1370,7 +1351,7 @@ func assertFixedPrecheckArray(t *testing.T, schema map[string]any, expected []st
 	}
 }
 
-func assertPrecheckResponseExecutionDisabled(t *testing.T, response map[string]any) {
+func assertPrecheckResponseClosedSchema(t *testing.T, response map[string]any) {
 	t.Helper()
 	payload := object(t, object(t, response, "properties"), "payload")
 	if variants, ok := payload["oneOf"].([]any); ok {
@@ -1382,19 +1363,11 @@ func assertPrecheckResponseExecutionDisabled(t *testing.T, response map[string]a
 			if variant["additionalProperties"] != false {
 				t.Fatal("precheck response payload variant must reject unknown fields")
 			}
-			assertRequiredProperties(t, variant, "realExecutionEnabled")
-			if object(t, object(t, variant, "properties"), "realExecutionEnabled")["const"] != false {
-				t.Fatal("precheck response must keep real execution disabled")
-			}
 		}
 		return
 	}
 	if payload["additionalProperties"] != false {
 		t.Fatal("precheck response payload must reject unknown fields")
-	}
-	assertRequiredProperties(t, payload, "realExecutionEnabled")
-	if object(t, object(t, payload, "properties"), "realExecutionEnabled")["const"] != false {
-		t.Fatal("precheck response must keep real execution disabled")
 	}
 }
 
@@ -1443,14 +1416,14 @@ func assertSecurityDomain(t *testing.T, path string, operation map[string]any) {
 	if !ok {
 		t.Fatalf("operation on %s has no explicit security domain", path)
 	}
-	if path == "/agent/v1/enrollments:exchange" {
+	if path == "/agent/v2/admissions:apply" {
 		if len(security) != 0 {
-			t.Fatal("enrollment exchange must use one-time body material, not an existing Agent credential")
+			t.Fatal("enrollment exchange must use a pending machine identity, not an existing Agent credential")
 		}
 		return
 	}
 	want := "BrowserSession"
-	if strings.HasPrefix(path, "/agent/v1/") {
+	if strings.HasPrefix(path, "/agent/v2/") {
 		want = "AgentCredential"
 	}
 	if len(security) != 1 {

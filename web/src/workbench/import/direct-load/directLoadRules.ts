@@ -17,7 +17,7 @@ export function directLoadLocalParameters(parameters: readonly DirectLoadParamet
   return parameters.filter(item => item.longName !== 'public-cloud').map(item => {
     if (['sql', 'par', 'orc'].includes(item.longName)) return { ...item, supportState: 'VALIDATION_GATED', description: '当前本地部署尚未确认此格式的旁路适用性。', disposition: '待官方参数映射确认，不开放配置或生成。' }
     if (item.longName === 'rpc-port') return { ...item, description: '私有 ODP 默认 2885，OBServer 默认 2882；可修改，必须实际检查。', disposition: '必填；默认值不代表实际监听或连通事实。' }
-    if (item.longName === 'tenant') return { ...item, description: 'ODP 与 OBServer 直连均从已登记数据源派生租户；固定 4.3.5 RPC 连接需要租户参数。', disposition: '由数据源派生，不能与登录租户不一致。' }
+    if (item.longName === 'tenant') return { ...item, description: 'ODP 与 OBServer 直连均从已登记数据源派生租户；RPC 连接需要租户参数。', disposition: '由数据源派生，不能与登录租户不一致。' }
     return item
   })
 }

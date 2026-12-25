@@ -7,7 +7,7 @@ func Test审计契约关闭原始差异入口(t *testing.T) {
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
 	schemas := object(t, object(t, spec, "components"), "schemas")
-	for path, method := range map[string]string{"/api/v1/logs/audit-access": "get", "/api/v1/logs/audit": "get", "/api/v1/logs/audit-detail": "get", "/api/v1/logs/audit:download": "post"} {
+	for path, method := range map[string]string{"/api/v2/logs/audit-access": "get", "/api/v2/logs/audit": "get", "/api/v2/logs/audit-detail": "get", "/api/v2/logs/audit:download": "post"} {
 		p := object(t, paths, path)
 		if len(p) != 1 {
 			t.Fatal("审计开放了其他方法")

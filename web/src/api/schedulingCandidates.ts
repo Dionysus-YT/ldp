@@ -19,7 +19,7 @@ interface Transport {
   read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>>
   write(path: string, body: SchedulingCandidatesWrite, revision: number, key: string, signal?: AbortSignal): Promise<Record<string, unknown>>
 }
-const path = '/api/v1/settings/scheduling/candidates'
+const path = '/api/v2/settings/scheduling/candidates'
 function invalid(): never { throw { status: 502, code: 'RESPONSE_INVALID', message: '候选顺序响应无法校验，请重新读取。', retryable: false, conflict: false, fieldErrors: [] } }
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.keys(value).some(key => !keys.includes(key))) invalid()

@@ -3,10 +3,12 @@ package agentpreflight
 import (
 	"context"
 	"encoding/json"
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/importdomain"
-	"ob-data-orch/internal/importfiles"
-	"ob-data-orch/internal/precheckcontract"
+	"errors"
+
+	"ldp/internal/commandgen"
+	"ldp/internal/importdomain"
+	"ldp/internal/importfiles"
+	"ldp/internal/precheckcontract"
 )
 
 // ImportInputScanner 只读取当前已确认租约的固定输入，不能接受自由路径或切换任务。
@@ -52,6 +54,7 @@ func runNormalImport(ctx context.Context, r Request, p Probe) (Report, error) {
 	}
 	for _, name := range order {
 		check := CheckID(name)
+		databaseCheck := check == CheckDatabaseConnectivity || name == "WRITE_ACCESS" || name == "INPUT_MAPPING"
 		result := Result{Check: check, Status: StatusUnknown, EvidenceCode: "IMPORT_UNAVAILABLE"}
 		if name == "INPUT_FILES" {
 			if scanner, ok := p.(ImportInputScanner); ok {
@@ -61,16 +64,24 @@ func runNormalImport(ctx context.Context, r Request, p Probe) (Report, error) {
 					result.EvidenceCode = "IMPORT_VERIFIED"
 					report.InputManifest = &manifest
 					r.InputManifest = &manifest
-				} else {
-					if ctx.Err() == nil {
-						result.Status = StatusFailed
+				} else if ctx.Err() == nil {
+					result.Status = StatusFailed
+					switch {
+					case errors.Is(err, importfiles.ErrIncompleteInput):
+						result.EvidenceCode = precheckcontract.EvidenceImportInputIncomplete
+					case errors.Is(err, importfiles.ErrInputPathUnavailable):
+						result.EvidenceCode = precheckcontract.EvidenceImportPathUnavailable
+					default:
 						result.EvidenceCode = "IMPORT_REJECTED"
 					}
 				}
 			}
-		} else if (name == "DATABASE_CONNECTIVITY" || name == "WRITE_ACCESS" || name == "INPUT_MAPPING") && results[CheckToolEnvironment].Status != StatusPassed {
+		} else if databaseCheck && results[CheckToolEnvironment].Status != StatusPassed {
 			// 所有数据库相关项都明确说明尚未执行，避免将依赖阻断混为探针自身失败。
 			result.EvidenceCode = precheckcontract.EvidenceBlockedByTool
+		} else if databaseCheck && r.InputManifest == nil {
+			// 普通导入的三项数据库检查共用一次绑定文件清单的探测，缺少清单时不进入数据库槽位。
+			result.EvidenceCode = precheckcontract.EvidenceBlockedByInputFiles
 		} else if (name == "WRITE_ACCESS" || name == "INPUT_MAPPING") && results[CheckDatabaseConnectivity].Status != StatusPassed {
 			result.EvidenceCode = precheckcontract.EvidenceBlockedByDatabase
 		} else {

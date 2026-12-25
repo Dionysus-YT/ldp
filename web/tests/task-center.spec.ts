@@ -6,7 +6,7 @@ const verifyNative = new WeakMap<Page, () => Promise<void>>()
 test.beforeEach(async ({ page }) => { verifyNative.set(page, await monitorNativeWindowErrors(page)) })
 test.afterEach(async ({ page }) => { await verifyNative.get(page)?.() })
 
-// 全部数据为合成夹具；不连接控制面、Agent 或数据库。
+// 全部数据为合成夹具；不连接服务端、Agent 或数据库。
 const time = '2026-10-01T02:00:00Z'
 function task(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -21,8 +21,8 @@ function task(id: string, overrides: Record<string, unknown> = {}) {
 const options = { dataSources: [{ id: 'synthetic-source', label: '合成数据源' }], nodes: [{ id: 'synthetic-node', label: '合成节点' }], creators: [], environments: ['PRODUCTION'], creatorFilterAvailable: false }
 
 async function mockTasks(page: Page, items: unknown[], record?: (url: URL) => void) {
-  await page.route('**/api/v1/tasks/filter-options', route => route.fulfill({ json: { requestId: 'r', ...options } }))
-  await page.route('**/api/v1/tasks?*', route => { const url = new URL(route.request().url()); record?.(url); return route.fulfill({ json: { requestId: 'r', items, nextCursor: null, totalPages: items.length ? 1 : 0 } }) })
+  await page.route('**/api/v2/tasks/filter-options', route => route.fulfill({ json: { requestId: 'r', ...options } }))
+  await page.route('**/api/v2/tasks?*', route => { const url = new URL(route.request().url()); record?.(url); return route.fulfill({ json: { requestId: 'r', items, nextCursor: null, totalPages: items.length ? 1 : 0 } }) })
 }
 
 test('中文预设日期范围一次更新两个边界，清除和非法路由保持字段反馈', async ({ page }, info) => {
@@ -59,7 +59,7 @@ test('中文预设日期范围一次更新两个边界，清除和非法路由�
 test('筛选写入路由并传给服务端，摘要可移除，返回详情后恢复条件', async ({ page }) => {
   const requests: URL[] = []
   await mockTasks(page, [task('orders')], url => requests.push(url))
-  await page.route('**/api/v1/tasks/orders*', route => route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } }))
+  await page.route('**/api/v2/tasks/orders*', route => route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } }))
   await page.goto('/tasks?nodeId=synthetic-node&scope=MINE')
   await expect(page.getByRole('link', { name: 'synthetic_db.orders', exact: true })).toBeVisible()
   await expect(page.getByText('执行节点：合成节点', { exact: true })).toBeVisible()
@@ -80,9 +80,9 @@ test('筛选写入路由并传给服务端，摘要可移除，返回详情后�
 test('行操作只来自服务端资格；取消经危险确认并提交写请求', async ({ page }) => {
   const writes: string[] = []
   let state = 'RUNNING'
-  await page.route('**/api/v1/tasks/filter-options', route => route.fulfill({ json: { requestId: 'r', ...options } }))
-  await page.route('**/api/v1/tasks?*', route => route.fulfill({ json: { requestId: 'r', items: [task('running', { state, finishedAt: undefined, availableActions: state === 'RUNNING' ? ['COPY_COMMAND', 'VIEW_LOGS', 'CANCEL'] : ['COPY_COMMAND', 'VIEW_LOGS'] }), task('readonly', { state: 'FAILED', availableActions: ['COPY_COMMAND', 'VIEW_LOGS'] })], nextCursor: null, totalPages: 1 } }))
-  await page.route('**/api/v1/tasks/running:cancel', route => { writes.push(route.request().headers()['idempotency-key'] ?? ''); state = 'CANCELLING'; return route.fulfill({ status: 202, json: { requestId: 'r', item: { taskId: 'running', state: 'CANCELLING', cancelRequested: true, replayed: false } } }) })
+  await page.route('**/api/v2/tasks/filter-options', route => route.fulfill({ json: { requestId: 'r', ...options } }))
+  await page.route('**/api/v2/tasks?*', route => route.fulfill({ json: { requestId: 'r', items: [task('running', { state, finishedAt: undefined, availableActions: state === 'RUNNING' ? ['COPY_COMMAND', 'VIEW_LOGS', 'CANCEL'] : ['COPY_COMMAND', 'VIEW_LOGS'] }), task('readonly', { state: 'FAILED', availableActions: ['COPY_COMMAND', 'VIEW_LOGS'] })], nextCursor: null, totalPages: 1 } }))
+  await page.route('**/api/v2/tasks/running:cancel', route => { writes.push(route.request().headers()['idempotency-key'] ?? ''); state = 'CANCELLING'; return route.fulfill({ status: 202, json: { requestId: 'r', item: { taskId: 'running', state: 'CANCELLING', cancelRequested: true, replayed: false } } }) })
   await page.goto('/tasks')
   await page.getByRole('button', { name: 'synthetic_db.readonly 的更多操作' }).click()
   await expect(page.getByRole('menuitem', { name: '取消任务' })).toHaveCount(0)
@@ -108,8 +108,8 @@ test('行操作只来自服务端资格；取消经危险确认并提交写请�
 test('历史名称、已删除对象、核对标识与空态表达', async ({ page }, info) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   let items: unknown[] = [task('deleted', { dataSourceName: undefined, dataSourceDeleted: true, nodeDeleted: true, reconciliationRequired: true, state: 'RUNNING', environment: undefined })]
-  await page.route('**/api/v1/tasks/filter-options', route => route.fulfill({ json: { requestId: 'r', ...options } }))
-  await page.route('**/api/v1/tasks?*', route => route.fulfill({ json: { requestId: 'r', items, nextCursor: null, totalPages: items.length ? 1 : 0 } }))
+  await page.route('**/api/v2/tasks/filter-options', route => route.fulfill({ json: { requestId: 'r', ...options } }))
+  await page.route('**/api/v2/tasks?*', route => route.fulfill({ json: { requestId: 'r', items, nextCursor: null, totalPages: items.length ? 1 : 0 } }))
   await page.goto('/tasks')
   await expect(page.getByText('synthetic-source（已删除）', { exact: true })).toBeVisible()
   await expect(page.getByText('合成节点（已删除）', { exact: true })).toBeVisible()
@@ -171,8 +171,8 @@ test('仅终态任务不自动刷新，三档视口不产生整页横向滚动',
 test('任务写入授权失效后清除旧确认和任务事实，不重放成功', async ({ page }) => {
   await mockFacts(page)
   let denied = false
-  await page.route('**/api/v1/tasks?*', route => route.fulfill(denied ? { status: 403, json: { code: 'TASK_SCOPE_DENIED', message: '无权读取', retryable: false } } : { json: { requestId: 'r', items: [task('restricted', { state: 'RUNNING', availableActions: ['CANCEL'] })], totalPages: 1, nextCursor: null } }))
-  await page.route('**/api/v1/tasks/restricted:cancel', route => { denied = true; return route.fulfill({ status: 403, json: { code: 'TASK_SCOPE_DENIED', message: '无权操作', retryable: false } }) })
+  await page.route('**/api/v2/tasks?*', route => route.fulfill(denied ? { status: 403, json: { code: 'TASK_SCOPE_DENIED', message: '无权读取', retryable: false } } : { json: { requestId: 'r', items: [task('restricted', { state: 'RUNNING', availableActions: ['CANCEL'] })], totalPages: 1, nextCursor: null } }))
+  await page.route('**/api/v2/tasks/restricted:cancel', route => { denied = true; return route.fulfill({ status: 403, json: { code: 'TASK_SCOPE_DENIED', message: '无权操作', retryable: false } }) })
   await page.goto('/tasks'); await page.getByRole('button', { name: 'synthetic_db.restricted 的更多操作' }).click(); await page.getByRole('menuitem', { name: '取消任务', exact: true }).click()
   await page.getByRole('dialog', { name: '取消任务' }).getByRole('button', { name: '确认取消' }).click()
   await expect(page.getByText('当前身份无权查看任务', { exact: true })).toBeVisible()

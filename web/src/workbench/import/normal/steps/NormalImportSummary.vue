@@ -64,11 +64,11 @@ const mappingLabels: Record<string, string> = { POSITION: '按文件列顺序', 
     <section class="wizard-summary-section">
       <h3>执行与文件</h3>
       <dl class="wizard-summary-facts">
-        <div><dt>文件路径</dt><dd><code class="wizard-summary-path">{{ form.filePath || '尚未填写' }}</code></dd></div>
+        <div><dt>文件路径</dt><dd><code class="wizard-summary-path">{{ configuration.filePath || '尚未填写' }}</code></dd></div>
         <div><dt>文件后缀</dt><dd>{{ form.fileSuffix || '沿用官方默认' }}</dd></div>
         <div><dt>文件编码</dt><dd>{{ form.fileEncoding || '沿用官方默认 UTF-8' }}</dd></div>
         <div v-if="form.fileRegex"><dt>文件正则</dt><dd><code class="wizard-summary-path">{{ form.fileRegex }}</code></dd></div>
-        <div><dt>日志目录</dt><dd><code v-if="form.logPath" class="wizard-summary-path">{{ form.logPath }}</code><span v-else>沿用 file-path 对应目录行为</span></dd></div>
+        <div><dt>日志目录</dt><dd><code v-if="configuration.logPath" class="wizard-summary-path">{{ configuration.logPath }}</code><span v-else>沿用 file-path 对应目录行为</span></dd></div>
         <div v-for="field in importExecutionFields.filter(item => configuration.execution[item.key])" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ configuration.execution[field.key] }}</dd></div>
         <div><dt>其余可选参数</dt><dd>沿用官方默认；不主动写出默认参数</dd></div>
       </dl>

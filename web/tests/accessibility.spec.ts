@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { writeFile } from 'node:fs/promises'
@@ -16,24 +17,25 @@ test('原生 200% 浏览器缩放下四代表页与抽屉可达', async ({ brows
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker')
     const page = await context.newPage()
     await mockFacts(page)
-    await page.goto('http://127.0.0.1:15174/data-sources?uiFixture=data-sources')
+    await page.goto(platformTestOrigin() + '/data-sources?uiFixture=data-sources')
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(options: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
       const tabs = await api.tabs.query({})
-      const target = tabs.find(tab => tab.url.includes('127.0.0.1:15174'))
+      const target = tabs.find(tab => tab.url?.startsWith(origin + '/'))
       if (!target) throw new Error('隔离测试标签不存在')
       await api.tabs.setZoom(target.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     const after = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
     expect(Math.abs(after.width - before.width / 2)).toBeLessThanOrEqual(1)
     for (const path of ['/data-sources?uiFixture=data-sources', '/exports/new', '/', '/tasks/synthetic-task']) {
-      await page.goto(`http://127.0.0.1:15174${path}`)
-      await expect(page.locator('h1').first()).toBeVisible()
+      await page.goto(`${platformTestOrigin()}${path}`)
+      // 各路由在隔离 Vite 中按需编译，等页面挂载后再断言原生缩放。
+      await expect(page.locator('h1').first()).toBeVisible({ timeout: 20000 })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path).toBe(true)
     }
-    await page.goto('http://127.0.0.1:15174/data-sources?uiFixture=data-sources')
+    await page.goto(platformTestOrigin() + '/data-sources?uiFixture=data-sources')
     await page.getByRole('button', { name: '新建数据源', exact: true }).click()
     await page.getByRole('menuitem', { name: 'OceanBase MySQL', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建数据源', exact: true })
@@ -51,7 +53,7 @@ test('原生 200% 浏览器缩放下四代表页与抽屉可达', async ({ brows
 
 test('抽屉 Tab 与 Shift+Tab 焦点约束、焦点可见、ESC 返回及减少动画', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('button', { name: '新建数据源', exact: true }).click()
   await page.getByRole('menuitem', { name: 'OceanBase MySQL', exact: true }).click()
@@ -72,7 +74,7 @@ test('抽屉 Tab 与 Shift+Tab 焦点约束、焦点可见、ESC 返回及减少
 })
 
 test('权限拒绝隐藏数据、数量与新建操作', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }))
+  await page.route('**/api/v2/**', route => route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }))
   await page.goto('/data-sources')
   await expect(page.getByRole('alert')).toContainText('当前身份无权访问数据源')
   await expect(page.getByRole('button', { name: '新建数据源', exact: true })).toHaveCount(0)

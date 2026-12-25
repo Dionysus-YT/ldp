@@ -9,38 +9,34 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"ob-data-orch/internal/agentstate"
-	"ob-data-orch/internal/buildinfo"
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/controlplane"
-	"ob-data-orch/internal/identity"
-	"ob-data-orch/internal/logstream"
-	"ob-data-orch/internal/precheckcontract"
-	"ob-data-orch/internal/store"
+	"ldp/internal/buildinfo"
+	"ldp/internal/commandgen"
+	"ldp/internal/precheckcontract"
+	"ldp/internal/server/httpapi"
+	"ldp/internal/server/identity"
+	"ldp/internal/server/store"
 
 	_ "modernc.org/sqlite"
 )
 
-// TestDEV04SyntheticSQLiteHTTPChain 以临时 SQLite 和假 Agent 证明首条 API 链路。
+// Test导出预检查与任务冻结使用SQLite 以临时 SQLite 和假 Agent 证明首条 API 链路。
 // 该测试不监听端口、不解析真实凭据、不连接数据库，也不启动任何官方工具进程。
-func TestDEV04SyntheticSQLiteHTTPChain(t *testing.T) {
+func Test导出预检查与任务冻结使用SQLite(t *testing.T) {
 	t.Parallel()
 	metadata, databasePath := openSyntheticStore(t)
 	seedSyntheticMetadata(t, databasePath)
-	coordinator, err := agentstate.NewCoordinator(integrationClock{})
-	if err != nil {
-		t.Fatalf("NewCoordinator() error = %v", err)
+	if err := metadata.BootstrapPermissionOwner(context.Background(), "subject-1", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	generator, err := commandgen.NewDefault()
 	if err != nil {
 		t.Fatalf("NewDefault() error = %v", err)
 	}
-	handler := controlplane.NewHandlerWithDependencies(buildinfo.Info{Version: "synthetic-test"}, controlplane.Dependencies{
+	handler := httpapi.NewHandlerWithDependencies(buildinfo.Info{Version: "synthetic-test"}, httpapi.Dependencies{
 		Identity:       integrationIdentityProvider{},
 		Authorizer:     integrationAuthorizer{},
 		DataSources:    metadata,
@@ -52,32 +48,25 @@ func TestDEV04SyntheticSQLiteHTTPChain(t *testing.T) {
 		Nodes:          integrationNodeReader{},
 		Generator:      generator,
 		PrecheckTTL:    time.Minute,
-		Coordinator:    coordinator,
-		CSRF:           integrationCSRF{},
-		LogLedger:      logstream.NewBatchLedger(),
+		AgentPrechecks: metadata,
+
+		CSRF: integrationCSRF{},
 	})
 
-	draftID := requestID(t, handler, http.MethodPost, "/api/v1/export-drafts", `{"dataSourceId":"source-1","nodeId":"node-1","database":"synthetic_db","table":"synthetic_table","format":"CSV","filePath":"/E:/workespace/ob-data-orch/tmp/synthetic-output"}`, map[string]string{"Idempotency-Key": "synthetic-draft-idempotency"}, http.StatusCreated)
-	preview := request(t, handler, http.MethodPost, "/api/v1/export-drafts/"+draftID+":preview-command", "", map[string]string{"If-Match": `"rev-1"`}, http.StatusOK)
+	draftID := requestID(t, handler, http.MethodPost, "/api/v2/task-drafts/export", `{"dataSourceId":"source-1","nodeId":"node-1","database":"synthetic_db","table":"synthetic_table","format":"CSV","filePath":"/E:/workespace/ob-data-orch/tmp/synthetic-output"}`, map[string]string{"Idempotency-Key": "synthetic-draft-idempotency"}, http.StatusCreated)
+	preview := request(t, handler, http.MethodPost, "/api/v2/task-drafts/export/"+draftID+":preview", "", map[string]string{"If-Match": `"rev-1"`}, http.StatusOK)
 	if !bytes.Contains(preview, []byte("-usynthetic-user@synthetic-tenant#synthetic-cluster")) || !bytes.Contains(preview, []byte("-p ******")) || bytes.Contains(preview, []byte("--password")) {
 		t.Fatalf("preview did not preserve non-password command fields: %s", preview)
 	}
-	precheckID := requestID(t, handler, http.MethodPost, "/api/v1/export-drafts/"+draftID+":precheck", "", map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-precheck-idempotency"}, http.StatusAccepted)
+	precheckID := requestID(t, handler, http.MethodPost, "/api/v2/task-drafts/export/"+draftID+":precheck", "", map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-precheck-idempotency"}, http.StatusAccepted)
 
-	precheckClaim := request(t, handler, http.MethodPost, "/agent/v1/prechecks:claim", `{"requestId":"precheck-claim-1","precheckId":"`+precheckID+`","nodeId":"node-1","leaseId":"precheck-lease-1"}`, nil, http.StatusOK)
-	var precheckGrant struct {
-		Grant struct {
-			LeaseEpoch int64 `json:"leaseEpoch"`
-		} `json:"grant"`
-	}
-	decodeJSON(t, precheckClaim, &precheckGrant)
-	request(t, handler, http.MethodPost, "/agent/v1/prechecks/"+precheckID+":complete", `{"requestId":"precheck-complete-1","leaseId":"precheck-lease-1","leaseEpoch":`+itoa(precheckGrant.Grant.LeaseEpoch)+`,"succeeded":true}`, nil, http.StatusOK)
-	// 历史布尔回执不能为新提交提供当前完整证明；其余旧链路使用显式完整合成夹具验证。
-	request(t, handler, http.MethodPost, "/api/v1/export-drafts/"+draftID+":submit", `{"precheckId":"`+precheckID+`"}`, map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-task-rejected-idempotency"}, http.StatusUnprocessableEntity)
+	// 在隔离数据库复现历史布尔回执，验证它不能授权新的任务冻结。
+	seedSyntheticPrecheckResult(t, databasePath, precheckID, `{"mode":"synthetic"}`)
+	request(t, handler, http.MethodPost, "/api/v2/task-drafts/export/"+draftID+":submit", `{"precheckId":"`+precheckID+`"}`, map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-task-rejected-idempotency"}, http.StatusUnprocessableEntity)
 	seedCurrentSyntheticPrecheckProof(t, databasePath, precheckID)
 
-	taskID := requestID(t, handler, http.MethodPost, "/api/v1/export-drafts/"+draftID+":submit", `{"precheckId":"`+precheckID+`"}`, map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-task-idempotency"}, http.StatusCreated)
-	overview := request(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID, "", nil, http.StatusOK)
+	taskID := requestID(t, handler, http.MethodPost, "/api/v2/task-drafts/export/"+draftID+":submit", `{"precheckId":"`+precheckID+`"}`, map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-task-idempotency"}, http.StatusCreated)
+	overview := request(t, handler, http.MethodGet, "/api/v2/tasks/"+taskID, "", nil, http.StatusOK)
 	var overviewPage struct {
 		Item struct {
 			ID           string          `json:"id"`
@@ -94,30 +83,17 @@ func TestDEV04SyntheticSQLiteHTTPChain(t *testing.T) {
 	if overviewPage.Item.ID != taskID || overviewPage.Item.Type != "OBDUMPER_EXPORT" || overviewPage.Item.Presentation.ID != taskID || overviewPage.Item.Presentation.State != "WAITING_SCHEDULE" || len(overviewPage.Item.State) != 0 || bytes.Contains(overview, []byte("plannedCommand")) {
 		t.Fatalf("task overview did not preserve its projection boundary: %s", overview)
 	}
-	command := request(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID+"/command-evidence", "", nil, http.StatusOK)
+	command := request(t, handler, http.MethodGet, "/api/v2/tasks/"+taskID+"/command-evidence", "", nil, http.StatusOK)
 	if !bytes.Contains(command, []byte("-usynthetic-user@synthetic-tenant#synthetic-cluster")) || !bytes.Contains(command, []byte("-p ******")) || bytes.Contains(command, []byte("--password")) {
 		t.Fatalf("task command did not preserve the password-only display boundary: %s", command)
 	}
-	execution := request(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID+"/execution", "", nil, http.StatusOK)
+	execution := request(t, handler, http.MethodGet, "/api/v2/tasks/"+taskID+"/execution", "", nil, http.StatusOK)
 	if !bytes.Contains(execution, []byte("WAITING_SCHEDULE")) || bytes.Contains(execution, []byte("plannedCommand")) {
 		t.Fatalf("task execution did not preserve its projection boundary: %s", execution)
 	}
 
-	executionClaim := request(t, handler, http.MethodPost, "/agent/v1/executions:claim", `{"requestId":"execution-claim-1","taskId":"`+taskID+`","executionId":"execution-1","nodeId":"node-1","leaseId":"execution-lease-1"}`, nil, http.StatusOK)
-	var executionGrant struct {
-		Grant agentstate.LeaseGrant `json:"grant"`
-	}
-	decodeJSON(t, executionClaim, &executionGrant)
-	request(t, handler, http.MethodPost, "/agent/v1/executions/execution-1:events:append", `{"eventId":"event-started-1","leaseId":"execution-lease-1","leaseEpoch":`+itoa(executionGrant.Grant.LeaseEpoch)+`,"sequence":2,"type":"PROCESS_STARTED"}`, nil, http.StatusOK)
-	request(t, handler, http.MethodPost, "/agent/v1/executions/execution-1:logs:append", `{"leaseId":"execution-lease-1","leaseEpoch":`+itoa(executionGrant.Grant.LeaseEpoch)+`,"batch":{"streamId":"execution-1","sourceEpoch":1,"firstSeq":1,"lastSeq":1,"previousDigest":"","policyVersion":"synthetic-v1","records":[{"streamId":"execution-1","sourceEpoch":1,"sourceSeq":1,"kind":"LOG","message":"safe synthetic log","policyVersion":"synthetic-v1"}]}}`, nil, http.StatusAccepted)
-	logs := request(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID+"/logs", "", nil, http.StatusOK)
-	if !bytes.Contains(logs, []byte("safe synthetic log")) || !bytes.Contains(logs, []byte("SYNTHETIC_MEMORY")) {
-		t.Fatalf("synthetic logs were not safely projected: %s", logs)
-	}
-
 	assertCount(t, databasePath, "SELECT COUNT(*) FROM tasks", 1)
-	assertCount(t, databasePath, "SELECT COUNT(*) FROM task_executions", 1)
-	assertCount(t, databasePath, "SELECT COUNT(*) FROM execution_events", 2)
+	assertCount(t, databasePath, "SELECT COUNT(*) FROM task_executions", 0)
 }
 
 type integrationIdentityProvider struct{}
@@ -141,17 +117,13 @@ func (integrationAuthorizer) Authorize(_ context.Context, _ identity.Principal, 
 
 type integrationNodeReader struct{}
 
-func (integrationNodeReader) GetExecutionNodeFact(context.Context, string) (controlplane.ExecutionNodeFact, error) {
-	return controlplane.ExecutionNodeFact{NodeID: "node-1", Platform: commandgen.PlatformWindowsAMD64, FactsVersion: "synthetic-node-v1", FactsRevision: 1}, nil
+func (integrationNodeReader) GetExecutionNodeFact(context.Context, string) (httpapi.ExecutionNodeFact, error) {
+	return httpapi.ExecutionNodeFact{NodeID: "node-1", Platform: commandgen.PlatformWindowsAMD64, FactsVersion: "synthetic-node-v1", FactsRevision: 1}, nil
 }
 
 type integrationCSRF struct{}
 
 func (integrationCSRF) ValidateCSRF(*http.Request) error { return nil }
-
-type integrationClock struct{}
-
-func (integrationClock) Now() time.Time { return time.Now().UTC() }
 
 func openSyntheticStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
@@ -191,7 +163,7 @@ func seedSyntheticMetadata(t *testing.T, databasePath string) {
             agent_id, node_id, credential_digest, credential_revision, status,
             protocol_version, boot_id, last_heartbeat_at, capacity_total, capacity_used,
             facts_json, facts_revision, created_at, revoked_at
-        ) VALUES (?, ?, ?, 1, 'ACTIVE', ?, ?, ?, 1, 0, NULL, 1, ?, NULL)`, []any{"agent-1", "node-1", []byte{7, 8, 9}, "synthetic-agent-v1", "synthetic-boot-1", now, now}},
+        ) VALUES (?, ?, ?, 1, 'ACTIVE', ?, ?, ?, 1, 0, NULL, 1, ?, NULL)`, []any{"agent-1", "node-1", []byte{7, 8, 9}, "synthetic-agent-v2", "synthetic-boot-1", now, now}},
 	}
 	for index, statement := range statements {
 		if _, err := database.Exec(statement.query, statement.args...); err != nil {
@@ -200,7 +172,22 @@ func seedSyntheticMetadata(t *testing.T, databasePath string) {
 	}
 }
 
-// seedCurrentSyntheticPrecheckProof 仅给旧链路测试补齐当前证明，不为运行时增加布尔回执放行。
+// seedCurrentSyntheticPrecheckProof 在隔离数据库装入完整结果和最新节点事实。
+func seedSyntheticPrecheckResult(t *testing.T, databasePath, precheckID, resultJSON string) {
+	t.Helper()
+	database, err := sql.Open("sqlite", "file:"+filepath.ToSlash(databasePath)+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec(
+		"UPDATE precheck_runs SET status='SUCCEEDED', integrity_status='COMPLETE', result_json=?, completed_at=? WHERE precheck_id=?",
+		resultJSON, time.Now().UTC().Format(time.RFC3339Nano), precheckID,
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func seedCurrentSyntheticPrecheckProof(t *testing.T, databasePath, precheckID string) {
 	t.Helper()
 	database, err := sql.Open("sqlite", "file:"+filepath.ToSlash(databasePath)+"?_pragma=foreign_keys(1)")
@@ -216,7 +203,7 @@ func seedCurrentSyntheticPrecheckProof(t *testing.T, databasePath, precheckID st
 	if err != nil {
 		t.Fatal(err)
 	}
-	factsJSON, err := json.Marshal(store.AgentEnvironmentFacts{OperatingSystem: "WINDOWS", Architecture: "AMD64", AgentVersion: "synthetic-agent-v1", ObservedAt: time.Now().UTC(), MemoryTotalBytes: 16 << 30, MemoryAvailableBytes: 12 << 30})
+	factsJSON, err := json.Marshal(store.AgentEnvironmentFacts{OperatingSystem: "WINDOWS", Architecture: "AMD64", AgentVersion: "synthetic-agent-v2", ObservedAt: time.Now().UTC(), MemoryTotalBytes: 16 << 30, MemoryAvailableBytes: 12 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,8 +247,6 @@ func decodeJSON(t *testing.T, payload []byte, target any) {
 		t.Fatalf("decode JSON: %v; payload=%s", err, payload)
 	}
 }
-
-func itoa(value int64) string { return strconv.FormatInt(value, 10) }
 
 func assertCount(t *testing.T, databasePath, query string, want int) {
 	t.Helper()

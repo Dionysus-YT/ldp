@@ -76,6 +76,7 @@ function focusBucket(index: number) {
 .trend-guide { stroke: var(--ob-color-secondary); stroke-opacity: 0.65; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .trend-total { color: var(--ob-color-primary); }
 .trend-succeeded { color: var(--ob-color-success); }
+.trend-timeout { color: var(--ob-color-warning); }
 .trend-failed { color: var(--ob-color-danger); }
 .trend-line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-opacity: 0.7; vector-effect: non-scaling-stroke; }
 .trend-total .trend-line { stroke-width: 2.25; stroke-opacity: 1; }

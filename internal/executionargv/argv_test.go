@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/executionargv"
-	"ob-data-orch/internal/exportdomain"
+	"ldp/internal/executionargv"
+	"ldp/internal/server/exportdomain"
 )
 
 // TestWrappedSelectCrossesExecutionBoundary 验证真实生成器包装形态可跨越共享执行边界。

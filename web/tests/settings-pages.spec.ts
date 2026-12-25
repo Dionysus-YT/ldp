@@ -24,7 +24,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
     const errors: string[] = [], requests: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-    await page.route('**/api/v1/**', route => { requests.push(route.request().url()); return route.abort() })
+    await page.route('**/api/v2/**', route => { requests.push(route.request().url()); return route.abort() })
     await prepare(page)
     await page.setViewportSize(viewport)
     for (const module of modules) {
@@ -125,7 +125,7 @@ test('保存中的页签切换不卸载写会话，保存并复读后允许切�
   await prepare(page)
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/api/v1/settings/log-retention', async route => {
+  await page.route('**/api/v2/settings/log-retention', async route => {
     if (route.request().method() === 'PATCH') await pending
     await route.fallback()
   })

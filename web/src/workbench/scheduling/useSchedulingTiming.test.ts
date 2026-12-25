@@ -6,7 +6,7 @@ import { useSchedulingTiming } from './useSchedulingTiming'
 const scopes: ReturnType<typeof effectScope>[] = []
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 function policy(heartbeat = 120, startup: number | null = null, polling: number | null = null, revision = 1): SchedulingTimingPolicy {
-  return { heartbeatTimeoutSeconds: heartbeat, heartbeatTimeoutSource: heartbeat === 120 ? 'CONTROL_PLANE' : 'PLATFORM_SETTING', startupTimeoutSeconds: startup, pollingIntervalSeconds: polling, revision, candidateStrategy: 'EXPLICIT_SELECTION', applicationMode: 'HEARTBEAT_NOW_STARTUP_NEXT_CLAIM_POLL_NEXT_CHECK', restartRequired: false, ...(heartbeat === 120 && startup === null && polling === null ? {} : { modifiedBy: 'synthetic-admin', modifiedAt: '2026-10-24T02:00:00Z' }) }
+  return { reconciliationTimeoutSeconds: 86400, heartbeatTimeoutSeconds: heartbeat, heartbeatTimeoutSource: heartbeat === 120 ? 'CONTROL_PLANE' : 'PLATFORM_SETTING', startupTimeoutSeconds: startup, pollingIntervalSeconds: polling, revision, candidateStrategy: 'EXPLICIT_SELECTION', applicationMode: 'HEARTBEAT_NOW_STARTUP_NEXT_CLAIM_POLL_NEXT_CHECK', restartRequired: false, ...(heartbeat === 120 && startup === null && polling === null ? {} : { modifiedBy: 'synthetic-admin', modifiedAt: '2026-10-24T02:00:00Z' }) }
 }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function setup(overrides: Partial<SchedulingTimingApi> = {}) {

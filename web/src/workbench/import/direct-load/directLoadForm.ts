@@ -13,7 +13,7 @@ export function applyDirectLoadScenario(form: DirectLoadConfig, scenario: Direct
   form.scenario = scenario
   if (useDefault) form.rpcPort = directLoadDefaultRpcPort(scenario)
 }
-/** 只投影当前格式的活动配置，保留原路径且不生成任何命令。 */
+/** 只投影当前格式的活动配置，路径由向导按所选节点平台统一。 */
 export function directLoadInput(form: DirectLoadConfig): DirectLoadConfig {
   return { ...form, applicability: { ...form.applicability }, columnSeparator: form.format === 'CSV' ? form.columnSeparator : '', externalData: form.format === 'CSV' && form.externalData }
 }

@@ -1,4 +1,4 @@
-name: Engineering skeleton CI
+name: LDP CI
 
 on:
   push:
@@ -17,44 +17,65 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Check formatting
-        run: test -z "$(gofmt -l cmd contracts internal migrations)"
-      - name: Unit tests
-        run: go test ./cmd/... ./contracts/... ./internal/... ./migrations/...
-      - name: Vet
-        run: go vet ./cmd/... ./contracts/... ./internal/... ./migrations/...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/verify-go.mjs
 
   go-cross-build:
-    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    name: Build ${{ matrix.label }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - goos: windows
-            goarch: amd64
-            extension: .exe
-          - goos: linux
-            goarch: amd64
-            extension: ''
-          - goos: linux
-            goarch: arm64
-            extension: ''
+          - target: windows-x86_64
+            label: Windows x86_64
+          - target: linux-x86_64
+            label: Linux x86_64
+          - target: linux-aarch64
+            label: Linux aarch64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
-      - name: Build control plane and agent
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build control plane, agent and migration test
         env:
-          CGO_ENABLED: '0'
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
+          BUILD_TARGET: ${{ matrix.target }}
+        run: node scripts/verify-go-builds.mjs "$BUILD_TARGET" "$RUNNER_TEMP"
+
+  distribution:
+    name: Distribution fixtures (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Development and synthetic fixture tests
+        run: node --test "scripts/*/*.test.mjs"
+      - name: Agent naming evidence
+        if: runner.os == 'Linux'
+        run: python3 -B scripts/tests/test-naming-evidence.py
+      - name: Windows launchers and migration
+        if: runner.os == 'Windows'
+        shell: powershell
         run: |
-          go build -trimpath -o "${{ runner.temp }}/control-plane-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.extension }}" ./cmd/control-plane
-          go build -trimpath -o "${{ runner.temp }}/agent-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.extension }}" ./cmd/agent
-          go test -c -o "${{ runner.temp }}/migration-test-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.extension }}" ./internal/migrate
+          & scripts/tests/distribution.ps1
+          & scripts/tests/component-naming.ps1
+      - name: Linux launchers and migration
+        if: runner.os == 'Linux'
+        run: |
+          sh scripts/tests/distribution.sh
+          sh scripts/tests/component-naming.sh
 
   web-quality:
     name: Web quality
@@ -70,12 +91,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm run audit:wizards
-      - run: npm run audit:business
-      - run: npm run typecheck
-      - run: npm run test
-      - run: npm run build
+      - run: npm run verify
 
   secret-scan:
     name: Source secret scan

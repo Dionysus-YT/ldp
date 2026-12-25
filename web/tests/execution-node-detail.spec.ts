@@ -28,7 +28,7 @@ function detail(id = 'synthetic-detail', overrides: Partial<ExecutionNodeDetail>
     budgetPolicy: { systemReservedBytes: 2 * gib, taskOverheadBytes: 0 }, defaultJvmMemory: '4G',
     environmentCheck: { checkId: 'synthetic-environment-check', status: 'PASSED', code: 'TOOL_RUNTIME_READY', factsRevision: 3, requestedAt: '2026-10-11T23:58:00Z', completedAt: '2026-10-11T23:59:00Z' },
     agentDiagnostics: {
-      agentId: 'synthetic-agent', protocolVersion: 'agent-v1', factsRevision: 3, startedAt: '2026-10-11T23:00:00Z',
+      agentId: 'synthetic-agent', protocolVersion: 'agent-v2', factsRevision: 3, startedAt: '2026-10-11T23:00:00Z',
       expectedRuntimeConfigurationDigest: 'a'.repeat(64), runtimeConfigurationDigest: 'a'.repeat(64),
       runtimeVersions: { java: { version: '1.8.0_491', source: 'JAVA_RELEASE' }, obloader: { version: '4.3.5-RELEASE', source: 'JAR_MANIFEST' }, obdumper: { version: '4.3.5-RELEASE', source: 'JAR_POM' } },
       logQueue: { pendingBatches: 2, pendingGaps: 1, pendingBytes: 2048, lastUploadResult: 'FAILED', lastUploadAt: '2026-10-11T23:59:00Z' },
@@ -52,7 +52,7 @@ test('打开重启后的自动检查页面会承接结果，已启用节点恢�
   await page.clock.install()
   let current = detail('synthetic-detail', { environmentStatus: 'UNCONFIRMED', acceptsNewTasks: false, unavailableReasons: ['ENVIRONMENT_CHECK_IN_PROGRESS'], environmentCheck: { checkId: 'restart-check', status: 'PENDING', factsRevision: 3, requestedAt: sampledAt } })
   const writes: string[] = []
-  await page.route('**/api/v1/execution-nodes/**', route => {
+  await page.route('**/api/v2/execution-nodes/**', route => {
     if (route.request().method() !== 'GET') { writes.push(route.request().url()); return route.fulfill({ status: 500, json: {} }) }
     return route.fulfill({ json: { item: current } })
   })
@@ -75,15 +75,15 @@ test('存量节点明确授权后恢复自动复验，正常节点也可主动�
   await mockFacts(page)
   await page.clock.install()
   let current = detail('synthetic-detail', { environmentStatus: 'UNCONFIRMED', acceptsNewTasks: false, unavailableReasons: ['ENVIRONMENT_CHECK_AUTHORIZATION_REQUIRED'], environmentCheck: { ...detail().environmentCheck!, status: 'FAILED', code: 'TOOL_RUNTIME_UNAVAILABLE' } })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   let checks = 0
-  await page.route('**/api/v1/execution-nodes/synthetic-detail:environment-check', route => {
+  await page.route('**/api/v2/execution-nodes/synthetic-detail:environment-check', route => {
     checks++
     current = { ...current, environmentStatus: 'UNCONFIRMED', acceptsNewTasks: false, unavailableReasons: ['ENVIRONMENT_CHECK_IN_PROGRESS'], environmentCheck: { checkId: `authorized-check-${checks}`, status: 'PENDING', factsRevision: 3, requestedAt: sampledAt }, revision: current.revision + 1 }
     return route.fulfill({ json: { item: current } })
   })
   let enables = 0
-  await page.route('**/api/v1/execution-nodes/synthetic-detail:enable', route => { enables++; return route.fulfill({ status: 500, json: {} }) })
+  await page.route('**/api/v2/execution-nodes/synthetic-detail:enable', route => { enables++; return route.fulfill({ status: 500, json: {} }) })
   await page.goto('/nodes/synthetic-detail')
   await expect(page.locator('[data-state-category="environment"]')).toContainText('待授权')
   await expect(page.locator('.node-eligibility-alert')).toContainText('授权仅覆盖固定本机检查和版本查询')
@@ -106,7 +106,7 @@ test('混合导出与普通导入不阻断详情，异常说明区域和原因�
   const tasks = ['OBDUMPER_EXPORT', 'OBLOADER_NORMAL_IMPORT'].map((type, index) => ({ id: `synthetic-task-${index}`, type, state: 'SUCCEEDED', reconciliationRequired: false, submittedAt: sampledAt }))
   const current = { ...detail(), recentTasks: { scope: 'ALL', items: tasks } }
   let payload: unknown = current
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: payload } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: payload } }))
   await page.setViewportSize({ width: 640, height: 900 })
   await page.goto('/nodes/synthetic-detail')
   await expect(page.getByRole('heading', { name: current.displayName, exact: true })).toBeVisible()
@@ -116,7 +116,7 @@ test('混合导出与普通导入不阻断详情，异常说明区域和原因�
   await page.getByRole('button', { name: '刷新节点详情' }).click()
   const failure = page.getByRole('alert').filter({ hasText: '刷新未完成' })
   await expect(failure).toContainText('节点近期任务无法校验：存在当前页面尚未支持的任务类型。')
-  await expect(failure).toContainText('联系管理员核对网页与控制面版本')
+  await expect(failure).toContainText('联系管理员核对网页与服务端版本')
   await expect(page.locator('[aria-label="CPU 25.0%"]')).toBeVisible()
   await expect(page.locator('.node-detail-freshness')).toHaveText(refreshedAt!)
   await expect(page.getByText('synthetic-private-value')).toHaveCount(0)
@@ -135,21 +135,21 @@ test('混合导出与普通导入不阻断详情，异常说明区域和原因�
 test('环境检查与日志队列校验失败分别显示具体原因，不把异常数据恢复成可用事实', async ({ page }) => {
   await mockFacts(page)
   let payload: unknown = detail('synthetic-detail', { environmentCheck: { status: 'PENDING', factsRevision: 1, requestedAt: sampledAt, completedAt: '2026-10-11T00:00:00Z' } })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: payload } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: payload } }))
   await page.goto('/nodes/synthetic-detail')
   const failure = page.getByRole('alert').filter({ hasText: '无法打开执行节点' })
   await expect(failure).toContainText('环境检查记录无法校验：检查完成时间早于请求时间。')
   payload = detail('synthetic-detail', { agentDiagnostics: { ...detail().agentDiagnostics!, logQueue: { pendingBatches: 0, pendingGaps: 0, pendingBytes: 0, lastUploadResult: 'SUCCEEDED', lastUploadAt: '2026-10-11T00:00:00Z' } } })
   await failure.getByRole('button', { name: '重试', exact: true }).click()
   await expect(failure).toContainText('日志上传队列无法校验：最近上传时间早于当前 Agent 的启动时间。')
-  await expect(failure).toContainText('检查控制面与 Agent 的版本及上报记录')
+  await expect(failure).toContainText('检查服务端与 Agent 的版本及上报记录')
   await expect(page.getByText('当前可接收新任务', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('控制面返回了无效节点采集事实。', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('服务端返回了无效节点采集事实。', { exact: true })).toHaveCount(0)
 })
 
 test('节点列表的预算异常具有原因和处理建议，不能显示伪造额度', async ({ page }) => {
   await mockFacts(page)
-  await page.route('**/api/v1/execution-nodes', route => route.fulfill({ json: { items: [detail('synthetic-detail', { executionQuota: { totalGiB: 1, reservedGiB: 1, usedGiB: 1 } })] } }))
+  await page.route('**/api/v2/execution-nodes', route => route.fulfill({ json: { items: [detail('synthetic-detail', { executionQuota: { totalGiB: 1, reservedGiB: 1, usedGiB: 1 } })] } }))
   await page.goto('/nodes')
   const failure = page.getByRole('alert').filter({ hasText: '暂时无法读取执行节点' })
   await expect(failure).toContainText('执行内存额度无法校验')
@@ -166,14 +166,14 @@ for (const scope of ['MINE', 'ALL'] as const) {
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
     let reads = 0
     const current = detail('synthetic-detail', { taskSummary: { scope, running: 2, waiting: 3, reconciling: 1 } })
-    await page.route('**/api/v1/execution-nodes/synthetic-detail', route => { reads++; return route.fulfill({ json: { item: current } }) })
+    await page.route('**/api/v2/execution-nodes/synthetic-detail', route => { reads++; return route.fulfill({ json: { item: current } }) })
     await page.setViewportSize({ width: 1440, height: 1024 })
     await page.goto('/nodes/synthetic-detail')
     await expect(page).toHaveTitle('LDP · 执行节点详情')
     const actions = page.getByRole('group', { name: '节点操作', exact: true })
     await expect(actions.getByRole('link', { name: '返回执行节点', exact: true })).toHaveAttribute('href', '/nodes')
-    await expect(actions.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveAttribute('href', '/ob-data-orch-agent-windows-x86_64.zip')
-    await expect(page.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveCount(1)
+    await expect(actions.getByRole('link', { name: '编辑节点', exact: true })).toHaveAttribute('href', '/nodes/synthetic-detail/edit')
+    await expect(page.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveCount(0)
     const overview = page.getByRole('tab', { name: '运行概览', exact: true })
     await expect(overview).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('region', { name: '节点运行状态' }).locator('[data-state-category]')).toHaveCount(4)
@@ -211,9 +211,11 @@ for (const scope of ['MINE', 'ALL'] as const) {
     await expect(page.getByRole('heading', { name: '环境检查记录', exact: true })).toHaveCount(0)
     await expect(page.getByText('检查绑定事实版本', { exact: true })).toHaveCount(0)
     await expect(page.getByText('1.8.0_491（待检查）', { exact: true })).toBeVisible()
+    await expect(page.getByText('已检测到（待检查）', { exact: true })).toHaveCount(2)
+    await expect(page.locator('.node-environment-configuration')).not.toContainText('4.3.5')
     await expect(page.getByRole('heading', { name: '日志上传队列', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '环境检查', exact: true })).toHaveCount(0)
-    await expect(actions.getByRole('link', { name: '下载 Agent 包', exact: true })).toBeVisible()
+    await expect(actions.getByRole('link', { name: '编辑节点', exact: true })).toBeVisible()
     await expect(configurationPanel.getByRole('link', { name: '下载 Agent 包', exact: true })).toHaveCount(0)
     if (scope === 'MINE') await page.screenshot({ path: info.outputPath('node-detail-configuration-1440.png'), fullPage: true })
     await configuration.press('Home')
@@ -235,7 +237,7 @@ test('未知快照和统计不填零，真实零值仍可见，刷新提供原�
   let current = detail('synthetic-detail', { agentFacts: undefined, dataRootUsages: undefined, executionQuota: undefined, taskSummary: undefined, budgetPolicy: undefined, defaultJvmMemory: undefined })
   const held: Route[] = []
   let hold = false
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => { if (hold) { held.push(route); return } return route.fulfill({ json: { item: current } }) })
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => { if (hold) { held.push(route); return } return route.fulfill({ json: { item: current } }) })
   await page.goto('/nodes/synthetic-detail')
   await expect(page.locator('[aria-label="CPU 尚未采集"]')).toBeVisible()
   await expect(page.locator('[aria-label="执行额度未知"]')).toBeVisible()
@@ -276,7 +278,7 @@ test('平台差异保留实际上报，配置目录原样展示且不混入旧�
     unavailableReasons: ['ENVIRONMENT_CHECK_ABNORMAL'],
     dataRootUsages: [{ root: 'F:\\synthetic-exports', totalBytes: 100 * gib, availableBytes: 5 * gib }, { root: 'G:\\synthetic-old-root', totalBytes: 100 * gib, availableBytes: 1 * gib }],
   })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   await page.goto('/nodes/synthetic-detail')
   await expect(page.locator('.node-detail-title')).toContainText('Windows · x86_64')
   await page.getByRole('tab', { name: '环境与配置', exact: true }).click()
@@ -297,7 +299,7 @@ test('平台差异保留实际上报，配置目录原样展示且不混入旧�
 test('日志队列只在配置页展示，删除的活动明细不返回，未知与真实零分开', async ({ page }) => {
   await mockFacts(page)
   let current = detail()
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   await page.goto('/nodes/synthetic-detail')
   await expect(page.getByRole('link', { name: '任务 synthetic-task →', exact: true })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '日志上传队列', exact: true })).toHaveCount(0)
@@ -313,8 +315,9 @@ test('日志队列只在配置页展示，删除的活动明细不返回，未�
   await expect(queue.getByText('Agent 尚未提供日志上传信息。', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: '任务 synthetic-task →', exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '环境与配置', exact: true }).click()
-  await expect(page.getByText('尚未取得版本', { exact: true })).toHaveCount(3)
-  await expect(page.getByText('控制面尚未提供检查记录。', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('尚未取得版本', { exact: true })).toHaveCount(1)
+  await expect(page.locator('.node-environment-configuration').getByText('尚未检查', { exact: true })).toHaveCount(2)
+  await expect(page.getByText('服务端尚未提供检查记录。', { exact: true })).toHaveCount(0)
   current = detail('synthetic-detail', { activeExecutions: { scope: 'READABLE', items: [] }, agentDiagnostics: { ...detail().agentDiagnostics!, logQueue: { pendingBatches: 0, pendingGaps: 0, pendingBytes: 0, lastUploadResult: 'UNKNOWN' } } })
   await page.getByRole('button', { name: '刷新节点详情' }).click()
   await expect(page.getByText('当前读取范围内没有活动执行。', { exact: true })).toHaveCount(0)
@@ -326,7 +329,7 @@ test('离线保留快照，管理与 Agent 状态独立，服务错误不清空�
   await mockFacts(page)
   let failed = false
   const current = detail('synthetic-detail', { heartbeatStatus: 'OFFLINE', acceptsNewTasks: false, unavailableReasons: ['HEARTBEAT_OFFLINE', 'EXECUTION_BUDGET_UNKNOWN'] })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => failed ? route.fulfill({ status: 503, json: { code: 'TEMPORARY', message: '合成读取失败' } }) : route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => failed ? route.fulfill({ status: 503, json: { code: 'TEMPORARY', message: '合成读取失败' } }) : route.fulfill({ json: { item: current } }))
   await page.goto('/nodes/synthetic-detail')
   await expect(page.locator('.node-facts [data-state-category="management"]')).toContainText('已启用')
   await expect(page.locator('.node-facts [data-state-category="agent"]')).toContainText('离线')
@@ -348,11 +351,11 @@ test('禁用节点复验保留禁用且防重，回传通过后仍需单独启�
   await mockFacts(page)
   await page.clock.install()
   let current = detail('synthetic-detail', { managementState: 'DISABLED', environmentStatus: 'EXPIRED', acceptsNewTasks: false, unavailableReasons: ['NODE_DISABLED', 'ENVIRONMENT_CHECK_EXPIRED'] })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   const checks: Route[] = []
-  await page.route('**/api/v1/execution-nodes/synthetic-detail:environment-check', route => { checks.push(route) })
+  await page.route('**/api/v2/execution-nodes/synthetic-detail:environment-check', route => { checks.push(route) })
   let enables = 0
-  await page.route('**/api/v1/execution-nodes/synthetic-detail:enable', route => {
+  await page.route('**/api/v2/execution-nodes/synthetic-detail:enable', route => {
     enables++
     current = { ...current, managementState: 'ENABLED', acceptsNewTasks: true, unavailableReasons: [], revision: 4 }
     return route.fulfill({ json: { item: current } })
@@ -382,7 +385,7 @@ test('同实例 A → B → A 重置 Tab，迟到刷新与授权失效不能恢�
   let holdNext = false
   let restricted = false
   const held: Route[] = []
-  await page.route('**/api/v1/execution-nodes/*', route => {
+  await page.route('**/api/v2/execution-nodes/*', route => {
     const id = new URL(route.request().url()).pathname.split('/').pop()!
     if (holdNext) { holdNext = false; held.push(route); return }
     if (restricted) return route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '无权限' } })
@@ -419,7 +422,7 @@ test('概览与配置在桌面、窄屏和 200% 缩放下保留长值与操作',
   await mockFacts(page)
   const longPath = 'E:\\synthetic-exports\\' + 'synthetic-long-directory-'.repeat(10)
   const current = detail('synthetic-detail', { displayName: '合成长名称执行节点'.repeat(6), toolHome: longPath, javaPath: longPath + '\\java.exe', allowedRoots: [longPath] })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   await page.goto('/nodes/synthetic-detail')
   for (const [width, height] of [[1920, 1080], [1440, 1024], [1280, 720], [640, 720], [320, 720]]) {
     await page.setViewportSize({ width: width!, height: height! })
@@ -429,7 +432,7 @@ test('概览与配置在桌面、窄屏和 200% 缩放下保留长值与操作',
       if (tab === '环境与配置') await expect(page.getByRole('list', { name: '任务数据目录', exact: true }).getByText(longPath, { exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: '刷新节点详情' })).toBeVisible()
       await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '返回执行节点', exact: true })).toBeVisible()
-      await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '下载 Agent 包', exact: true })).toBeVisible()
+      await expect(page.getByRole('group', { name: '节点操作', exact: true }).getByRole('link', { name: '编辑节点', exact: true })).toBeVisible()
     }
     if (width === 1280 || width === 640) await page.screenshot({ path: info.outputPath('node-detail-configuration-' + width + '.png'), fullPage: true })
   }
@@ -453,7 +456,7 @@ test('核心环境与配置直观展示，检查移到概览，技术字段及�
     recentTasks: { scope: 'READABLE', items: [{ id: 'synthetic-recent-task', type: 'OBDUMPER_EXPORT', state: 'SUCCEEDED', reconciliationRequired: false, submittedAt: sampledAt, startedAt: sampledAt, finishedAt: sampledAt }] },
     activity: { checkSource: 'SUBJECT', events: [{ id: 'synthetic-agent-event', action: 'AGENT_ENROLLED', source: 'AGENT', result: 'SUCCEEDED', occurredAt: sampledAt }], operations: [{ id: 'synthetic-node-operation', action: 'EXECUTION_NODE_ENVIRONMENT_CHECK_REQUESTED', source: 'SUBJECT', result: 'SUCCEEDED', occurredAt: sampledAt }] },
   })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto('/nodes/synthetic-detail')
   await expect(page.getByRole('link', { name: 'synthetic-recent-task →', exact: true })).toHaveCount(0)
@@ -536,7 +539,7 @@ test('环境检查按必需项说明阻断，版本与权限有处理建议，�
   const baseline = fullInspection()
   const inspection: NodeRuntimeInspection = { ...baseline, items: baseline.items.map(item => item.kind === 'JAVA_RUNTIME' ? { ...item, status: 'FAILED', code: 'VERSION_UNSUPPORTED', version: '17.0.1' } : item.kind === 'WORKSPACE' ? { ...item, status: 'FAILED', code: 'NOT_WRITABLE', writable: false } : item.kind === 'OBLOADER_RUNTIME' ? { ...item, status: 'UNKNOWN', code: 'VERSION_PROBE_TIMEOUT', version: undefined } : item) }
   const current = detail('synthetic-detail', { managementState: 'DISABLED', environmentStatus: 'ABNORMAL', acceptsNewTasks: false, unavailableReasons: ['NODE_DISABLED', 'TOOL_RUNTIME_INVALID'], environmentCheck: { ...detail().environmentCheck!, status: 'FAILED', code: 'TOOL_RUNTIME_INVALID', inspection } })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   await page.goto('/nodes/synthetic-detail')
   await expect(page).toHaveURL(/\/nodes\/synthetic-detail$/)
   const blocked = page.locator('.node-eligibility-alert')
@@ -577,7 +580,7 @@ test('未执行版本查询、超时和无有效输出分别解释，旧检查�
   const baseline = fullInspection()
   const inspection: NodeRuntimeInspection = { ...baseline, versionProbeAllowed: false, items: baseline.items.map(item => ['JAVA_RUNTIME', 'OBDUMPER_RUNTIME', 'OBLOADER_RUNTIME'].includes(item.kind) ? { ...item, status: 'UNKNOWN', code: 'VERSION_PROBE_NOT_REQUESTED', version: undefined } : item) }
   let current = detail('synthetic-detail', { managementState: 'DISABLED', environmentStatus: 'UNCONFIRMED', acceptsNewTasks: false, unavailableReasons: ['NODE_DISABLED', 'TOOL_RUNTIME_UNAVAILABLE'], environmentCheck: { ...detail().environmentCheck!, status: 'FAILED', code: 'TOOL_RUNTIME_UNAVAILABLE', inspection } })
-  await page.route('**/api/v1/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-detail', route => route.fulfill({ json: { item: current } }))
   await page.goto('/nodes/synthetic-detail')
   const blocked = page.locator('.node-eligibility-alert')
   await expect(blocked).toContainText('环境检查结果待确认：Java 环境、导出工具未取得结果')
@@ -603,6 +606,6 @@ test('未执行版本查询、超时和无有效输出分别解释，旧检查�
   await expect(blocked).not.toContainText('Java 环境、导出工具未取得结果')
   current = { ...current, environmentCheck: { ...current.environmentCheck!, status: 'FAILED', code: 'TOOL_RUNTIME_UNAVAILABLE', inspection: undefined }, unavailableReasons: ['NODE_DISABLED', 'TOOL_RUNTIME_UNAVAILABLE'] }
   await page.getByRole('button', { name: '刷新节点详情' }).click()
-  await expect(page.getByText('本次检查没有返回逐项结果。请确认控制面与 Agent 已同步更新后重新检查。', { exact: true })).toBeVisible()
+  await expect(page.getByText('本次检查没有返回逐项结果。请确认服务端与 Agent 已同步更新后重新检查。', { exact: true })).toBeVisible()
   expect(errors).toEqual([])
 })

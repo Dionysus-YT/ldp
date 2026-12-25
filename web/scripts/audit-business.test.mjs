@@ -73,16 +73,16 @@ test('Vue 普通和 setup script、空导入及混合类型默认导入正确区
   assert.equal(audit([['src/workbench/export/steps/A.vue', `<script setup lang="ts">import { type X } from '@/api/browser'</script>`]]).violations.length, 0)
 })
 test('HTTP 与流客户端不得绕过 API，包括全局别名、属性和解构', () => {
-  for (const code of ["fetch('/api/v1/tasks')", "new XMLHttpRequest()", "new EventSource('/api/v1/tasks')", "new WebSocket('synthetic')", "window.fetch('synthetic')", "const client = globalThis['fetch']; client('synthetic')", "const { fetch: client } = window; client('synthetic')", "import client from 'axios'"]) {
+  for (const code of ["fetch('/api/v2/tasks')", "new XMLHttpRequest()", "new EventSource('/api/v2/tasks')", "new WebSocket('synthetic')", "window.fetch('synthetic')", "const client = globalThis['fetch']; client('synthetic')", "const { fetch: client } = window; client('synthetic')", "import client from 'axios'"]) {
     assert.equal(audit([['src/workbench/tasks/a.ts', code]]).violations.length, 1, code)
   }
-  assert.equal(audit([['src/api/browser.ts', "fetch('/api/v1/tasks'); new EventSource('synthetic')"]]).violations.length, 0)
+  assert.equal(audit([['src/api/browser.ts', "fetch('/api/v2/tasks'); new EventSource('synthetic')"]]).violations.length, 0)
   assert.equal(audit([['src/workbench/tasks/a.ts', "import { fetch } from '@/api/client'; fetch('synthetic')"]]).violations.length, 0)
   assert.equal(audit([['src/workbench/tasks/a.ts', "function f(fetch: () => void) { fetch() }; const object = { fetch: () => 1 }; object.fetch()"]]).violations.length, 0)
 })
 test('既有认证退出只保留准确文件与端点，不扩展网络豁免', () => {
   assert.equal(audit([['src/components/ProductHeader.vue', `<script setup>fetch('/logout', { method: 'POST' })</script>`]]).violations.length, 0)
-  assert.equal(audit([['src/components/ProductHeader.vue', `<script setup>fetch('/api/v1/tasks')</script>`]]).violations.length, 1)
+  assert.equal(audit([['src/components/ProductHeader.vue', `<script setup>fetch('/api/v2/tasks')</script>`]]).violations.length, 1)
   assert.equal(audit([['src/views/A.vue', `<script setup>fetch('/logout')</script>`]]).violations.length, 1)
 })
 test('公共组件归属只作 REVIEW，间接的跨业务复用与外壳不误判', () => {

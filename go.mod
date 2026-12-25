@@ -1,4 +1,4 @@
-module ob-data-orch
+module ldp
 
 go 1.26.0
 

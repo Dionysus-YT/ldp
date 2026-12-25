@@ -27,7 +27,7 @@ export function createAccountApi(options: { fetcher: typeof fetch; csrfToken: ()
   }
   return {
     async session() {
-      const response = await request('/api/v1/session')
+      const response = await request('/api/v2/session')
       let body: unknown
       try { body = await response.json() } catch { throw new AccountError(0, 'RESPONSE_INVALID') }
       const username = (body as { username?: unknown } | null)?.username
@@ -40,7 +40,7 @@ export function createAccountApi(options: { fetcher: typeof fetch; csrfToken: ()
     },
     async changePassword(currentPassword: string, newPassword: string) {
       const headers = { ...csrfHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' }
-      await request('/api/v1/session/password', { method: 'POST', headers, body: new URLSearchParams({ currentPassword, newPassword }) })
+      await request('/api/v2/session/password', { method: 'POST', headers, body: new URLSearchParams({ currentPassword, newPassword }) })
     },
   }
 }
@@ -49,6 +49,6 @@ export function createAccountApi(options: { fetcher: typeof fetch; csrfToken: ()
 export function accountApi(signal?: AbortSignal) {
   return createAccountApi({
     fetcher: (input, init) => fetch(input, { ...init, signal }),
-    csrfToken: () => document.querySelector('meta[name="ob-data-orch-csrf-token"]')?.getAttribute('content') || undefined,
+    csrfToken: () => document.querySelector('meta[name="ldp-csrf-token"]')?.getAttribute('content') || undefined,
   })
 }

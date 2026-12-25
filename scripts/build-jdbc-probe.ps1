@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$JdkHome,
-    [string]$OutputPath = "internal/jdbcprobe/assets/ob-data-orch-jdbc-probe.jar"
+    [string]$OutputPath = "internal/agent/jdbcprobe/assets/ob-data-orch-jdbc-probe.jar"
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,8 +12,8 @@ if (-not (Test-Path -LiteralPath $javac) -or -not (Test-Path -LiteralPath $jar) 
     throw "未找到 Java 8 JDK 的 javac.exe、jar.exe 或 java.exe"
 }
 
-$sourceRoot = Join-Path $PSScriptRoot "../internal/jdbcprobe/java"
-$testSourceRoot = Join-Path $PSScriptRoot "../internal/jdbcprobe/java-test"
+$sourceRoot = Join-Path $PSScriptRoot "../internal/agent/jdbcprobe/java"
+$testSourceRoot = Join-Path $PSScriptRoot "../internal/agent/jdbcprobe/java-test"
 $outputAbsolute = Join-Path $PSScriptRoot (Join-Path ".." $OutputPath)
 $outputDirectory = Split-Path -Parent $outputAbsolute
 $classes = Join-Path ([System.IO.Path]::GetTempPath()) ("ob-data-orch-jdbc-probe-" + [guid]::NewGuid().ToString("N"))

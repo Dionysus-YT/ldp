@@ -9,10 +9,10 @@ describe('日志查询 API 投影', () => {
     const read = vi.fn().mockResolvedValue({ item: testLogPage() }), write = vi.fn().mockResolvedValue({ text: 'safe' }), download = vi.fn().mockResolvedValue(new Blob(['safe']))
     const api = createLogQueryApi({ read, write, download }), signal = new AbortController().signal
     expect(await api.queryTaskLogs({ from: '2026-10-25T00:00:00Z', to: '2026-10-25T01:00:00Z', taskId: 'task-1', source: '', keyword: 'a&b+[]', limit: 200 }, 'cursor', signal)).toEqual(testLogPage())
-    const url = new URL(read.mock.calls[0]![0], 'http://synthetic.invalid'); expect(url.pathname).toBe('/api/v1/logs/tasks'); expect(url.searchParams.get('keyword')).toBe('a&b+[]'); expect(read.mock.calls[0]![1]).toBe(signal)
+    const url = new URL(read.mock.calls[0]![0], 'http://synthetic.invalid'); expect(url.pathname).toBe('/api/v2/logs/tasks'); expect(url.searchParams.get('keyword')).toBe('a&b+[]'); expect(read.mock.calls[0]![1]).toBe(signal)
     read.mockResolvedValueOnce({ item: testLogContext() }); expect(await api.getLogContext('record+/&', signal)).toEqual(testLogContext()); expect(new URL(read.mock.calls[1]![0], 'http://synthetic.invalid').searchParams.get('token')).toBe('record+/&')
-    await api.copyLogContext('record', signal); expect(write).toHaveBeenCalledWith('/api/v1/logs/task-context:copy', { token: 'record' }, signal)
-    await api.downloadTaskLogs('snapshot', true, signal); expect(download).toHaveBeenCalledWith('/api/v1/logs/tasks:download', { token: 'snapshot', fullTask: true }, signal)
+    await api.copyLogContext('record', signal); expect(write).toHaveBeenCalledWith('/api/v2/logs/task-context:copy', { token: 'record' }, signal)
+    await api.downloadTaskLogs('snapshot', true, signal); expect(download).toHaveBeenCalledWith('/api/v2/logs/tasks:download', { token: 'snapshot', fullTask: true }, signal)
   })
   it('拒绝未知字段、无效时间、预算越界和伪造总数', () => {
     for (const value of [{ ...testLogPage(), rawPath: 'synthetic-private-only' }, { ...testLogPage(), snapshotAt: '2026-02-31T00:00:00Z' }, { ...testLogPage(), scannedRecords: 50001 }, { ...testLogPage(), scannedBytes: 64 * 1024 * 1024 + 1 }, { ...testLogPage(), truncated: true }, { ...testLogPage(), total: 99 }, { ...testLogPage(), sources: ['SSH'] }]) {

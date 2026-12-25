@@ -54,9 +54,9 @@ export function useNormalImportWizard(deps: {
   // 前四步只表达输入完整度；最后一步只使用当前完整预检查的通过项。
   const stepProgressPercent = computed(() => {
     if (activeStep.value === normalImportSteps.review) return Math.round((review.activePrecheck.value?.results.filter(item => item.status === 'PASSED').length ?? 0) / 6 * 100)
-    const required = activeStep.value === normalImportSteps.source ? ['dataSourceId', 'database']
+    const required = activeStep.value === normalImportSteps.source ? ['dataSourceId']
       : activeStep.value === normalImportSteps.input ? ['nodeId', 'filePath', 'content', ...(parameters.traits.value.structuredData ? ['format'] : [])]
-        : activeStep.value === normalImportSteps.objects ? ['scope', ...(form.scope === 'SPECIFIC' ? ['objects'] : [])] : []
+        : activeStep.value === normalImportSteps.objects ? ['database', 'scope', ...(form.scope === 'SPECIFIC' ? ['objects'] : [])] : []
     const invalid = new Set(currentStepIssues.value.map(issue => issue.field))
     const fields = new Set([...required, ...invalid])
     return fields.size ? Math.round((fields.size - invalid.size) * 100 / fields.size) : 100

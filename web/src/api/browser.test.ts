@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { browserApi, createBrowserApi, exportObjectTypes, dataSourceErrorMessage, executionNodeErrorMessage, exportDraftErrorMessage, taskDetailErrorMessage, type ExportDraft, type FetchLike } from './browser'
+import { browserApi, createBrowserApi, exportObjectTypes, storageCredentialErrorMessage, dataSourceErrorMessage, executionNodeErrorMessage, exportDraftErrorMessage, taskDetailErrorMessage, type ExportDraft, type FetchLike } from './browser'
 import type { NormalImportDraft } from './normalImport'
 
 function apiWith(response: Response, csrfToken = 'synthetic-csrf-token') {
@@ -64,9 +64,9 @@ describe('浏览器 API 客户端', () => {
   })
   it('任务选择显式请求平台候选顺序，节点管理保持原读取', async () => {
     const selection = apiWith(new Response(JSON.stringify({ items: [] })))
-    await selection.api.listExecutionNodes({ forTaskSelection: true }); expect(selection.calls[0]?.path).toBe('/api/v1/execution-nodes?candidateOrder=platform')
+    await selection.api.listExecutionNodes({ forTaskSelection: true }); expect(selection.calls[0]?.path).toBe('/api/v2/execution-nodes?candidateOrder=platform')
     const management = apiWith(new Response(JSON.stringify({ items: [] })))
-    await management.api.listExecutionNodes(); expect(management.calls[0]?.path).toBe('/api/v1/execution-nodes')
+    await management.api.listExecutionNodes(); expect(management.calls[0]?.path).toBe('/api/v2/execution-nodes')
   })
   it('普通导入冻结快照使用独立版本与分组，拒绝混入导出版本或旁路格式', async () => {
     const item = { type: 'OBLOADER_NORMAL_IMPORT', snapshotVersion: 'normal-import-v1', dataSourceId: 'source-1', nodeId: 'node-1', precheckId: 'precheck-1', format: 'CSV', configFingerprint: 'a'.repeat(64), toolVersion: '4.3.5-RELEASE', metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', groups: ['source', 'input', 'objects', 'execution', 'review'].map(key => ({ key, label: key, fields: [{ key: 'synthetic', label: '合成字段', value: '合成值', source: 'UNKNOWN' }] })) }
@@ -90,7 +90,7 @@ describe('浏览器 API 客户端', () => {
     const { api, calls } = apiWith(Response.json({ items: [], totalPages: 0 }))
     const controller = new AbortController()
     await api.listTasks(undefined, 10, { nodeId: 'node/1', scope: 'MINE' }, controller.signal)
-    expect(calls[0]?.path).toBe('/api/v1/tasks?limit=10&nodeId=node%2F1&scope=MINE')
+    expect(calls[0]?.path).toBe('/api/v2/tasks?limit=10&nodeId=node%2F1&scope=MINE')
     expect(calls[0]?.init.signal).toBe(controller.signal)
   })
   it('完整解析单类一万项和五类五万项，拒绝截断及越界数据库目录', async () => {
@@ -176,7 +176,7 @@ describe('浏览器 API 客户端', () => {
     } }))
 
     await expect(api.getDataSource('source/1')).resolves.toMatchObject({ id: 'source-1', username: 'synthetic-user' })
-    expect(calls[0]?.path).toBe('/api/v1/data-sources/source%2F1')
+    expect(calls[0]?.path).toBe('/api/v2/data-sources/source%2F1')
   })
 
   it('以独立函数调用注入的 fetch，避免原生浏览器 fetch 收到错误 this', async () => {
@@ -199,7 +199,7 @@ describe('浏览器 API 客户端', () => {
 
     await expect(api.listExportNodeCandidates()).resolves.toEqual([{ id: 'node-1', displayName: '合成节点', platform: 'WINDOWS_AMD64' }])
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT')
+    expect(calls[0]?.path).toBe('/api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT')
   })
 
   it('读取节点管理列表时投影明确的失败关闭状态', async () => {
@@ -237,7 +237,7 @@ describe('浏览器 API 客户端', () => {
       updatedAt: '2026-07-24T03:00:00Z',
     }])
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes')
+    expect(calls[0]?.path).toBe('/api/v2/execution-nodes')
     expect(calls[0]?.init).toMatchObject({ method: 'GET' })
   })
 
@@ -388,7 +388,7 @@ describe('浏览器 API 客户端', () => {
       revision: 2,
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes/node%2F1')
+    expect(calls[0]?.path).toBe('/api/v2/execution-nodes/node%2F1')
     expect(calls[0]?.init).toMatchObject({ method: 'GET' })
   })
 
@@ -397,14 +397,11 @@ describe('浏览器 API 客户端', () => {
     const input = {
       displayName: 'Windows 节点',
       platform: 'WINDOWS_AMD64' as const,
-      allowedRoots: ['E:\\ob-data\\exports'],
-      toolHome: 'E:\\tools\\ob-loader-dumper-4.3.5',
-      javaPath: 'C:\\Program Files\\Java\\jdk8\\bin\\java.exe',
     }
 
-    await expect(api.createExecutionNode(input)).resolves.toBe('node-1')
+    await expect(api.approveAdmission('pending-1', input.displayName, input.platform)).resolves.toBe('node-1')
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes')
+    expect(calls[0]?.path).toBe('/api/v2/agent-admissions/pending-1:approve')
     expect(calls[0]?.init).toMatchObject({ method: 'POST' })
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
@@ -444,57 +441,32 @@ describe('浏览器 API 客户端', () => {
 
     await expect(api.updateExecutionNode('node-1', 1, input)).resolves.toMatchObject({ id: 'node-1', revision: 2, allowedRoots: input.allowedRoots })
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes/node-1')
+    expect(calls[0]?.path).toBe('/api/v2/execution-nodes/node-1')
     expect(calls[0]?.init).toMatchObject({ method: 'PATCH' })
     expect(calls[0]?.init.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf-token', 'If-Match': '"rev-1"' })
     expect(calls[0]?.init.headers).not.toHaveProperty('Idempotency-Key')
   })
 
-  it('签发节点一次性关联材料时使用 CSRF 与幂等键', async () => {
-    const { api, calls } = apiWith(Response.json({
-      requestId: 'request-1',
-      enrollmentId: 'enrollment-1',
-      nodeId: 'node-1',
-      enrollmentMaterial: 'synthetic-one-time-material',
-      expiresAt: '2026-07-27T04:00:00Z',
-      displayedOnce: true,
-      machineCredential: 'must-not-be-read',
-    }))
+  it('待接入只读取安全投影，拒绝不认识的平台', async () => {
+    const item = { id: 'pending', hostname: 'host', platform: 'LINUX_ARM64', sourceIp: '127.0.0.1', code: '1234567890' }
+    const { api, calls } = apiWith(Response.json({ items: [{ ...item, machineCredential: 'must-not-be-read' }] }))
+    await expect(api.listAdmissions()).resolves.toEqual([item])
+    expect(calls[0]?.path).toBe('/api/v2/agent-admissions')
+    await expect(apiWith(Response.json({ items: [{ ...item, platform: 'unknown' }] })).api.listAdmissions()).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
+  })
 
-    await expect(api.issueExecutionNodeEnrollment('node-1')).resolves.toEqual({
-      requestId: 'request-1',
-      enrollmentId: 'enrollment-1',
-      nodeId: 'node-1',
-      enrollmentMaterial: 'synthetic-one-time-material',
-      expiresAt: '2026-07-27T04:00:00Z',
-      displayedOnce: true,
-    })
-
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes/node-1:enrollments')
-    expect(calls[0]?.init).toMatchObject({ method: 'POST' })
+  it('拒绝申请只发送申请标识和安全头', async () => {
+    const { api, calls } = apiWith(Response.json({ requestId: 'request' }))
+    await api.rejectAdmission('pending')
+    expect(calls[0]?.path).toBe('/api/v2/agent-admissions/pending:reject')
+    expect(calls[0]?.init.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf-token' })
     expect(calls[0]?.init.body).toBeUndefined()
-    expect(calls[0]?.init.headers).toMatchObject({
-      'X-CSRF-Token': 'synthetic-csrf-token',
-      'Idempotency-Key': 'synthetic-idempotency-key',
-    })
   })
 
-  it('关联材料响应未明确一次性展示或节点不一致时失败关闭', async () => {
-    const notDisplayedOnce = apiWith(Response.json({
-      requestId: 'request-1', enrollmentId: 'enrollment-1', nodeId: 'node-1', enrollmentMaterial: 'synthetic-one-time-material', expiresAt: '2026-07-27T04:00:00Z', displayedOnce: false,
-    })).api
-    const wrongNode = apiWith(Response.json({
-      requestId: 'request-1', enrollmentId: 'enrollment-1', nodeId: 'node-2', enrollmentMaterial: 'synthetic-one-time-material', expiresAt: '2026-07-27T04:00:00Z', displayedOnce: true,
-    })).api
-
-    await expect(notDisplayedOnce.issueExecutionNodeEnrollment('node-1')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
-    await expect(wrongNode.issueExecutionNodeEnrollment('node-1')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
-  })
-
-  it('签发关联材料缺少 CSRF 时不发送请求', async () => {
+  it('拒绝接入缺少 CSRF 时不发送请求', async () => {
     const { api, calls } = apiWith(Response.json({}), '')
 
-    await expect(api.issueExecutionNodeEnrollment('node-1')).rejects.toMatchObject({ code: 'CSRF_TOKEN_UNAVAILABLE' })
+    await expect(api.rejectAdmission('node-1')).rejects.toMatchObject({ code: 'CSRF_TOKEN_UNAVAILABLE' })
 
     expect(calls).toHaveLength(0)
   })
@@ -514,7 +486,7 @@ describe('浏览器 API 客户端', () => {
       toolHome: '/opt/ob-loader-dumper-4.3.5', javaPath: '/usr/lib/jvm/java-8/bin/java',
     }
 
-    await expect(api.createExecutionNode(input)).rejects.toMatchObject({
+    await expect(api.updateExecutionNode('node-1', 1, input)).rejects.toMatchObject({
       code: 'EXECUTION_NODE_FIELDS_INVALID',
       fieldErrors: [{ field: 'allowedRoots', code: 'EXECUTION_NODE_ROOTS_INVALID', message: '允许根目录必须是绝对路径。' }],
     })
@@ -545,7 +517,7 @@ describe('浏览器 API 客户端', () => {
       },
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/export-drafts')
+    expect(calls[0]?.path).toBe('/api/v2/task-drafts/export')
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
       'Idempotency-Key': 'synthetic-idempotency-key',
@@ -562,7 +534,7 @@ describe('浏览器 API 客户端', () => {
     await expect(invalid.getPrecheck('precheck-1')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
   })
 
-  it('历史预检查六项结果保持可读', async () => {
+  it('未包含资源证据的六项预检查报告不能作为当前结果', async () => {
     const { api, calls } = apiWith(Response.json({
       item: {
         id: 'precheck-1',
@@ -584,14 +556,8 @@ describe('浏览器 API 客户端', () => {
       },
     }))
 
-    const precheck = await api.getPrecheck('precheck-1')
-
-    expect(precheck.id).toBe('precheck-1')
-    expect(precheck.status).toBe('PENDING')
-    expect(precheck.results).toHaveLength(6)
-    expect(precheck.results[0]).toMatchObject({ check: 'DATABASE_CONNECTIVITY', status: 'UNKNOWN' })
-
-    expect(calls[0]?.path).toBe('/api/v1/prechecks/precheck-1')
+    await expect(api.getPrecheck('precheck-1')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
+    expect(calls[0]?.path).toBe('/api/v2/prechecks/precheck-1')
   })
 
   it.each([
@@ -623,7 +589,7 @@ describe('浏览器 API 客户端', () => {
       nextCursor: undefined,
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/tasks/task%2F1/logs')
+    expect(calls[0]?.path).toBe('/api/v2/tasks/task%2F1/logs')
   })
 
   it('分别读取任务概览、冻结快照、命令证据与执行事实', async () => {
@@ -633,7 +599,7 @@ describe('浏览器 API 客户端', () => {
     await expect(overview.api.getTaskOverview('task/1')).resolves.toEqual({
       id: 'task-1', type: 'OBDUMPER_EXPORT', dataSourceId: 'source-1', nodeId: 'node-1', precheckId: 'precheck-1', submittedAt: '2026-07-31T03:00:00Z',
     })
-    expect(overview.calls[0]?.path).toBe('/api/v1/tasks/task%2F1')
+    expect(overview.calls[0]?.path).toBe('/api/v2/tasks/task%2F1')
 
     const snapshot = apiWith(Response.json({
       item: {
@@ -645,7 +611,7 @@ describe('浏览器 API 客户端', () => {
       type: 'OBDUMPER_EXPORT', snapshotVersion: 'v2', dataSourceId: 'source-1', nodeId: 'node-1', precheckId: 'precheck-1', objectSummary: 'synthetic_db.synthetic_table',
       format: 'DDL_CSV', configFingerprint: 'synthetic-fingerprint', toolVersion: '4.3.5-RELEASE', metadataVersion: 'metadata-v1', capabilityVersion: 'capability-v1',
     })
-    expect(snapshot.calls[0]?.path).toBe('/api/v1/tasks/task%2F1/snapshot')
+    expect(snapshot.calls[0]?.path).toBe('/api/v2/tasks/task%2F1/snapshot')
     for (const format of ['DDL_CUT', 'DDL_SQL'] as const) {
       const combined = apiWith(Response.json({
         item: {
@@ -658,7 +624,7 @@ describe('浏览器 API 客户端', () => {
 
     const command = apiWith(Response.json({ item: { kind: 'PLANNED', command: 'obdumper --user ****** -p ******', redaction: 'PASSWORD_ONLY', argv: 'must-not-be-read' } }))
     await expect(command.api.getTaskCommandEvidence('task/1')).resolves.toEqual({ kind: 'PLANNED', command: 'obdumper --user ****** -p ******', redaction: 'PASSWORD_ONLY' })
-    expect(command.calls[0]?.path).toBe('/api/v1/tasks/task%2F1/command-evidence')
+    expect(command.calls[0]?.path).toBe('/api/v2/tasks/task%2F1/command-evidence')
 
     const execution = apiWith(Response.json({
       item: {
@@ -670,7 +636,7 @@ describe('浏览器 API 客户端', () => {
       state: 'RUNNING', executionId: 'execution-1', reconciliationRequired: true, stageEvidence: 'UNAVAILABLE', progressEvidence: 'UNAVAILABLE',
       startedAt: '2026-07-31T03:01:00Z', finishedAt: undefined, updatedAt: '2026-07-31T03:02:00Z',
     })
-    expect(execution.calls[0]?.path).toBe('/api/v1/tasks/task%2F1/execution')
+    expect(execution.calls[0]?.path).toBe('/api/v2/tasks/task%2F1/execution')
 
     const unsafe = apiWith(Response.json({ item: { kind: 'PLANNED', command: 'obdumper -p synthetic-password', redaction: 'PASSWORD_ONLY' } }))
     await expect(unsafe.api.getTaskCommandEvidence('task-1')).rejects.toMatchObject({ code: 'UNSAFE_COMMAND_RESPONSE' })
@@ -701,18 +667,18 @@ describe('浏览器 API 客户端', () => {
       nextCursor: 'cursor/next',
       totalPages: 2,
     })
-    expect(calls[0]?.path).toBe('/api/v1/tasks?limit=20&cursor=cursor%2Fcurrent')
+    expect(calls[0]?.path).toBe('/api/v2/tasks?limit=20&cursor=cursor%2Fcurrent')
   })
 
   it('任务列表筛选按契约编码，候选与取消回执校验', async () => {
     const list = apiWith(Response.json({ items: [], totalPages: 0 }))
     await list.api.listTasks(undefined, 10, { keyword: 'a&b', states: ['FAILED', 'RUNNING'], types: ['OBDUMPER_EXPORT'], environment: 'TEST', createdFrom: '2026-10-01T00:00:00.000Z', creatorId: 'subject/1' })
-    expect(list.calls[0]?.path).toBe('/api/v1/tasks?limit=10&keyword=a%26b&type=OBDUMPER_EXPORT&state=FAILED%2CRUNNING&createdFrom=2026-10-01T00%3A00%3A00.000Z&environment=TEST&creatorId=subject%2F1')
+    expect(list.calls[0]?.path).toBe('/api/v2/tasks?limit=10&keyword=a%26b&type=OBDUMPER_EXPORT&state=FAILED%2CRUNNING&createdFrom=2026-10-01T00%3A00%3A00.000Z&environment=TEST&creatorId=subject%2F1')
     const options = apiWith(Response.json({ dataSources: [{ id: 'source-1', label: '源' }], nodes: [{ id: 'node-1' }], creators: [], environments: ['TEST', 'LOCAL'], creatorFilterAvailable: false }))
     await expect(options.api.listTaskFilterOptions()).resolves.toEqual({ dataSources: [{ id: 'source-1', label: '源' }], nodes: [{ id: 'node-1', label: '' }], creators: [], environments: ['TEST'], creatorFilterAvailable: false })
     const cancel = apiWith(Response.json({ item: { taskId: 'task/1', state: 'CANCELLING', cancelRequested: true } }))
     await expect(cancel.api.cancelTask('task/1')).resolves.toEqual({ taskId: 'task/1', state: 'CANCELLING', cancelRequested: true })
-    expect(cancel.calls[0]?.path).toBe('/api/v1/tasks/task%2F1:cancel')
+    expect(cancel.calls[0]?.path).toBe('/api/v2/tasks/task%2F1:cancel')
     const mismatched = apiWith(Response.json({ item: { taskId: 'other', state: 'CANCELLING', cancelRequested: true } }))
     await expect(mismatched.api.cancelTask('task/1')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
     const unknownEnvironment = apiWith(Response.json({ items: [{ id: 't', type: 'OBDUMPER_EXPORT', dataSourceId: 's', state: 'RUNNING', stageEvidence: 'UNAVAILABLE', progressEvidence: 'UNAVAILABLE', reconciliationRequired: false, nodeId: 'n', ownedByCurrentUser: true, submittedAt: 'x', updatedAt: 'x', displayName: 't', dataSourceDeleted: false, nodeDeleted: false, cancelRequested: false, availableActions: [], environment: 'LOCAL' }], totalPages: 1 }))
@@ -724,7 +690,7 @@ describe('浏览器 API 客户端', () => {
 
     await expect(api.listTasks()).resolves.toEqual({ items: [], nextCursor: undefined, totalPages: 0 })
 
-    expect(calls[0]?.path).toBe('/api/v1/tasks?limit=10')
+    expect(calls[0]?.path).toBe('/api/v2/tasks?limit=10')
   })
 
   it('拒绝无效任务总页数', async () => {
@@ -813,7 +779,7 @@ describe('浏览器 API 客户端', () => {
       configFingerprint: 'synthetic-fingerprint',
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/export-drafts/draft-1')
+    expect(calls[0]?.path).toBe('/api/v2/task-drafts/export/draft-1')
     expect(calls[0]?.init).toMatchObject({ method: 'GET' })
   })
 
@@ -997,7 +963,7 @@ describe('浏览器 API 客户端', () => {
       configFingerprint: 'synthetic-fingerprint',
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/export-drafts/draft-1:preview-command')
+    expect(calls[0]?.path).toBe('/api/v2/task-drafts/export/draft-1:preview')
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
       'If-Match': '"rev-3"',
@@ -1060,7 +1026,7 @@ describe('浏览器 API 客户端', () => {
       { id: 'node-1', displayName: '合成测试节点', platform: 'WINDOWS_AMD64' },
     ])
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes?eligibleFor=DATA_SOURCE_CONNECTION_TEST')
+    expect(calls[0]?.path).toBe('/api/v2/execution-nodes?eligibleFor=DATA_SOURCE_CONNECTION_TEST')
     expect(calls[0]?.init).toMatchObject({ method: 'GET' })
   })
 
@@ -1071,7 +1037,7 @@ describe('浏览器 API 客户端', () => {
       id: 'connection-test-1', status: 'PENDING', nodeId: 'node-1',
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/data-sources/source-1:test-connection')
+    expect(calls[0]?.path).toBe('/api/v2/data-sources/source-1:test-connection')
     expect(calls[0]?.init).toMatchObject({ method: 'POST', body: JSON.stringify({ nodeId: 'node-1' }) })
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
@@ -1114,7 +1080,7 @@ describe('浏览器 API 客户端', () => {
       sysCredentialConfigured: false,
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/data-source-connection-tests/connection-test%2F1')
+    expect(calls[0]?.path).toBe('/api/v2/data-source-connection-tests/connection-test%2F1')
     expect(calls[0]?.init).toMatchObject({ method: 'GET' })
   })
 
@@ -1154,7 +1120,7 @@ describe('浏览器 API 客户端', () => {
 
     await api.updateDataSource('source-1', 1, { displayName: '合成数据源', environment: 'TEST', connectionKind: 'ODP', compatibilityMode: 'MYSQL', host: '127.0.0.1', port: 2881, clusterName: 'synthetic-cluster', tenantName: 'synthetic-tenant', username: 'synthetic-user' })
 
-    expect(calls[0]?.path).toBe('/api/v1/data-sources/source-1')
+    expect(calls[0]?.path).toBe('/api/v2/data-sources/source-1')
     expect(calls[0]?.init.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf-token', 'If-Match': '"rev-1"' })
     expect(calls[0]?.init.body).not.toContain('password')
   })
@@ -1185,7 +1151,7 @@ describe('浏览器 API 客户端', () => {
       revision: 3,
     })
 
-    expect(calls[0]?.path).toBe('/api/v1/data-sources/source-1:disable')
+    expect(calls[0]?.path).toBe('/api/v2/data-sources/source-1:disable')
     expect(calls[0]?.init).toMatchObject({ method: 'POST' })
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
@@ -1199,7 +1165,7 @@ describe('浏览器 API 客户端', () => {
 
     await expect(api.deleteDataSource('source-1', 2)).resolves.toEqual({ outcome: 'DELETED', revision: 0 })
 
-    expect(calls[0]?.path).toBe('/api/v1/data-sources/source-1')
+    expect(calls[0]?.path).toBe('/api/v2/data-sources/source-1')
     expect(calls[0]?.init).toMatchObject({ method: 'DELETE' })
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
@@ -1212,7 +1178,7 @@ describe('浏览器 API 客户端', () => {
     const { api, calls } = apiWith(Response.json({ outcome: 'ARCHIVED', revision: 3 }))
 
     await expect(api.archiveDataSource('source-1', 2)).resolves.toEqual({ outcome: 'ARCHIVED', revision: 3 })
-    expect(calls[0]?.path).toBe('/api/v1/data-sources/source-1:archive')
+    expect(calls[0]?.path).toBe('/api/v2/data-sources/source-1:archive')
     expect(calls[0]?.init).toMatchObject({ method: 'POST' })
   })
 
@@ -1221,7 +1187,7 @@ describe('浏览器 API 客户端', () => {
 
     await expect(api.deleteExecutionNode('node-1', 2)).resolves.toEqual({ outcome: 'DELETED', revision: 0, agentAccessRevoked: true })
 
-    expect(calls[0]?.path).toBe('/api/v1/execution-nodes/node-1:delete')
+    expect(calls[0]?.path).toBe('/api/v2/execution-nodes/node-1:delete')
     expect(calls[0]?.init).toMatchObject({ method: 'POST' })
     expect(calls[0]?.init.headers).toMatchObject({
       'X-CSRF-Token': 'synthetic-csrf-token',
@@ -1287,9 +1253,14 @@ describe('浏览器 API 客户端', () => {
     expect(dataSourceErrorMessage({ status: 401, message: 'unsafe' }, '请求失败。')).toContain('安全校验')
     expect(dataSourceErrorMessage({ code: 'DATA_SOURCE_NAME_UNAVAILABLE', message: 'unsafe' }, '请求失败。')).toContain('名称不可用')
     expect(dataSourceErrorMessage({ status: 404, message: 'unsafe' }, '请求失败。')).toContain('无权访问')
+    for (const describeError of [dataSourceErrorMessage, storageCredentialErrorMessage]) {
+      const pending = describeError({ status: 409, code: 'CREDENTIAL_START_PENDING', message: 'unsafe' }, '请求失败。')
+      expect(pending).toContain('核对完成后重试')
+      expect(pending).not.toContain('unsafe')
+    }
     expect(dataSourceErrorMessage({ status: 409, conflict: true }, '请求失败。')).toContain('刷新')
     expect(dataSourceErrorMessage({ status: 412, conflict: true }, '请求失败。')).toContain('刷新')
-    expect(dataSourceErrorMessage({ status: 0, code: 'NETWORK_UNAVAILABLE' }, '请求失败。')).toContain('控制面')
+    expect(dataSourceErrorMessage({ status: 0, code: 'NETWORK_UNAVAILABLE' }, '请求失败。')).toContain('服务端')
     expect(dataSourceErrorMessage({ status: 0, code: 'RESPONSE_INVALID', message: '返回字段不符合契约。' }, '请求失败。')).toContain('返回字段')
     expect(exportDraftErrorMessage({ status: 404, message: 'unsafe' }, '请求失败。')).toContain('执行节点')
     expect(exportDraftErrorMessage({ code: 'CSRF_TOKEN_UNAVAILABLE' }, '请求失败。')).toContain('拒绝创建草稿')
@@ -1409,15 +1380,15 @@ describe('浏览器 API 客户端', () => {
     }) as FetchLike
     const api = createBrowserApi({ fetcher, csrfToken: () => 'synthetic-csrf-token', idempotencyKey: () => 'synthetic-idempotency-key' })
     await api.createStorageCredential({ displayName: '合成 OSS 凭据', provider: 'OSS', accessKey: 'access', secretKey: 'secret' })
-    expect(calls[0]?.path).toBe('/api/v1/storage-credentials')
+    expect(calls[0]?.path).toBe('/api/v2/storage-credentials')
     expect(calls[0]?.init.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf-token', 'Idempotency-Key': 'synthetic-idempotency-key' })
     // 轮换同时携带 If-Match 与幂等键。
     await api.rotateStorageCredential('storage-1', 2, { displayName: '合成 OSS 凭据', provider: 'OSS', accessKey: 'rotated', secretKey: 'rotated' })
-    expect(calls[1]?.path).toBe('/api/v1/storage-credentials/storage-1:rotate')
+    expect(calls[1]?.path).toBe('/api/v2/storage-credentials/storage-1:rotate')
     expect(calls[1]?.init.headers).toMatchObject({ 'If-Match': '"rev-2"', 'Idempotency-Key': 'synthetic-idempotency-key' })
     // 删除携带 If-Match 但不携带幂等键（与数据源删除同口径）。
     await api.deleteStorageCredential('storage-1', 3)
-    expect(calls[2]?.path).toBe('/api/v1/storage-credentials/storage-1')
+    expect(calls[2]?.path).toBe('/api/v2/storage-credentials/storage-1')
     expect(calls[2]?.init.method).toBe('DELETE')
     expect(calls[2]?.init.headers).toMatchObject({ 'If-Match': '"rev-3"' })
   })
@@ -1452,10 +1423,10 @@ describe('浏览器 API 客户端', () => {
     }) as FetchLike
     const api = createBrowserApi({ fetcher, csrfToken: () => 'synthetic-csrf-token', idempotencyKey: () => 'synthetic-idempotency-key' })
     await expect(api.rebuildTaskDraft('task-1', 'REBUILD_FROM_CONFIG')).resolves.toEqual({ draftId: 'draft-derived', sourceTaskId: 'task-1', derivation: 'REBUILD_FROM_CONFIG', taskType: 'OBDUMPER_EXPORT' })
-    expect(calls[0]?.path).toBe('/api/v1/tasks/task-1:rebuild-draft')
+    expect(calls[0]?.path).toBe('/api/v2/tasks/task-1:rebuild-draft')
     expect(calls[0]?.init.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf-token', 'Idempotency-Key': 'synthetic-idempotency-key' })
     await expect(api.resumeTaskFromCheckpoint('task-1')).resolves.toEqual({ id: 'task-derived', parentTaskId: 'task-1', derivationKind: 'CHECKPOINT_RESUME' })
-    expect(calls[1]?.path).toBe('/api/v1/tasks/task-1:resume-checkpoint')
+    expect(calls[1]?.path).toBe('/api/v2/tasks/task-1:resume-checkpoint')
     expect(calls[1]?.init.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf-token', 'Idempotency-Key': 'synthetic-idempotency-key' })
   })
 

@@ -10,8 +10,8 @@ import ProductPasswordDialog from './ProductPasswordDialog.vue'
 
 const route = useRoute(), logoutContext = useLogoutContext()
 const controller = new AbortController(), api = accountApi(controller.signal)
-const injectedUsername = document.querySelector('meta[name="ob-data-orch-username"]')?.getAttribute('content')
-const username = ref(injectedUsername && injectedUsername !== 'local-mvp-username-v1' ? injectedUsername : '')
+const injectedUsername = document.querySelector('meta[name="ldp-username"]')?.getAttribute('content')
+const username = ref(injectedUsername && injectedUsername !== 'ldp-username-v1' ? injectedUsername : '')
 const loading = ref(false), menuOpen = ref(false), passwordOpen = ref(false)
 const logoutPending = ref(false), logoutFailure = ref('')
 const trigger = ref<{ $el: HTMLButtonElement }>(), menu = ref<HTMLElement>()

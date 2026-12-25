@@ -1,3 +1,4 @@
+import { requestUUID } from '@/platform/httpBrowser'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { dataSourceErrorMessage, taskDetailErrorMessage, type ConfigTemplateItem, type DataSourceSummary, type ExecutionNodeCandidate, type SupportedTaskType } from '@/api/browser'
 import { isExportEligibleDataSource } from '@/workbench/export/exportDataSourceEligibility'
@@ -107,7 +108,7 @@ export function useTemplateDraft(catalog: ReturnType<typeof useTemplateCatalog>,
   async function createDraft() {
     const template = selectedTemplate.value
     if (!template || !canCreate.value) return
-    intent = { key: crypto.randomUUID(), template, sourceID: draftSourceID.value, nodeID: draftNodeID.value, selection: selectionVersion, binding: bindingVersion }
+    intent = { key: requestUUID(), template, sourceID: draftSourceID.value, nodeID: draftNodeID.value, selection: selectionVersion, binding: bindingVersion }
     await performCreate()
   }
   async function retryCreate() { if (resultUnknown.value && intentActive() && !catalog.actionBusy.value) await performCreate() }

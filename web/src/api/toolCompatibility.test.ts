@@ -3,7 +3,7 @@ import { createToolCompatibilityApi, parseToolCompatibility, type ToolCompatibil
 
 function baseline(): ToolCompatibility {
   return { capturedAt: '2026-10-24T01:00:00Z', loadedAt: '2026-10-24T00:00:00Z', source: 'BUILT_IN_CATALOGS', tools: [
-    { tool: 'OBDUMPER', supportedVersions: ['4.3.5-RELEASE'], defaultTargetVersion: '4.3.5-RELEASE', modules: [{ taskType: 'OBDUMPER_EXPORT', metadataSelection: 'TASK_CONFIGURATION', catalogs: [{ metadataVersion: 'obdumper-4.3.5-slice-v11-expert-parameters', usage: 'TASK_CONFIGURATION' }, { metadataVersion: 'obdumper-4.3.5-slice-v6', usage: 'HISTORICAL_REPLAY' }] }] },
+    { tool: 'OBDUMPER', supportedVersions: ['4.3.5-RELEASE'], defaultTargetVersion: '4.3.5-RELEASE', modules: [{ taskType: 'OBDUMPER_EXPORT', metadataSelection: 'TASK_CONFIGURATION', catalogs: [{ metadataVersion: 'obdumper-4.3.5-slice-v11-expert-parameters', usage: 'TASK_CONFIGURATION' }] }] },
     { tool: 'OBLOADER', supportedVersions: ['4.3.5-RELEASE'], defaultTargetVersion: '4.3.5-RELEASE', modules: [{ taskType: 'OBLOADER_NORMAL_IMPORT', metadataSelection: 'FIXED', catalogs: [{ metadataVersion: 'obloader-4.3.5-normal-v1', usage: 'TASK_CONFIGURATION' }] }, { taskType: 'OBLOADER_DIRECT_LOAD', metadataSelection: 'FIXED', catalogs: [{ metadataVersion: 'obloader-4.3.5-direct-v1', usage: 'TASK_CONFIGURATION' }] }] },
   ] }
 }
@@ -11,7 +11,7 @@ function baseline(): ToolCompatibility {
 describe('工具基线严格投影', () => {
   it('使用固定 GET 传递取消信号并区分各模块目录', async () => {
     const read = vi.fn().mockResolvedValue({ requestId: 'synthetic', item: baseline() }), api = createToolCompatibilityApi({ read }), controller = new AbortController()
-    expect(await api.getToolCompatibility(controller.signal)).toEqual(baseline()); expect(read).toHaveBeenCalledWith('/api/v1/settings/tools', controller.signal); expect(Object.keys(api)).toEqual(['getToolCompatibility'])
+    expect(await api.getToolCompatibility(controller.signal)).toEqual(baseline()); expect(read).toHaveBeenCalledWith('/api/v2/settings/tools', controller.signal); expect(Object.keys(api)).toEqual(['getToolCompatibility'])
   })
   it('拒绝未知字段、坏日期、未来载入或缺失目录且不回显', () => {
     const missing = { ...baseline() } as Record<string, unknown>; delete missing.tools

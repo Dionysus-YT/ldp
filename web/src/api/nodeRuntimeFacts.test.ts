@@ -66,7 +66,7 @@ describe('节点完整采集事实解析', () => {
       try { parseNodeRecentTasks(value) } catch (error) { caught = error }
       expect(caught).toMatchObject({ code: 'RESPONSE_INVALID', message: expect.stringContaining(reason) })
       expect((caught as Error).message).toContain('节点近期任务无法校验')
-      expect((caught as Error).message).toContain('核对网页与控制面版本')
+      expect((caught as Error).message).toContain('核对网页与服务端版本')
       expect(JSON.stringify(caught)).not.toContain('synthetic-private-value')
     }
   })

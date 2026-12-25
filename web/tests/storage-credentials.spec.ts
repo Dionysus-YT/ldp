@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -6,7 +7,7 @@ import { mockFacts } from './fixtures/facts'
 
 async function prepare(page: Page) {
   await mockFacts(page)
-  await page.route('**/api/v1/storage-credentials', route => route.request().method() === 'GET'
+  await page.route('**/api/v2/storage-credentials', route => route.request().method() === 'GET'
     ? route.fulfill({ json: { items: [{ id: 'synthetic-credential', displayName: '合成长名称存储凭据用于检查列表与抽屉的布局', provider: 'OSS', revision: 1, currentRevision: 1, updatedAt: '2026-10-01T00:00:00Z' }] } })
     : route.fulfill({ status: 503, json: { code: 'SYNTHETIC_UNAVAILABLE' } }))
 }
@@ -62,13 +63,13 @@ test('凭据抽屉原生 200% 缩放与键盘关闭清理', async ({ browserName
   const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] })
   try {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage()
-    await prepare(page); await page.goto('http://127.0.0.1:15174/settings/storage-credentials')
+    await prepare(page); await page.goto(platformTestOrigin() + '/settings/storage-credentials')
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const tab = (await api.tabs.query({})).find(item => item.url.includes('15174')); if (!tab) throw new Error('隔离测试页面不存在')
+      const tab = (await api.tabs.query({})).find(item => item.url?.startsWith(origin + '/')); if (!tab) throw new Error('隔离测试页面不存在')
       await api.tabs.setZoom(tab.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     const cdp = await context.newCDPSession(page)
     await checkEditor(page, async name => {

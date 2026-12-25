@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test } from '@playwright/test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -38,9 +39,9 @@ test('安全状态原生 200% 下可阅读并键盘刷新', async ({ browserName
   const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] })
   try {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(), model = await securityFixture(page)
-    await page.goto('http://127.0.0.1:15174/settings/security'); await expect(page.getByText('synthetic-key-v1', { exact: true })).toBeVisible()
+    await page.goto(platformTestOrigin() + '/settings/security'); await expect(page.getByText('synthetic-key-v1', { exact: true })).toBeVisible()
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url.includes('15174')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) })
+    await worker.evaluate(async (origin) => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url?.startsWith(origin + '/')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     const cdp = await context.newCDPSession(page)
     let capture = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); await writeFile(info.outputPath('security-native-200-top.png'), Buffer.from(capture.data, 'base64'))

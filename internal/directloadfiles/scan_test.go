@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ob-data-orch/internal/directload"
+	"ldp/internal/directload"
 )
 
 func Test旁路文件集合必须完整且属于唯一目标表(t *testing.T) {
@@ -32,7 +32,7 @@ func Test旁路文件集合必须完整且属于唯一目标表(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "other.csv"), []byte("2,synthetic\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Scan(context.Background(), c, []string{root}); err == nil {
+	if _, err := Scan(context.Background(), c, []string{root}); err == nil || err == ErrNoMatchingFiles {
 		t.Fatal("其他表文件被静默过滤")
 	}
 }
@@ -40,18 +40,18 @@ func Test旁路文件集合必须完整且属于唯一目标表(t *testing.T) {
 func Test旁路文件扫描拒绝越界零匹配与取消(t *testing.T) {
 	root := t.TempDir()
 	c := directload.Config{Table: "synthetic", Format: "CSV", FilePath: root}
-	if _, err := Scan(context.Background(), c, []string{root}); err == nil {
+	if _, err := Scan(context.Background(), c, []string{root}); err != ErrNoMatchingFiles {
 		t.Fatal("零匹配未阻断")
 	}
 	if err := os.WriteFile(filepath.Join(root, "synthetic.csv"), []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Scan(context.Background(), c, []string{t.TempDir()}); err == nil {
+	if _, err := Scan(context.Background(), c, []string{t.TempDir()}); err == nil || err == ErrNoMatchingFiles {
 		t.Fatal("越界未阻断")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Scan(ctx, c, []string{root}); err == nil {
+	if _, err := Scan(ctx, c, []string{root}); err == nil || err == ErrNoMatchingFiles {
 		t.Fatal("取消后仍扫描")
 	}
 	if _, err := Scan(nil, c, []string{root}); err == nil {

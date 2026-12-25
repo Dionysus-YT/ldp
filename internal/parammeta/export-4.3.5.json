@@ -1,0 +1,6411 @@
+{
+  "catalogs": {
+    "obdumper-4.3.5-slice-v10-ddl-text-formats": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        15,
+        16,
+        17,
+        86,
+        87,
+        88,
+        89,
+        32,
+        90,
+        34,
+        35,
+        36,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        45,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        131,
+        132,
+        133,
+        134,
+        135,
+        136,
+        137
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE",
+        "DATA_FILTER",
+        "PERFORMANCE",
+        "COMPRESSION"
+      ],
+      "reason": "Enable official DDL plus CUT and DDL plus SQL text formats without changing frozen metadata revisions.",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/02-design/export-module.md",
+        "docs/03-technical/export-general-contract.md",
+        "OceanBase OBDUMPER V4.3.5 command-line options"
+      ]
+    },
+    "obdumper-4.3.5-slice-v11-expert-parameters": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        15,
+        16,
+        17,
+        138,
+        87,
+        88,
+        89,
+        32,
+        90,
+        34,
+        35,
+        36,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        45,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        139,
+        121,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
+        148,
+        131,
+        132,
+        149,
+        150,
+        135,
+        136,
+        137,
+        151,
+        152,
+        153,
+        154
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE",
+        "DATA_FILTER",
+        "PERFORMANCE",
+        "COMPRESSION"
+      ],
+      "reason": "接入用户指定的专家参数；保留历史版本、租户及权限边界。仅 G2 实现与合成验证，不声明真实输出已验证。",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/02-design/export-module.md",
+        "docs/03-technical/export-general-contract.md",
+        "https://en.oceanbase.com/docs/common-oceanbase-dumper-loader-10000000003281173",
+        "https://en.oceanbase.com/docs/common-oceanbase-dumper-loader-10000000003281152"
+      ]
+    },
+    "obdumper-4.3.5-slice-v12-schema-boolean": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        15,
+        16,
+        17,
+        138,
+        87,
+        88,
+        89,
+        32,
+        90,
+        34,
+        35,
+        36,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        45,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        155,
+        118,
+        119,
+        139,
+        121,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
+        148,
+        131,
+        132,
+        149,
+        150,
+        135,
+        136,
+        137,
+        151,
+        152,
+        153,
+        154
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE",
+        "DATA_FILTER",
+        "PERFORMANCE",
+        "COMPRESSION"
+      ],
+      "reason": "固定 4.3.5 解析器只接受等号形式的 compact-schema 显式布尔值；MySQL 保留 Schema 使用 false 元数据重建路径。历史版本不原地修改。",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/03-technical/export-general-contract.md",
+        "docs/03-technical/evidence/export-retain-schema-2026-10-26.md"
+      ]
+    },
+    "obdumper-4.3.5-slice-v13-oracle-objects": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        15,
+        16,
+        17,
+        138,
+        87,
+        88,
+        89,
+        32,
+        90,
+        34,
+        35,
+        36,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        45,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        155,
+        118,
+        119,
+        139,
+        121,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
+        148,
+        131,
+        132,
+        149,
+        150,
+        135,
+        136,
+        137,
+        151,
+        152,
+        153,
+        154,
+        156,
+        157,
+        158,
+        159,
+        160
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE",
+        "DATA_FILTER",
+        "PERFORMANCE",
+        "COMPRESSION"
+      ],
+      "reason": "补齐 Oracle 程序包、触发器、私有同义词、公共同义词和类型的固定 DDL 参数；历史目录和冻结命令保持原样。",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/02-design/export-module.md",
+        "docs/03-technical/export-general-contract.md",
+        "docs/03-technical/evidence/export-oracle-objects-2026-11-02.md"
+      ]
+    },
+    "obdumper-4.3.5-slice-v5": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "export-odp-single-table-csv-v1",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE"
+      ],
+      "reason": "V5 adds the optional node-local OBDUMPER log path and an explicit user-controlled non-empty export-directory override. It keeps CSV quote mode unset so OBDUMPER retains its own default behavior.",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/03-technical/parameter-command-contract.md",
+        "docs/02-design/export-parameter-mapping.md",
+        "docs/02-design/export-field-rules.md"
+      ]
+    },
+    "obdumper-4.3.5-slice-v7": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        15,
+        16,
+        17,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE",
+        "DATA_FILTER",
+        "PERFORMANCE",
+        "COMPRESSION"
+      ],
+      "reason": "EX-I7 remaining parameters batch 2 (2026-08-13 controlled tests on the actual 4.3.5 binary, synthetic read-only schema): --date-value-format and --datetime-value-format produced observable MYSQL-mode CSV changes and are ENABLED only for MYSQL-compatible CSV/CUT data; --partition produced the expected partition row counts and --exclude-data-types removed the tested decimal column, so both are ENABLED. The remaining time/timestamp/TZ/LTZ/NLS formats were only accepted without an applicable source column or still require Oracle-mode validation, so they remain VALIDATION_GATED. --enable-hidden-pk remains VALIDATION_GATED until table-structure, version and permission prechecks exist. --add-extra-message remains VALIDATION_GATED because CSV acceptance did not exercise its DDL behavior or bind current sys-credential permission facts. --year-value-format is absent from both the official documentation and the 4.3.5 binary and is not introduced; --preserve-zero-datetime remains untested and gated. Override correction: -t is the short option of --tenant, not --table, so the v6 shortName override is revoked in v7.",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/03-technical/export-general-contract.md",
+        "docs/02-design/export-v1-support-matrix.md",
+        "docs/02-design/export-parameter-mapping.md",
+        "docs/02-design/export-field-rules.md",
+        "docs/03-technical/evidence/exi7-remaining-parameters-2026-08-13.md"
+      ]
+    },
+    "obdumper-4.3.5-slice-v9-combined-object-selection": {
+      "base": "obdumper-4.3.5-slice-v1",
+      "capability": "",
+      "definitions": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        15,
+        16,
+        17,
+        28,
+        82,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        83,
+        84,
+        85
+      ],
+      "order": [
+        "CONNECTION",
+        "DATABASE_CONNECTION",
+        "OBJECT_SCOPE",
+        "CONTENT_FORMAT",
+        "FORMAT_SERIALIZATION",
+        "OUTPUT_FILE",
+        "DATA_FILTER",
+        "PERFORMANCE",
+        "COMPRESSION"
+      ],
+      "reason": "Allow selected non-table definitions beside table data in the fixed DDL plus CSV capability.",
+      "tool": "OBDUMPER",
+      "version": "4.3.5-RELEASE",
+      "sources": [
+        "docs/02-design/export-module.md",
+        "docs/03-technical/export-general-contract.md",
+        "OceanBase OBDUMPER V4.3.5 command-line options"
+      ]
+    }
+  },
+  "pool": [
+    {
+      "definitionId": "obdumper.connection.host",
+      "productFieldId": "EX-F002",
+      "longName": "--host",
+      "shortName": "-h",
+      "category": "CONNECTION",
+      "order": 10,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "DATA_SOURCE",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "H"
+      ]
+    },
+    {
+      "definitionId": "obdumper.connection.port",
+      "productFieldId": "EX-F002",
+      "longName": "--port",
+      "shortName": "-P",
+      "category": "CONNECTION",
+      "order": 20,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "DATA_SOURCE",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "H"
+      ]
+    },
+    {
+      "definitionId": "obdumper.connection.user",
+      "productFieldId": "EX-F002",
+      "longName": "--user",
+      "shortName": "-u",
+      "category": "CONNECTION",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "DATA_SOURCE",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "H"
+      ]
+    },
+    {
+      "definitionId": "obdumper.connection.password",
+      "productFieldId": "EX-F002",
+      "longName": "--password",
+      "shortName": "-p",
+      "category": "CONNECTION",
+      "order": 40,
+      "valueType": "secret-slot",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "SECURITY",
+      "supportState": "ENABLED",
+      "sensitivity": "SECRET",
+      "riskLevel": "HIGH",
+      "confirmationRule": "SECRET_REFERENCE_ONLY",
+      "emissionTarget": "SECURITY_FILE",
+      "securityProperty": "oceanbase.jdbc.password",
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "PC-R12",
+        "CS-R12",
+        "TL-R08",
+        "SG-P02",
+        "H"
+      ]
+    },
+    {
+      "definitionId": "obdumper.database.name",
+      "productFieldId": "EX-F003",
+      "longName": "--database",
+      "category": "DATABASE_CONNECTION",
+      "order": 10,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.table",
+      "productFieldId": "EX-F011",
+      "longName": "--table",
+      "category": "OBJECT_SCOPE",
+      "order": 10,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.csv",
+      "productFieldId": "EX-F017",
+      "longName": "--csv",
+      "category": "CONTENT_FORMAT",
+      "order": 10,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.skip_header",
+      "productFieldId": "EX-F043",
+      "longName": "--skip-header",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 10,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.column_separator",
+      "productFieldId": "EX-F044",
+      "longName": "--column-separator",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.column_quote",
+      "productFieldId": "EX-F045",
+      "longName": "--column-quote",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.column_quote_mode",
+      "productFieldId": "EX-F046",
+      "longName": "--column-quote-mode",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 40,
+      "valueType": "enum",
+      "allowedValues": [
+        "all",
+        "all_not_null",
+        "minimal",
+        "non_numeric",
+        "none"
+      ],
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.escape_character",
+      "productFieldId": "EX-F047",
+      "longName": "--escape-character",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.line_separator",
+      "productFieldId": "EX-F049",
+      "longName": "--line-separator",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 60,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.null_string",
+      "productFieldId": "EX-F051",
+      "longName": "--null-string",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 70,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.file_encoding",
+      "productFieldId": "EX-F052",
+      "longName": "--file-encoding",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 80,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.file_path",
+      "productFieldId": "EX-F023",
+      "longName": "--file-path",
+      "category": "OUTPUT_FILE",
+      "order": 10,
+      "valueType": "path",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "SLICE_SUBMISSION"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "PC-R10"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.log_path",
+      "productFieldId": "EX-F027",
+      "longName": "--log-path",
+      "category": "OUTPUT_FILE",
+      "order": 20,
+      "valueType": "path",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "EX-F027"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.skip_check_dir",
+      "productFieldId": "EX-F034",
+      "longName": "--skip-check-dir",
+      "category": "OUTPUT_FILE",
+      "order": 30,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--file-path"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "EX-F034"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.table",
+      "productFieldId": "EX-F011",
+      "longName": "--table",
+      "category": "OBJECT_SCOPE",
+      "order": 10,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "H",
+        "H",
+        "2026-08-13 4.3.5 --help 核实：-t 是 --tenant 的短选项，--table 无短选项"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.csv",
+      "productFieldId": "EX-F017",
+      "longName": "--csv",
+      "category": "CONTENT_FORMAT",
+      "order": 10,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.skip_header",
+      "productFieldId": "EX-F043",
+      "longName": "--skip-header",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 10,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.column_separator",
+      "productFieldId": "EX-F044",
+      "longName": "--column-separator",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.column_quote",
+      "productFieldId": "EX-F045",
+      "longName": "--column-quote",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.column_quote_mode",
+      "productFieldId": "EX-F046",
+      "longName": "--column-quote-mode",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 40,
+      "valueType": "enum",
+      "allowedValues": [
+        "all",
+        "all_not_null",
+        "minimal",
+        "non_numeric",
+        "none"
+      ],
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CSV"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.escape_character",
+      "productFieldId": "EX-F047",
+      "longName": "--escape-character",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IN",
+        "value": "CSV,CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.line_separator",
+      "productFieldId": "EX-F049",
+      "longName": "--line-separator",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 60,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IN",
+        "value": "CSV,CUT,SQL"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.csv.null_string",
+      "productFieldId": "EX-F051",
+      "longName": "--null-string",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 70,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IN",
+        "value": "CSV,CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.file_encoding",
+      "productFieldId": "EX-F052",
+      "longName": "--file-encoding",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 80,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IN",
+        "value": "CSV,CUT,SQL,PARQUET,ORC,AVRO"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-P0-05_PENDING"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.all",
+      "productFieldId": "EX-F009",
+      "longName": "--all",
+      "category": "OBJECT_SCOPE",
+      "order": 5,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--table",
+        "--view"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.view",
+      "productFieldId": "EX-F010",
+      "longName": "--view",
+      "category": "OBJECT_SCOPE",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.ddl",
+      "productFieldId": "EX-F017",
+      "longName": "--ddl",
+      "category": "CONTENT_FORMAT",
+      "order": 5,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.cut",
+      "productFieldId": "EX-F017",
+      "longName": "--cut",
+      "category": "CONTENT_FORMAT",
+      "order": 20,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.pos",
+      "productFieldId": "EX-F017",
+      "longName": "--pos",
+      "category": "CONTENT_FORMAT",
+      "order": 25,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--csv",
+        "--cut",
+        "--sql",
+        "--ddl"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-pos-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-POS-01"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.sql",
+      "productFieldId": "EX-F017",
+      "longName": "--sql",
+      "category": "CONTENT_FORMAT",
+      "order": 30,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.parquet",
+      "productFieldId": "EX-F017",
+      "longName": "--par",
+      "category": "CONTENT_FORMAT",
+      "order": 40,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--csv",
+        "--cut",
+        "--pos",
+        "--sql",
+        "--ddl",
+        "--orc",
+        "--avro"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-parquet-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.orc",
+      "productFieldId": "EX-F017",
+      "longName": "--orc",
+      "category": "CONTENT_FORMAT",
+      "order": 50,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--csv",
+        "--cut",
+        "--pos",
+        "--sql",
+        "--ddl",
+        "--par",
+        "--avro"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-orc-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.avro",
+      "productFieldId": "EX-F017",
+      "longName": "--avro",
+      "category": "CONTENT_FORMAT",
+      "order": 60,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--csv",
+        "--cut",
+        "--pos",
+        "--sql",
+        "--ddl",
+        "--par",
+        "--orc"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_table",
+      "productFieldId": "EX-F013",
+      "longName": "--exclude-table",
+      "category": "DATA_FILTER",
+      "order": 10,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.with_trim",
+      "productFieldId": "EX-F053",
+      "longName": "--with-trim",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 100,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IN",
+        "value": "CSV,CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.column_splitter",
+      "productFieldId": "EX-F048",
+      "longName": "--column-splitter",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 85,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--cut"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-POS-01"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.trail_delimiter",
+      "productFieldId": "EX-F050",
+      "longName": "--trail-delimiter",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 90,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--cut"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.remove_newline",
+      "productFieldId": "EX-F054",
+      "longName": "--remove-newline",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 110,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--cut"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.compression.compress",
+      "productFieldId": "EX-F040",
+      "longName": "--compress",
+      "category": "COMPRESSION",
+      "order": 10,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.compression.compression_algo",
+      "productFieldId": "EX-F041",
+      "longName": "--compression-algo",
+      "category": "COMPRESSION",
+      "order": 20,
+      "valueType": "enum",
+      "allowedValues": [
+        "zstd",
+        "zlib",
+        "gzip",
+        "snappy"
+      ],
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--compress"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.no_nested_dir",
+      "productFieldId": "EX-F028",
+      "longName": "--no-nested-dir",
+      "category": "OUTPUT_FILE",
+      "order": 40,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.ctl_path",
+      "productFieldId": "EX-F029",
+      "longName": "--ctl-path",
+      "category": "OUTPUT_FILE",
+      "order": 45,
+      "valueType": "path",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "POS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--pos"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-pos-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-POS-01"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.tmp_path",
+      "productFieldId": "EX-F030",
+      "longName": "--tmp-path",
+      "category": "OUTPUT_FILE",
+      "order": 55,
+      "valueType": "path",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-EX-I6-01"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.max_file_size",
+      "productFieldId": "EX-F032",
+      "longName": "--max-file-size",
+      "category": "OUTPUT_FILE",
+      "order": 50,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.retain_empty_files",
+      "productFieldId": "EX-F033",
+      "longName": "--retain-empty-files",
+      "category": "OUTPUT_FILE",
+      "order": 60,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.query_sql",
+      "productFieldId": "EX-F070",
+      "longName": "--query-sql",
+      "category": "DATA_FILTER",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--flashback-scn",
+        "--flashback-timestamp"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.include_column_names",
+      "productFieldId": "EX-F073",
+      "longName": "--include-column-names",
+      "category": "DATA_FILTER",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--exclude-column-names"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_column_names",
+      "productFieldId": "EX-F074",
+      "longName": "--exclude-column-names",
+      "category": "DATA_FILTER",
+      "order": 40,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--include-column-names"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_virtual_columns",
+      "productFieldId": "EX-F076",
+      "longName": "--exclude-virtual-columns",
+      "category": "DATA_FILTER",
+      "order": 50,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.flashback_scn",
+      "productFieldId": "EX-F078",
+      "longName": "--flashback-scn",
+      "category": "DATA_FILTER",
+      "order": 60,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.flashback_timestamp",
+      "productFieldId": "EX-F079",
+      "longName": "--flashback-timestamp",
+      "category": "DATA_FILTER",
+      "order": 70,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.thread",
+      "productFieldId": "EX-F035",
+      "longName": "--thread",
+      "category": "PERFORMANCE",
+      "order": 10,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.page_size",
+      "productFieldId": "EX-F036",
+      "longName": "--page-size",
+      "category": "PERFORMANCE",
+      "order": 20,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.parallel_macro",
+      "productFieldId": "EX-F037",
+      "longName": "--parallel-macro",
+      "category": "PERFORMANCE",
+      "order": 30,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.fetch_size",
+      "productFieldId": "EX-F038",
+      "longName": "--fetch-size",
+      "category": "PERFORMANCE",
+      "order": 40,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.mem",
+      "productFieldId": "EX-F039",
+      "longName": "--mem",
+      "category": "PERFORMANCE",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.drop_object",
+      "productFieldId": "EX-F065",
+      "longName": "--drop-object",
+      "category": "CONTENT_FORMAT",
+      "order": 70,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.retain_schema",
+      "productFieldId": "EX-F067",
+      "longName": "--retain-schema",
+      "category": "CONTENT_FORMAT",
+      "order": 71,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.block_size",
+      "productFieldId": "EX-F031",
+      "longName": "--block-size",
+      "category": "PERFORMANCE",
+      "order": 55,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-07 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.compression.compression_level",
+      "productFieldId": "EX-F042",
+      "longName": "--compression-level",
+      "category": "COMPRESSION",
+      "order": 30,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--compress",
+        "--compression-algo"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.compact_schema",
+      "productFieldId": "EX-F068",
+      "longName": "--compact-schema",
+      "category": "CONTENT_FORMAT",
+      "order": 72,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "2026-08-11 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.where",
+      "productFieldId": "EX-F071",
+      "longName": "--where",
+      "category": "DATA_FILTER",
+      "order": 25,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.snapshot",
+      "productFieldId": "EX-F080",
+      "longName": "--snapshot",
+      "category": "DATA_FILTER",
+      "order": 26,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.weak_read",
+      "productFieldId": "EX-F081",
+      "longName": "--weak-read",
+      "category": "DATA_FILTER",
+      "order": 27,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.retry",
+      "productFieldId": "EX-F088",
+      "longName": "--retry",
+      "category": "DATA_FILTER",
+      "order": 28,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.date_value_format",
+      "productFieldId": "EX-F055",
+      "longName": "--date-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 115,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.time_value_format",
+      "productFieldId": "EX-F056",
+      "longName": "--time-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 116,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.datetime_value_format",
+      "productFieldId": "EX-F057",
+      "longName": "--datetime-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 117,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_value_format",
+      "productFieldId": "EX-F058",
+      "longName": "--timestamp-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 118,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_tz_value_format",
+      "productFieldId": "EX-F059",
+      "longName": "--timestamp-tz-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 119,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_ltz_value_format",
+      "productFieldId": "EX-F060",
+      "longName": "--timestamp-ltz-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 120,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_date_format",
+      "productFieldId": "EX-F062",
+      "longName": "--nls-date-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 121,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_timestamp_format",
+      "productFieldId": "EX-F063",
+      "longName": "--nls-timestamp-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 122,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_timestamp_tz_format",
+      "productFieldId": "EX-F064",
+      "longName": "--nls-timestamp-tz-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 123,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.partition",
+      "productFieldId": "EX-F072",
+      "longName": "--partition",
+      "category": "DATA_FILTER",
+      "order": 29,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_data_types",
+      "productFieldId": "EX-F075",
+      "longName": "--exclude-data-types",
+      "category": "DATA_FILTER",
+      "order": 31,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.enable_hidden_pk",
+      "productFieldId": "EX-F077",
+      "longName": "--enable-hidden-pk",
+      "category": "DATA_FILTER",
+      "order": 32,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.add_extra_message",
+      "productFieldId": "EX-F066",
+      "longName": "--add-extra-message",
+      "category": "CONTENT_FORMAT",
+      "order": 75,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.view",
+      "productFieldId": "EX-F010",
+      "longName": "--view",
+      "category": "OBJECT_SCOPE",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "EX-I8 combined object selection"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.function",
+      "productFieldId": "EX-F010",
+      "longName": "--function",
+      "category": "OBJECT_SCOPE",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 object type baseline",
+        "EX-I8 combined object selection"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.procedure",
+      "productFieldId": "EX-F010",
+      "longName": "--procedure",
+      "category": "OBJECT_SCOPE",
+      "order": 40,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 object type baseline",
+        "EX-I8 combined object selection"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.sequence",
+      "productFieldId": "EX-F010",
+      "longName": "--sequence",
+      "category": "OBJECT_SCOPE",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 object type baseline",
+        "EX-I8 combined object selection"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.all",
+      "productFieldId": "EX-F009",
+      "longName": "--all",
+      "category": "OBJECT_SCOPE",
+      "order": 5,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--table",
+        "--view"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.view",
+      "productFieldId": "EX-F010",
+      "longName": "--view",
+      "category": "OBJECT_SCOPE",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "EX-I8 combined object selection",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.ddl",
+      "productFieldId": "EX-F017",
+      "longName": "--ddl",
+      "category": "CONTENT_FORMAT",
+      "order": 5,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.cut",
+      "productFieldId": "EX-F017",
+      "longName": "--cut",
+      "category": "CONTENT_FORMAT",
+      "order": 20,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.sql",
+      "productFieldId": "EX-F017",
+      "longName": "--sql",
+      "category": "CONTENT_FORMAT",
+      "order": 30,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "FORMAT",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-sql-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_table",
+      "productFieldId": "EX-F013",
+      "longName": "--exclude-table",
+      "category": "DATA_FILTER",
+      "order": 10,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.with_trim",
+      "productFieldId": "EX-F053",
+      "longName": "--with-trim",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 100,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IN",
+        "value": "CSV,CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--csv"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.column_splitter",
+      "productFieldId": "EX-F048",
+      "longName": "--column-splitter",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 85,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--cut"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-POS-01",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.trail_delimiter",
+      "productFieldId": "EX-F050",
+      "longName": "--trail-delimiter",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 90,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--cut"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.text.remove_newline",
+      "productFieldId": "EX-F054",
+      "longName": "--remove-newline",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 110,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "FORMAT_IS",
+        "value": "CUT"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--cut"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.compression.compress",
+      "productFieldId": "EX-F040",
+      "longName": "--compress",
+      "category": "COMPRESSION",
+      "order": 10,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.compression.compression_algo",
+      "productFieldId": "EX-F041",
+      "longName": "--compression-algo",
+      "category": "COMPRESSION",
+      "order": 20,
+      "valueType": "enum",
+      "allowedValues": [
+        "zstd",
+        "zlib",
+        "gzip",
+        "snappy"
+      ],
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--compress"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.no_nested_dir",
+      "productFieldId": "EX-F028",
+      "longName": "--no-nested-dir",
+      "category": "OUTPUT_FILE",
+      "order": 40,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.tmp_path",
+      "productFieldId": "EX-F030",
+      "longName": "--tmp-path",
+      "category": "OUTPUT_FILE",
+      "order": 55,
+      "valueType": "path",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R05",
+        "VS-EX-I6-01",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.max_file_size",
+      "productFieldId": "EX-F032",
+      "longName": "--max-file-size",
+      "category": "OUTPUT_FILE",
+      "order": 50,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.output.retain_empty_files",
+      "productFieldId": "EX-F033",
+      "longName": "--retain-empty-files",
+      "category": "OUTPUT_FILE",
+      "order": 60,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.query_sql",
+      "productFieldId": "EX-F070",
+      "longName": "--query-sql",
+      "category": "DATA_FILTER",
+      "order": 20,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--flashback-scn",
+        "--flashback-timestamp"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.include_column_names",
+      "productFieldId": "EX-F073",
+      "longName": "--include-column-names",
+      "category": "DATA_FILTER",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--exclude-column-names"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_column_names",
+      "productFieldId": "EX-F074",
+      "longName": "--exclude-column-names",
+      "category": "DATA_FILTER",
+      "order": 40,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--include-column-names"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_virtual_columns",
+      "productFieldId": "EX-F076",
+      "longName": "--exclude-virtual-columns",
+      "category": "DATA_FILTER",
+      "order": 50,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.flashback_scn",
+      "productFieldId": "EX-F078",
+      "longName": "--flashback-scn",
+      "category": "DATA_FILTER",
+      "order": 60,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.flashback_timestamp",
+      "productFieldId": "EX-F079",
+      "longName": "--flashback-timestamp",
+      "category": "DATA_FILTER",
+      "order": 70,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.thread",
+      "productFieldId": "EX-F035",
+      "longName": "--thread",
+      "category": "PERFORMANCE",
+      "order": 10,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.page_size",
+      "productFieldId": "EX-F036",
+      "longName": "--page-size",
+      "category": "PERFORMANCE",
+      "order": 20,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.parallel_macro",
+      "productFieldId": "EX-F037",
+      "longName": "--parallel-macro",
+      "category": "PERFORMANCE",
+      "order": 30,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.fetch_size",
+      "productFieldId": "EX-F038",
+      "longName": "--fetch-size",
+      "category": "PERFORMANCE",
+      "order": 40,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.mem",
+      "productFieldId": "EX-F039",
+      "longName": "--mem",
+      "category": "PERFORMANCE",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.drop_object",
+      "productFieldId": "EX-F065",
+      "longName": "--drop-object",
+      "category": "CONTENT_FORMAT",
+      "order": 70,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.retain_schema",
+      "productFieldId": "EX-F067",
+      "longName": "--retain-schema",
+      "category": "CONTENT_FORMAT",
+      "order": 71,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.performance.block_size",
+      "productFieldId": "EX-F031",
+      "longName": "--block-size",
+      "category": "PERFORMANCE",
+      "order": 55,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-07 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.compression.compression_level",
+      "productFieldId": "EX-F042",
+      "longName": "--compression-level",
+      "category": "COMPRESSION",
+      "order": 30,
+      "valueType": "integer",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--compress",
+        "--compression-algo"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.compact_schema",
+      "productFieldId": "EX-F068",
+      "longName": "--compact-schema",
+      "category": "CONTENT_FORMAT",
+      "order": 72,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.where",
+      "productFieldId": "EX-F071",
+      "longName": "--where",
+      "category": "DATA_FILTER",
+      "order": 25,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.snapshot",
+      "productFieldId": "EX-F080",
+      "longName": "--snapshot",
+      "category": "DATA_FILTER",
+      "order": 26,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.weak_read",
+      "productFieldId": "EX-F081",
+      "longName": "--weak-read",
+      "category": "DATA_FILTER",
+      "order": 27,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.retry",
+      "productFieldId": "EX-F088",
+      "longName": "--retry",
+      "category": "DATA_FILTER",
+      "order": 28,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.date_value_format",
+      "productFieldId": "EX-F055",
+      "longName": "--date-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 115,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.time_value_format",
+      "productFieldId": "EX-F056",
+      "longName": "--time-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 116,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.datetime_value_format",
+      "productFieldId": "EX-F057",
+      "longName": "--datetime-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 117,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_value_format",
+      "productFieldId": "EX-F058",
+      "longName": "--timestamp-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 118,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_tz_value_format",
+      "productFieldId": "EX-F059",
+      "longName": "--timestamp-tz-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 119,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_ltz_value_format",
+      "productFieldId": "EX-F060",
+      "longName": "--timestamp-ltz-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 120,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_date_format",
+      "productFieldId": "EX-F062",
+      "longName": "--nls-date-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 121,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_timestamp_format",
+      "productFieldId": "EX-F063",
+      "longName": "--nls-timestamp-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 122,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_timestamp_tz_format",
+      "productFieldId": "EX-F064",
+      "longName": "--nls-timestamp-tz-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 123,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.partition",
+      "productFieldId": "EX-F072",
+      "longName": "--partition",
+      "category": "DATA_FILTER",
+      "order": 29,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--query-sql"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.exclude_data_types",
+      "productFieldId": "EX-F075",
+      "longName": "--exclude-data-types",
+      "category": "DATA_FILTER",
+      "order": 31,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.enable_hidden_pk",
+      "productFieldId": "EX-F077",
+      "longName": "--enable-hidden-pk",
+      "category": "DATA_FILTER",
+      "order": 32,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.add_extra_message",
+      "productFieldId": "EX-F066",
+      "longName": "--add-extra-message",
+      "category": "CONTENT_FORMAT",
+      "order": 75,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "VALIDATION_GATED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.function",
+      "productFieldId": "EX-F010",
+      "longName": "--function",
+      "category": "OBJECT_SCOPE",
+      "order": 30,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 object type baseline",
+        "EX-I8 combined object selection",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.procedure",
+      "productFieldId": "EX-F010",
+      "longName": "--procedure",
+      "category": "OBJECT_SCOPE",
+      "order": 40,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 object type baseline",
+        "EX-I8 combined object selection",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.sequence",
+      "productFieldId": "EX-F010",
+      "longName": "--sequence",
+      "category": "OBJECT_SCOPE",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 object type baseline",
+        "EX-I8 combined object selection",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.all",
+      "productFieldId": "EX-F009",
+      "longName": "--all",
+      "category": "OBJECT_SCOPE",
+      "order": 5,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--table",
+        "--view"
+      ],
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "v11 专家参数须支持已开放的整库 CSV/CUT/SQL 范围；真实输出仍待 EX-V1"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.weak_read",
+      "productFieldId": "EX-F081",
+      "longName": "--weak-read",
+      "category": "DATA_FILTER",
+      "order": 27,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-ddl-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.date_value_format",
+      "productFieldId": "EX-F055",
+      "longName": "--date-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 115,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.time_value_format",
+      "productFieldId": "EX-F056",
+      "longName": "--time-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 116,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.datetime_value_format",
+      "productFieldId": "EX-F057",
+      "longName": "--datetime-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 117,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_value_format",
+      "productFieldId": "EX-F058",
+      "longName": "--timestamp-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 118,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_tz_value_format",
+      "productFieldId": "EX-F059",
+      "longName": "--timestamp-tz-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 119,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.timestamp_ltz_value_format",
+      "productFieldId": "EX-F060",
+      "longName": "--timestamp-ltz-value-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 120,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_date_format",
+      "productFieldId": "EX-F062",
+      "longName": "--nls-date-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 121,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-ddl-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_timestamp_format",
+      "productFieldId": "EX-F063",
+      "longName": "--nls-timestamp-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 122,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-ddl-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.nls_timestamp_tz_format",
+      "productFieldId": "EX-F064",
+      "longName": "--nls-timestamp-tz-format",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 123,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-ddl-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.filter.enable_hidden_pk",
+      "productFieldId": "EX-F077",
+      "longName": "--enable-hidden-pk",
+      "category": "DATA_FILTER",
+      "order": 32,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-sql-v1",
+        "export-odp-ddl-sql-v1",
+        "export-odp-pos-v1",
+        "export-odp-parquet-v1",
+        "export-odp-orc-v1",
+        "export-odp-avro-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.add_extra_message",
+      "productFieldId": "EX-F066",
+      "longName": "--add-extra-message",
+      "category": "CONTENT_FORMAT",
+      "order": 75,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": [
+        "--sys-user",
+        "--sys-password"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "HIGH",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "PC-R04",
+        "2026-08-13 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.sequence_policy",
+      "productFieldId": "EX-F069",
+      "longName": "--sequence-policy",
+      "category": "CONTENT_FORMAT",
+      "order": 85,
+      "valueType": "enum",
+      "allowedValues": [
+        "preserve",
+        "restart"
+      ],
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.format.preserve_zero_datetime",
+      "productFieldId": "EX-F061",
+      "longName": "--preserve-zero-datetime",
+      "category": "FORMAT_SERIALIZATION",
+      "order": 124,
+      "valueType": "flag",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-full-csv-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-cut-v1",
+        "export-odp-ddl-cut-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.connection.sys_user",
+      "productFieldId": "EX-F006",
+      "longName": "--sys-user",
+      "category": "CONNECTION",
+      "order": 50,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "SECURITY",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.connection.sys_password",
+      "productFieldId": "EX-F006",
+      "longName": "--sys-password",
+      "category": "CONNECTION",
+      "order": 60,
+      "valueType": "secret-slot",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "SECURITY",
+      "supportState": "ENABLED",
+      "sensitivity": "SECRET",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "SECRET_REFERENCE_ONLY",
+      "emissionTarget": "SECURITY_FILE",
+      "securityProperty": "oceanbase.jdbc.sys.password",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER V4.3.5 官方参数与安全配置文档（2026-10-13 复核）",
+        "G2 参数、租户、秘密槽位及固定预检查契约；真实输出仍待授权验证"
+      ]
+    },
+    {
+      "definitionId": "obdumper.ddl.compact_schema",
+      "productFieldId": "EX-F068",
+      "longName": "--compact-schema",
+      "category": "CONTENT_FORMAT",
+      "order": 72,
+      "valueType": "flag",
+      "explicitBoolean": true,
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": null,
+      "dependsOn": null,
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "NORMAL",
+      "riskLevel": "MEDIUM",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "S1",
+        "2026-08-11 受控实测",
+        "OBDUMPER 4.3.5 --ddl with --cut or --sql format",
+        "4.3.5 固定解析器：compact-schema=false 单令牌保留 false，空格形式拒绝"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.package",
+      "productFieldId": "EX-F010",
+      "longName": "--package",
+      "category": "OBJECT_SCOPE",
+      "order": 60,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": [
+        "--ddl"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 ObjectTypes 固定参数注解；Oracle DDL 对象"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.trigger",
+      "productFieldId": "EX-F010",
+      "longName": "--trigger",
+      "category": "OBJECT_SCOPE",
+      "order": 70,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": [
+        "--ddl"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 ObjectTypes 固定参数注解；Oracle DDL 对象"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.synonym",
+      "productFieldId": "EX-F010",
+      "longName": "--synonym",
+      "category": "OBJECT_SCOPE",
+      "order": 80,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": [
+        "--ddl"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 ObjectTypes 固定参数注解；Oracle DDL 对象"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.public_synonym",
+      "productFieldId": "EX-F010",
+      "longName": "--public-synonym",
+      "category": "OBJECT_SCOPE",
+      "order": 90,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": [
+        "--ddl"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 ObjectTypes.publicSynonyms 注解为 --public-synonym；固定视图按 TABLE_OWNER 限定当前 Schema"
+      ]
+    },
+    {
+      "definitionId": "obdumper.object.type",
+      "productFieldId": "EX-F010",
+      "longName": "--type",
+      "category": "OBJECT_SCOPE",
+      "order": 100,
+      "valueType": "string",
+      "cardinality": "SINGLE",
+      "activation": {
+        "kind": "ALWAYS"
+      },
+      "requiredWhen": {
+        "kind": "NEVER"
+      },
+      "conflictsWith": [
+        "--all"
+      ],
+      "dependsOn": [
+        "--ddl"
+      ],
+      "sourcePolicy": "USER",
+      "supportState": "ENABLED",
+      "sensitivity": "IDENTIFIER",
+      "riskLevel": "LOW",
+      "confirmationRule": "NONE",
+      "emissionTarget": "ARGV",
+      "capabilityVersions": [
+        "export-odp-ddl-v1",
+        "export-odp-ddl-csv-v1",
+        "export-odp-ddl-cut-v1",
+        "export-odp-ddl-sql-v1"
+      ],
+      "officialEvidence": [
+        "OBDUMPER 4.3.5 ObjectTypes 固定参数注解；Oracle DDL 对象"
+      ]
+    }
+  ]
+}

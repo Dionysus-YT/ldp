@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { copyPlainText } from '@/platform/httpBrowser'
 import { computed, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
@@ -17,7 +18,7 @@ import '@/workbench/log-query/logQuery.css'
 
 dayjs.extend(utc)
 const ARangePicker = DatePicker.RangePicker, route = useRoute()
-const state = useLogQuery(browserApi(), { copy: text => navigator.clipboard.writeText(text), save: file => {
+const state = useLogQuery(browserApi(), { copy: text => copyPlainText(text), save: file => {
   const url = URL.createObjectURL(file), link = document.createElement('a'); link.href = url; link.download = 'task-logs.log'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 0)
 } }), model = reactive(state)
 const { MessageContext } = useOperationMessage(state.notice)
@@ -35,7 +36,7 @@ const emptyMessage = computed(() => !model.page ? '选择时间与条件后查�
   <ConfigProvider :theme="managementTheme">
     <MessageContext />
     <div class="orch-ui log-query-workspace">
-      <section class="orch-management" aria-label="任务日志查询">
+      <section aria-label="任务日志查询">
         <AForm name="log-query" :model="model.filters" layout="vertical" class="log-query-filters" @finish="state.run()">
           <AFormItem label="接收时间范围（UTC）" :validate-status="model.timeError ? 'error' : undefined" :help="model.timeError" class="log-query-range">
             <ARangePicker class="log-query-picker" :value="range" :show-time="true" format="YYYY-MM-DD HH:mm:ss" :allow-clear="true" :placeholder="['开始时间', '结束时间']" @change="updateRange" />

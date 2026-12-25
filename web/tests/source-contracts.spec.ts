@@ -3,7 +3,7 @@ import { DATA_SOURCE_UI_FIXTURES } from '../src/workbench/sources/dataSourceUiFi
 
 for (const viewport of [{ width:1920,height:1080 }, { width:1440,height:1024 }, { width:1280,height:720 }]) test(`直连数据源连接字段与默认端口 ${viewport.width}`, async ({page},info) => {
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message))
-  await page.route('**/api/v1/**',route=>route.abort())
+  await page.route('**/api/v2/**',route=>route.abort())
   await page.setViewportSize(viewport)
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('button',{name:'新建数据源',exact:true}).click()
@@ -30,7 +30,7 @@ for (const viewport of [{ width:1920,height:1080 }, { width:1440,height:1024 }, 
 })
 
 test('新建环境从默认提示中显式选择，预生产存量仍可编辑', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('button', { name: '新建数据源', exact: true }).click()
   await page.getByRole('menuitem', { name: 'OceanBase MySQL', exact: true }).click()
@@ -55,7 +55,7 @@ test('新建环境从默认提示中显式选择，预生产存量仍可编辑',
 })
 
 test('状态切换只更新行内状态，环境标签保留浅色底', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   const availability = page.getByRole('switch', { name: 'Production finance reporting 的可用状态' })
   await availability.click()
@@ -76,7 +76,7 @@ test('状态切换只更新行内状态，环境标签保留浅色底', async ({
 
 test('编辑数据源抽屉在低视口可滚动且名称字段独立成行', async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 720 })
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('button', { name: 'Production finance reporting', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: '编辑数据源', exact: true })
@@ -118,7 +118,7 @@ test('高级设置键盘展开、收起后的错误定位与空态恢复', async
   const errors: string[] = []
   let stage = '筛选空态'
   page.on('pageerror', error => errors.push(`${stage}: ${error.message}`))
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('textbox', { name: '搜索数据源' }).fill('no-synthetic-match')
   await expect(page.getByText('未找到匹配的数据源', { exact: true })).toBeVisible()
@@ -153,7 +153,7 @@ test('高级设置键盘展开、收起后的错误定位与空态恢复', async
 test('服务端分页、筛选和迟到响应不会被 Table 状态重解释', async ({ page }) => {
   const urls: URL[] = []
   let releaseSlow: (() => void) | undefined
-  await page.route('**/api/v1/data-sources?*', async route => {
+  await page.route('**/api/v2/data-sources?*', async route => {
     const url = new URL(route.request().url()); urls.push(url)
     const keyword = url.searchParams.get('keyword')
     if (keyword === 'slow') await new Promise<void>(resolve => { releaseSlow = resolve })
@@ -178,7 +178,7 @@ test('删除安全确认与服务端并发资格复验，取消不发请求', as
   let deletes = 0
   let revision = ''
   const item = { ...DATA_SOURCE_UI_FIXTURES[0], displayName: '合成可删除数据源', lifecycleEligibility: { enable: { allowed: false }, disable: { allowed: true }, delete: { allowed: true }, archive: { allowed: false } } }
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     if (route.request().method() === 'DELETE') {
       deletes++; revision = route.request().headers()['if-match'] ?? ''
       return route.fulfill({ status: 409, json: { code: 'UNFINISHED_TASKS_EXIST' } })
@@ -205,7 +205,7 @@ test('删除安全确认与服务端并发资格复验，取消不发请求', as
 })
 
 test('数据源命名保存清理秘密，测试异步事实与可用状态独立', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('button', { name: '新建数据源', exact: true }).click()
   await page.getByRole('menuitem', { name: 'OceanBase MySQL', exact: true }).click()
@@ -240,7 +240,7 @@ test('数据源命名保存清理秘密，测试异步事实与可用状态独�
 })
 
 test('冻结控件几何、长文本与删除禁用原因可访问', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await expect(page.getByRole('table')).toBeVisible()
   expect((await page.getByRole('button', { name: '新建数据源', exact: true }).boundingBox())!.height).toBe(36)
@@ -255,7 +255,7 @@ test('冻结控件几何、长文本与删除禁用原因可访问', async ({ pa
 test('长名称和端点保留完整可访问事实，横滚限定于工作面', async ({ page }) => {
   const longName = '合成长名称'.repeat(24)
   const host = `${'synthetic-'.repeat(20)}.example.invalid`
-  await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [{ ...DATA_SOURCE_UI_FIXTURES[0], displayName: longName, host }], total: 1, nextCursor: '' } }))
+  await page.route('**/api/v2/**', route => route.fulfill({ json: { items: [{ ...DATA_SOURCE_UI_FIXTURES[0], displayName: longName, host }], total: 1, nextCursor: '' } }))
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto('/data-sources')
   await expect(page.getByRole('button', { name: longName, exact: true })).toHaveAttribute('title', longName)
@@ -264,7 +264,7 @@ test('长名称和端点保留完整可访问事实，横滚限定于工作面',
 })
 
 test('行菜单可由键盘打开、导航并通过 ESC 返回触发器', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   const trigger = page.getByRole('button', { name: 'Production finance reporting 的操作' })
   await trigger.focus()
@@ -278,7 +278,7 @@ test('行菜单可由键盘打开、导航并通过 ESC 返回触发器', async 
 
 test('行菜单再次打开仍可导航到可用删除动作', async ({ page }) => {
   const item = { ...DATA_SOURCE_UI_FIXTURES[0], displayName: '合成菜单数据源', lifecycleEligibility: { enable: { allowed: false }, disable: { allowed: true }, delete: { allowed: true }, archive: { allowed: false } } }
-  await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [item], total: 1, nextCursor: '' } }))
+  await page.route('**/api/v2/**', route => route.fulfill({ json: { items: [item], total: 1, nextCursor: '' } }))
   await page.goto('/data-sources')
   const trigger = page.getByRole('button', { name: '合成菜单数据源 的操作' })
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -301,7 +301,7 @@ test('行菜单再次打开仍可导航到可用删除动作', async ({ page }) 
 test('加载、空结果与错误重试保持独立状态', async ({ page }) => {
   let release: (() => void) | undefined
   let attempts = 0
-  await page.route('**/api/v1/data-sources?*', async route => {
+  await page.route('**/api/v2/data-sources?*', async route => {
     attempts++
     if (attempts === 1) {
       await new Promise<void>(resolve => { release = resolve })

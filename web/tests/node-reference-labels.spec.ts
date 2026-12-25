@@ -38,9 +38,9 @@ for (const surface of ['sources', 'export', 'templates']) {
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
     let nodes: ExecutionNodeCandidate[] = [{ id: 'synthetic-old-node', displayName: '合成旧节点', platform: 'WINDOWS_AMD64' }]
     await mockFacts(page)
-    await page.route('**/api/v1/execution-nodes?eligibleFor=*', route => route.fulfill({ json: { items: nodes } }))
-    await page.route(`**/api/v1/data-sources/${source.id}`, route => route.fulfill({ json: { item: source } }))
-    await page.route('**/api/v1/config-templates', route => route.fulfill({ json: { items: [{
+    await page.route('**/api/v2/execution-nodes?eligibleFor=*', route => route.fulfill({ json: { items: nodes } }))
+    await page.route(`**/api/v2/data-sources/${source.id}`, route => route.fulfill({ json: { item: source } }))
+    await page.route('**/api/v2/config-templates', route => route.fulfill({ json: { items: [{
       id: 'synthetic-template', taskType: 'OBDUMPER_EXPORT', displayName: '合成模板', revision: 1, capabilityVersion: 'synthetic-capability',
       configFingerprint: 'synthetic-fingerprint', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
     }] } }))

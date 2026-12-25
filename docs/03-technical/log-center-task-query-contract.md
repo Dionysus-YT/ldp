@@ -11,7 +11,7 @@
 
 ## 有界查询和固定水位
 
-`GET /api/v1/logs/tasks`：`from`、`to` 必填；可用 `taskId` 精确过滤、`source` 已接入通道、`keyword` UTF-8 最多 256 字节的普通文本包含和 `limit`。默认 200、最多 500 条；跨任务最多 24 小时，单任务不受该跨度限制。未知/重复条件、正文或无效输入拒绝。
+`GET /api/v2/logs/tasks`：`from`、`to` 必填；可用 `taskId` 精确过滤、`source` 已接入通道、`keyword` UTF-8 最多 256 字节的普通文本包含和 `limit`。默认 200、最多 500 条；跨任务最多 24 小时，单任务不受该跨度限制。未知/重复条件、正文或无效输入拒绝。
 
 默认按接收时间倒序，同时间按真实物理通道、内部 stream、批次来源序号及批次 ID 稳定排序，批次内序号倒序。UTC RFC3339Nano 补齐至纳秒比较，不使用毫秒日期函数降低精度。关键字只扫描当前授权并重新验证摘要、二次脱敏后的正文；不复制全文到 SQLite，不提供 FTS、正则或查询语言。
 
@@ -23,14 +23,14 @@
 
 ## 同源窗口与输出
 
-`GET /api/v1/logs/task-context?token=…`：同一个内部 stream（含执行与 epoch）前后各最多 50 个来源序号，按来源序号正序；忽略原时间和关键字，但固定原水位，不混入其他来源。正文与查询共用摘要验证、二次脱敏、读/封存/清理锁；在锁内刷新同批次元数据，避免封存后误读过期 `.open` 文件。窗口受 10 秒和扫描预算约束，无法可靠读取时拒绝，不伪造连续。
+`GET /api/v2/logs/task-context?token=…`：同一个内部 stream（含执行与 epoch）前后各最多 50 个来源序号，按来源序号正序；忽略原时间和关键字，但固定原水位，不混入其他来源。正文与查询共用摘要验证、二次脱敏、读/封存/清理锁；在锁内刷新同批次元数据，避免封存后误读过期 `.open` 文件。窗口受 10 秒和扫描预算约束，无法可靠读取时拒绝，不伪造连续。
 
-`POST /api/v1/logs/task-context:copy`：只接收记录 token，CSRF 必需。批量上下文复制先记录不含正文的审计，再向浏览器返回文本。单条已显示脱敏消息可本地复制；浏览器卸载、关闭或切换会话后禁止迟到剪贴板写入与提示。
+`POST /api/v2/logs/task-context:copy`：只接收记录 token，CSRF 必需。批量上下文复制先记录不含正文的审计，再向浏览器返回文本。单条已显示脱敏消息可本地复制；浏览器卸载、关闭或切换会话后禁止迟到剪贴板写入与提示。
 
-`POST /api/v1/logs/tasks:download`：必须提供 `token` 和 `fullTask`、有效浏览器 CSRF。`false` 下载整个快照内所有匹配记录；`true` 只允许精确单任务，忽略时间、通道和关键字，下载水位内全部保留日志，包括接收时间等于快照时间的记录。最多扫描/输出 100000 条或 100 MiB；达到任一限制且尚有内容时整体拒绝，不返回截断文件，不建异步导出中心。
+`POST /api/v2/logs/tasks:download`：必须提供 `token` 和 `fullTask`、有效浏览器 CSRF。`false` 下载整个快照内所有匹配记录；`true` 只允许精确单任务，忽略时间、通道和关键字，下载水位内全部保留日志，包括接收时间等于快照时间的记录。最多扫描/输出 100000 条或 100 MiB；达到任一限制且尚有内容时整体拒绝，不返回截断文件，不建异步导出中心。
 
 UTF-8 `.log` 由服务端生成，包含 UTC 生成/快照时间、模式、时间/任务/来源、关键字 SHA256（不复制关键字原文）、实际来源集合、条数、历史清理/缺口和脱敏声明，多行消息缩进。成功或失败记审计，正文、原文关键字及 token 不入审计；审计失败不释放文件。`SUCCEEDED` 指服务端生成和审计通过，不能证明浏览器已落盘。页面、上下文、复制与下载不提供未脱敏旁路。
 
 ## 当前验收入口
 
-领域：`internal/logquery`；SQLite/迁移：`internal/store/log_query*`、`internal/migrate/log_query_positions_test.go`；HTTP：`internal/controlplane/log_query*`；OpenAPI：`contracts/openapi.json` 四项固定操作；前端：`web/src/workbench/log-query` 与 API/浏览器用例。实际检查、安装和限制见[本轮证据](evidence/log-center-task-query-2026-10-25.md)。
+领域：`internal/server/logquery`；SQLite/迁移：`internal/server/store/log_query*`、`internal/server/migrate/log_query_positions_test.go`；HTTP：`internal/server/httpapi/log_query*`；OpenAPI：`contracts/openapi.json` 四项固定操作；前端：`web/src/workbench/log-query` 与 API/浏览器用例。实际检查、安装和限制见[本轮证据](evidence/log-center-task-query-2026-10-25.md)。

@@ -28,7 +28,7 @@ watch(restricted, value => { if (value) emit('authorization-lost') }, { flush: '
   <div class="overview-drilldown">
     <div class="overview-drilldown-controls">
       <label class="overview-drilldown-window">时间段<ASelect v-model:value="selectedFrom" aria-label="分析时间段" :options="options" /></label>
-      <ARadioGroup v-model:value="state" button-style="solid" role="radiogroup" aria-label="分析任务状态"><ARadioButton value="">全部终态</ARadioButton><ARadioButton value="SUCCEEDED">成功</ARadioButton><ARadioButton value="FAILED">失败</ARadioButton><ARadioButton value="CANCELLED">已取消</ARadioButton></ARadioGroup>
+      <ARadioGroup v-model:value="state" button-style="solid" role="radiogroup" aria-label="分析任务状态"><ARadioButton value="">全部终态</ARadioButton><ARadioButton value="SUCCEEDED">成功</ARadioButton><ARadioButton value="FAILED">失败</ARadioButton><ARadioButton value="TIMED_OUT">已超时</ARadioButton><ARadioButton value="CANCELLED">已取消</ARadioButton></ARadioGroup>
       <AButton :loading="busy" :disabled="busy || !valid" @click="list.refresh"><template #icon><ReloadOutlined aria-hidden="true" /></template>刷新列表</AButton>
     </div>
     <p v-if="query" class="overview-meta">终态时间 {{ overviewTime(String(query.finishedFrom)) }} — {{ overviewTime(String(query.finishedTo)) }} UTC（含起点、不含终点）</p>

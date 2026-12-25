@@ -159,11 +159,15 @@ export function useExportCatalog(deps: Pick<ExportForm, 'objectType' | 'applicab
   // 首轮按兼容模式一次读取完整分类；分类展开和内容模式切换只使用本地缓存。
   async function loadAllCatalogs() {
     if (disposed) return
-    if (batchCatalogLoading || availableObjectCategories.value.every((category) => catalogByType[category.type].baseLoaded)) return
     const source = selectedSource.value
     const nodeID = selectedNodeID.value
     const schema = database.value.trim()
     if (activeStep.value !== 2 || !contentKind.value || scopeKind.value !== 'SPECIFIED' || !source || !nodeID || !schema) return
+    if (contentKind.value === 'DATA_ONLY') {
+      await loadCatalog('TABLE', '', false)
+      return
+    }
+    if (batchCatalogLoading || availableObjectCategories.value.every((category) => catalogByType[category.type].baseLoaded)) return
     batchCatalogLoading = true
     const epoch = batchCatalogEpoch
     const typeEpochs = { ...catalogEpoch }
@@ -357,6 +361,7 @@ export function useExportCatalog(deps: Pick<ExportForm, 'objectType' | 'applicab
     if (activeStep.value !== 2 || !contentKind.value || scopeKind.value !== 'SPECIFIED' || !source || !nodeID || !schema) return
     catalog.loading = true
     catalog.failure = ''
+    const pollInterval = type === 'TABLE' && !keyword && !refresh ? 1000 : 2000
     let succeeded = false
     try {
       let query = await api.searchExportObjects(source.id, source.revision, { nodeId: nodeID, database: schema, objectType: type, keyword })
@@ -364,7 +369,7 @@ export function useExportCatalog(deps: Pick<ExportForm, 'objectType' | 'applicab
       while (query.status === 'PENDING' || query.status === 'LEASED') {
         await new Promise<void>((resolve) => {
           catalogWaitResolves.set(type, resolve)
-          catalogTimers.set(type, setTimeout(resolve, 2000))
+          catalogTimers.set(type, setTimeout(resolve, pollInterval))
         })
         catalogWaitResolves.delete(type)
         catalogTimers.delete(type)

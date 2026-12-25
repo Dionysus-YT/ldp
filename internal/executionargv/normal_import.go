@@ -3,7 +3,7 @@ package executionargv
 import (
 	"strings"
 
-	"ob-data-orch/internal/parammeta"
+	"ldp/internal/parammeta"
 )
 
 // ValidNormalImport 只接受普通导入目录中的非秘密参数，不能执行任意 SQL 或旁路命令。

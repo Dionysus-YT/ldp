@@ -13,9 +13,9 @@ const objectName = (type: ExportObjectType) => type === 'SYNONYM' || type === 'P
 async function oracleFixture(page: Page, legacy = false) {
   await mockFacts(page)
   const source = { ...DATA_SOURCE_UI_FIXTURES[0]!, compatibilityMode: 'ORACLE', defaultDatabase: undefined }
-  await page.route('**/api/v1/data-sources', route => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
+  await page.route('**/api/v2/data-sources', route => route.fulfill({ json: { items: [source], total: 1, nextCursor: '' } }))
   const requested: string[] = []
-  await page.route('**/api/v1/data-sources/*:search-export-objects', async route => {
+  await page.route('**/api/v2/data-sources/*:search-export-objects', async route => {
     const input = route.request().postDataJSON() as { objectType: 'DATABASE' | 'ALL' | ExportObjectType; keyword: string }
     requested.push(input.objectType)
     const types = legacy ? categories.filter(([type]) => !additions.some(([added]) => added === type)) : categories
@@ -28,14 +28,14 @@ async function oracleFixture(page: Page, legacy = false) {
   })
   let saved: GeneralizedExportConfig | undefined
   let draftState: 'EDITING' | 'READY' | undefined
-  await page.route('**/api/v1/export-drafts**', async route => {
+  await page.route('**/api/v2/task-drafts/export**', async route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/v1/export-drafts' && route.request().method() === 'POST') {
+    if (path === '/api/v2/task-drafts/export' && route.request().method() === 'POST') {
       const input = route.request().postDataJSON() as { config: GeneralizedExportConfig; draftState?: 'EDITING' | 'READY' }
       saved = input.config
       draftState = input.draftState
       await route.fulfill({ json: { id: 'synthetic-oracle-draft' } })
-    } else if (path.endsWith(':preview-command')) {
+    } else if (path.endsWith(':preview')) {
       await route.fulfill({ json: { command: 'obdumper --ddl --package SYNTHETIC_PACKAGE', configFingerprint: 'synthetic-oracle-fingerprint' } })
     } else {
       await route.fulfill({ json: { item: {

@@ -22,13 +22,13 @@ func Test权限契约只提供投影与原子授权不创建身份(t *testing.T)
 		}
 	}
 	paths := object(t, spec, "paths")
-	for _, path := range []string{"/api/v1/access-control/subjects", "/api/v1/access-control/subjects/{subjectId}", "/api/v1/access-control/candidates"} {
+	for _, path := range []string{"/api/v2/access-control/subjects", "/api/v2/access-control/subjects/{subjectId}", "/api/v2/access-control/candidates"} {
 		item := object(t, paths, path)
 		if _, ok := item["post"]; ok {
 			t.Fatal("权限接口不得创建认证账号", path)
 		}
 	}
-	operation := object(t, object(t, paths, "/api/v1/access-control/subjects/{subjectId}"), "patch")
+	operation := object(t, object(t, paths, "/api/v2/access-control/subjects/{subjectId}"), "patch")
 	if operation["x-optimistic-lock"] != "REQUIRED" {
 		t.Fatal("缺少版本前置条件")
 	}

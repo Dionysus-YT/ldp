@@ -20,7 +20,7 @@ describe('权限 API 严格投影与安全传输', () => {
   it('完整白名单载荷携带版本、幂等键和取消信号，不传操作者', async () => {
     const write = vi.fn(async () => ({ item: { revision: 2, changed: true, replayed: false } })); const api = createAccessControlApi({ read: vi.fn(), write }), controller = new AbortController()
     await api.changePermissionProfile('user-1', 1, { roles: [], capabilities: [], scopes: [], reason: '𠮷'.repeat(200), confirmed: true, actor: 'untrusted' } as never, 'synthetic-key', controller.signal)
-    expect(write.mock.calls[0]).toEqual(['/api/v1/access-control/subjects/user-1', { roles: [], capabilities: [], scopes: [], reason: '𠮷'.repeat(200), confirmed: true }, 1, 'synthetic-key', controller.signal])
+    expect(write.mock.calls[0]).toEqual(['/api/v2/access-control/subjects/user-1', { roles: [], capabilities: [], scopes: [], reason: '𠮷'.repeat(200), confirmed: true }, 1, 'synthetic-key', controller.signal])
     write.mockResolvedValue({ item: { revision: 9, changed: true, replayed: false } }); await expect(api.changePermissionProfile('user-1', 1, { roles: [], capabilities: [], scopes: [], reason: '调整', confirmed: true }, 'synthetic-key')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
   })
 })

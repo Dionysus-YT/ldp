@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 func Test有界前缀切断UTF8尾字符不影响前面的完整记录(t *testing.T) {

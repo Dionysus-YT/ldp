@@ -18,7 +18,7 @@ interface Transport {
   read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>>
   write(path: string, body: SchedulingPolicyWrite, revision: number, key: string, signal?: AbortSignal): Promise<Record<string, unknown>>
 }
-const path = '/api/v1/settings/scheduling'
+const path = '/api/v2/settings/scheduling'
 function invalid(): never { throw { status: 502, code: 'RESPONSE_INVALID', message: '平台调度策略响应无法校验，请核对版本后重试。', retryable: false, conflict: false, fieldErrors: [] } }
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.keys(value).some(key => !keys.includes(key))) invalid()

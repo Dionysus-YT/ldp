@@ -26,7 +26,7 @@ export interface AccessControlApi {
 }
 interface Transport { read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>>; write(path: string, body: PermissionWrite, revision: number, key: string, signal?: AbortSignal): Promise<Record<string, unknown>> }
 
-function invalid(): never { throw { status: 502, code: 'RESPONSE_INVALID', message: '权限数据无法校验，请刷新并核对网页与控制面版本。', retryable: false, conflict: false, fieldErrors: [] } }
+function invalid(): never { throw { status: 502, code: 'RESPONSE_INVALID', message: '权限数据无法校验，请刷新并核对网页与服务端版本。', retryable: false, conflict: false, fieldErrors: [] } }
 function object(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value)) ? value as Record<string, unknown> : invalid() }
 function known(value: Record<string, unknown>, keys: readonly string[]) { if (Object.keys(value).some(key => !keys.includes(key))) invalid() }
 function text(value: unknown, max = 256, empty = false): string { return typeof value === 'string' && (empty || value.length > 0) && value.length <= max && !Array.from(value).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159) ? value : invalid() }
@@ -61,18 +61,18 @@ export function createAccessControlApi(transport: Transport): AccessControlApi {
     async getPermissionSubjects(filters, signal) {
       const query = new URLSearchParams()
       for (const [key, value] of Object.entries(filters)) if (value !== undefined && value !== '') query.set(key, String(value))
-      const row = await transport.read(`/api/v1/access-control/subjects${query.size ? `?${query}` : ''}`, signal)
+      const row = await transport.read(`/api/v2/access-control/subjects${query.size ? `?${query}` : ''}`, signal)
       known(row, ['requestId', 'currentSubjectId', 'directorySource', 'directoryStatus', 'timeZone', 'observedAt', 'items', 'hasMore', 'nextCursor'])
       const currentSubjectId = id(row.currentSubjectId)
       const items = array(row.items, 50, value => parsePermissionProfile(value), value => value.subject.id)
       if (items.some(item => item.editable !== (item.subject.id !== currentSubjectId))) invalid()
       return { currentSubjectId, directorySource: choice(row.directorySource, ['EXISTING_AUTH_SUBJECTS']), directoryStatus: choice(row.directoryStatus, ['PROJECTED']), timeZone: choice(row.timeZone, ['UTC']), observedAt: instant(row.observedAt), items, ...pagination(row, items.length) }
     },
-    async getPermissionProfile(subjectId, signal) { const row = await transport.read(`/api/v1/access-control/subjects/${encodeURIComponent(id(subjectId))}`, signal); known(row, ['requestId', 'item']); return parsePermissionProfile(row.item, subjectId) },
+    async getPermissionProfile(subjectId, signal) { const row = await transport.read(`/api/v2/access-control/subjects/${encodeURIComponent(id(subjectId))}`, signal); known(row, ['requestId', 'item']); return parsePermissionProfile(row.item, subjectId) },
     async getPermissionCandidates(type, search = '', cursor, signal) {
       choice(type, permissionScopeTypes)
       const query = new URLSearchParams({ type, limit: '50' }); if (search) query.set('search', search); if (cursor) query.set('cursor', cursor)
-      const row = await transport.read(`/api/v1/access-control/candidates?${query}`, signal); known(row, ['requestId', 'items', 'hasMore', 'nextCursor'])
+      const row = await transport.read(`/api/v2/access-control/candidates?${query}`, signal); known(row, ['requestId', 'items', 'hasMore', 'nextCursor'])
       const items = array(row.items, 50, candidate, value => value.id)
       const kind = type.startsWith('TEMPLATE_') ? 'TEMPLATE' : type.startsWith('NODE_') ? 'NODE' : 'DATA_SOURCE'
       if (items.some(item => item.kind !== kind)) invalid()
@@ -83,7 +83,7 @@ export function createAccessControlApi(transport: Transport): AccessControlApi {
       const config = assignment({ roles: payload.roles, capabilities: payload.capabilities, scopes: payload.scopes })
       const reason = text(payload.reason, 400)
       if (Array.from(reason).length > 200) invalid()
-      const row = await transport.write(`/api/v1/access-control/subjects/${encodeURIComponent(subjectId)}`, { roles: [...config.roles], capabilities: [...config.capabilities], scopes: config.scopes.map(value => ({ type: value.type, objectId: value.objectId })), reason, confirmed: bool(payload.confirmed) }, currentRevision, key, signal)
+      const row = await transport.write(`/api/v2/access-control/subjects/${encodeURIComponent(subjectId)}`, { roles: [...config.roles], capabilities: [...config.capabilities], scopes: config.scopes.map(value => ({ type: value.type, objectId: value.objectId })), reason, confirmed: bool(payload.confirmed) }, currentRevision, key, signal)
       known(row, ['requestId', 'item']); const result = object(row.item); known(result, ['revision', 'changed', 'replayed'])
       const parsed = { revision: revision(result.revision), changed: bool(result.changed), replayed: bool(result.replayed) }
       if (parsed.revision !== currentRevision + (parsed.changed ? 1 : 0)) invalid()

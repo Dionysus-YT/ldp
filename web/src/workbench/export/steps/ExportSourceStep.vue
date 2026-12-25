@@ -27,11 +27,11 @@ const { sourceKeyword, fieldPrefix, sourceEnvironment, sourceLoadFailure, loadSo
       <div class="wizard-section-heading"><h3>可用数据源</h3><AButton :loading="loadingSources" @click="loadSources">刷新数据源</AButton></div>
       <AAlert v-if="sourceLoadFailure" type="error" show-icon :message="sourceLoadFailure"><template #action><AButton type="link" @click="loadSources">重试</AButton></template></AAlert>
       <ASkeleton v-else-if="loadingSources" active :paragraph="{ rows: 3 }" aria-label="正在加载已授权数据源" />
-      <EmptyState v-else-if="eligibleSources.length === 0" title="没有可选数据源" :description="sources.length === 0 ? '当前授权范围内没有数据源。请先登记数据源并完成一次成功的基础连接测试。' : '当前已授权数据源均未同时满足已启用和成功测试条件。请在数据源管理中完成受控测试并启用数据源。'" action="前往数据源管理" @action="router.push('/data-sources')" />
+      <EmptyState v-else-if="eligibleSources.length === 0" title="没有可选数据源" :description="sources.length === 0 ? '当前授权范围内没有数据源。请先登记数据源并完成一次成功的基础连接测试。' : '当前已授权数据源中，没有已启用且基础连接测试成功的 ODP 或 OBServer 直连数据源。'" action="前往数据源管理" @action="router.push('/data-sources')" />
       <EmptyState v-else-if="visibleSources.length === 0" title="当前筛选无可选数据源" description="清除名称或环境筛选后重试。" />
       <ARadioGroup v-else :value="selectedDataSourceID" class="export-source-list wizard-source-list" aria-label="选择数据源" :disabled="derivedDraftBindingLocked" @update:value="selectSource">
         <ARadio v-for="source in visibleSources" :key="source.id" :value="source.id" class="export-source-choice wizard-source-choice">
-          <span class="export-source-facts wizard-source-facts"><strong>{{ source.displayName }}</strong><span>{{ environmentLabel(source.environment) }} · {{ source.compatibilityMode }} · {{ source.host }}:{{ source.port }}</span><span>集群：{{ source.clusterName || '未登记' }} / 租户：{{ source.tenantName }} · 基础连接测试成功：{{ formatVerifiedTime(source.lastTestedAt) }}</span></span>
+          <span class="export-source-facts wizard-source-facts"><strong>{{ source.displayName }}</strong><span>{{ environmentLabel(source.environment) }} · {{ source.compatibilityMode }} · {{ source.host }}:{{ source.port }}</span><span><template v-if="source.connectionKind === 'OBSERVER_DIRECT'">直连 OBServer</template><template v-else>集群：{{ source.clusterName || '未登记' }}</template> / 租户：{{ source.tenantName }} · 基础连接测试成功：{{ formatVerifiedTime(source.lastTestedAt) }}</span></span>
         </ARadio>
       </ARadioGroup>
       <AAlert v-if="selectedSource && derivedDraftBindingLocked" type="info" show-icon message="派生草稿固定使用来源任务的数据源；如需更换数据源，请退出派生流程后新建草稿。" />

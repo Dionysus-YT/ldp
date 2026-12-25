@@ -7,7 +7,7 @@ const submenu = (page: Page) => page.getByRole('menu', { name: '系统管理子�
 
 async function prepare(page: Page) {
   await permissionFixture(page)
-  await page.route('**/api/v1/storage-credentials', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/v2/storage-credentials', route => route.fulfill({ json: { items: [] } }))
 }
 
 async function choose(page: Page, label: string, collapsed: boolean) {

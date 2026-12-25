@@ -26,12 +26,12 @@ defineProps<{ model: DirectLoadStepModel }>()
     <section class="wizard-summary-section">
       <h3>输入与执行</h3>
       <dl class="wizard-summary-facts">
-        <div><dt>本地路径</dt><dd><code class="wizard-summary-path">{{ model.form.filePath || '尚未配置' }}</code></dd></div>
+        <div><dt>本地路径</dt><dd><code class="wizard-summary-path">{{ model.input.filePath || '尚未配置' }}</code></dd></div>
         <div><dt>文件格式</dt><dd>{{ model.form.format || '尚未配置' }}</dd></div>
         <div><dt>客户端 / 服务端并发</dt><dd>{{ model.form.thread || '官方默认' }} / {{ model.form.parallel || '官方默认 1' }}</dd></div>
         <div><dt>高风险行为</dt><dd>{{ model.form.truncateTable ? '导入前清空目标表' : '未配置清空' }}；{{ model.form.replaceData ? '替换数据（待检查）' : '未配置替换' }}</dd></div>
         <div><dt>模式、结构、版本、RPC</dt><dd>仅以当前完整预检查证据为准</dd></div>
-        <div><dt>执行门禁</dt><dd>{{ model.currentDraft?.executionEnabled ? '仍需当前预检与最终风险确认' : '尚未开放' }}</dd></div>
+        <div><dt>提交条件</dt><dd>需通过当前预检并完成最终风险确认</dd></div>
       </dl>
     </section>
     <p class="wizard-summary-note">入口确认与最终风险确认独立。配置变化、引用修订变化或证据过期后均须重新检查。</p>

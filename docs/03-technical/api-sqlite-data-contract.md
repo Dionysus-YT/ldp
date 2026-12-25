@@ -1,5 +1,9 @@
 # 首条切片 API 与 SQLite 数据模型最小契约
 
+> 路径声明查 [OpenAPI](../../contracts/openapi.json)，可调用性须逐方法核对路由。模板集合 POST、单项 GET、旧任务日志下载以及 Agent 核对和释放共五项不是已确认可用入口，详见 [D02](decision-audit.md#d02)，新库查 [LDP 迁移](../../migrations/README.md)。下文 v1 路由、旧编号迁移及首条切片表集仅供历史对照，不可用于初始化当前库。
+
+> 2026-11-05 数据源列表及详情在同一查询内读取操作资格。任务中心、首页、节点任务统计和草稿查询使用 `0044` 的等待任务与读取索引。执行节点列表提供可选 `diskUsage`，只返回已核验的磁盘总量和可用量，目录及摘要仍留在原授权范围内。见[模块整改记录](evidence/module-performance-2026-11-05.md)。
+
 2026-11-02 当前账户由部署认证适配器提供 `GET /api/v1/session` 与 `POST /api/v1/session/password`，协议以 OpenAPI 和[账户安全契约](credential-access-security-contract.md#当前账户与修改密码)为准。修改原部署配置中的盐和派生校验值，不增加 SQLite 表、迁移、主体选择或密码字段；成功撤销全部浏览器会话，业务归属保持不变。
 
 > 2026-11-02 模板中心实施在现役列表安全摘要中新增只读 availableActions（CREATE_DRAFT、RENAME、DELETE），分别复验当前使用与管理职责；不授予底层数据源/节点或来源任务权限。旧服务缺失时前端只读，未知或重复资格拒绝。OpenAPI 同步该投影，不新增路由、表或迁移。保存/创建的请求摘要统一包含精确名称或目标绑定，浏览器会话保留原键、30 秒等待上限与结果未知状态，已创建后的导航失败只重开草稿；不生成新键盲补写。历史版本的未决键发生冲突时先核对，不改写旧回执。范围及本地验收见[模板中心](../02-design/template-center-module.md)与[证据](evidence/template-center-2026-11-02.md)，没有安装服务、升级现役 SQLite 或新增真实验证。
@@ -28,9 +32,9 @@
 
 > 2026-10-22 旁路三项修复：同一完整预检在串行写事务中只允许冻结一个任务，不新增迁移。原幂等键与原请求可读取已提交结果，换键或异内容返回 409；所有者 GET 预检增加可选 submittedTaskId，原任务名称/原键只供服务端内部比较。结构原因码仅限对应检查与 FAILED/UNKNOWN 状态，旧通用码保持读取兼容；详见[旁路契约](direct-load-contract.md#2026-10-22-提交与诊断修复)。
 
-> 2026-10-22 DEC-058：数据源创建/更新接受 `ODP` 或 `OBSERVER_DIRECT`；直连必须为空集群，两者均保留结构化租户。沿用既有枚举存储，不回写历史记录、不新增迁移。基础 Agent JDBC 与旁路专用连接槽位接受直连；导出、普通导入资格仍限定 ODP。修订、凭据版本、幂等、CSRF 和对象授权不变，详见[旁路契约](direct-load-contract.md)。
+> 数据源创建和更新接受 `ODP` 或 `OBSERVER_DIRECT`，两者都保存结构化租户，直连的集群字段须为空。2026-11-18，导出和普通导入的候选、草稿、命令和预检查使用同一连接范围。预检查取密仍要求 Agent JDBC 成功事实，并核对当前凭据修订、用途、租约和对象授权。见 [DEC-058](../01-product/decisions.md#dec-058-单机旁路直连链路与数据源登记)。
 
-> 2026-10-19 旁路开发：独立草稿、参数目录、命令预览、FILES/PREFLIGHT、受独立开关门控的提交及配置派生接口沿用浏览器身份、对象范围、CSRF、幂等与修订。0034 前向重建封闭枚举，保留历史记录及索引/触发器/外键；统一草稿分页增加旁路，旧导出端点隔离。冻结只接受独立配置、输入清单、安全配置投影指纹和当前九项绑定证明，RERUN 配置只读。真实开关默认关闭，本轮未升级现役 SQLite 或做真实 DLV，详见[旁路技术契约](direct-load-contract.md)。
+> 2026-10-19 旁路开发：独立草稿、参数目录、命令预览、FILES/PREFLIGHT、受权限和预检查约束的提交及配置派生接口沿用浏览器身份、对象范围、CSRF、幂等与修订。0034 前向重建封闭枚举，保留历史记录及索引/触发器/外键；统一草稿分页增加旁路，旧导出端点隔离。冻结只接受独立配置、输入清单、安全配置投影指纹和当前九项绑定证明，RERUN 配置只读。本轮未升级现役 SQLite 或做真实 DLV，详见[旁路技术契约](direct-load-contract.md)。
 
 > 2026-10-19 任务复用闭环：新增 GET /api/v1/task-drafts，由同一 SQL 所有权、筛选、游标和计数分页当前主体的导出/普通导入草稿；旧 export-drafts 保持导出限定。新增 config-templates 的列表、改名、删除与 create-draft，模板 taskType 显式且不可变；0032 在既有模板表增加类型及约束，历史默认导出。任务派生返回 taskType，普通导入沿用独立配置/检查入口并在提交时原子核对来源关系。正常复用不继承秘密、检查、风险确认或执行证据；load.ckpt 仍阻断。详见[普通导入复用契约](normal-import-contract.md#2026-10-19-草稿管理与历史配置复用)。
 
@@ -38,7 +42,7 @@
 
 > 2026-10-17 导出未完成草稿：v6 增加可选 `draftState=EDITING|READY`，缺省为完整校验；EDITING 文档及独立 `export-draft-edit-v1` 能力标记成对持久化。复用既有 `export_drafts` 的可空 node_id，不新增或改写迁移。源引用必须已授权、启用且测试成功，节点可空；无来源任务的编辑草稿允许授权重绑定，补齐后同 ID/If-Match 原子提升为完整配置。保存修订、未用于任务的旧预检查失效和 `EXPORT_DRAFT_SAVED` 审计在同一事务；历史任务证据保留。编辑状态不提供列表 SUBMIT，HTTP 及 Store 独立禁止预检查和提交；详细格式和边界见[通用导出契约](export-general-contract.md#2026-10-17-未完成草稿与导入交互同步)。仅源码与隔离验证，不代表现役服务已安装。
 
-> 2026-10-16 节点自动复验：0031 为 agents 与 agent_enrollment_tokens 增加受约束的 environment_inspection_authorized 布尔字段，旧行默认为 0，不改写历史迁移。新关联消费本次材料授权；存量节点明确授权检查在同一事务写入 ACTIVE Agent 授权及检查绑定，关联重放不恢复撤销范围。自动/手动检查保留管理状态，启用和新执行领取复核持续授权。浏览器 environmentStatus 增加 UNCONFIRMED，ENVIRONMENT_CHECK_AUTHORIZATION_REQUIRED 表示待授权，TOOL_RUNTIME_UNAVAILABLE 表示证据待核验；已证实失败仍为 ABNORMAL。检查回执 PASSED/FAILED 枚举不变，完整证据与结论原子保存，旧版仅布局通过回执拒绝。实施与限制见[自动复验证据](evidence/execution-node-auto-inspection-2026-10-16.md)。
+> 2026-10-16 节点自动复验：当前 agents 使用受约束的 environment_inspection_authorized 布尔字段，旧行默认为 0，不改写历史迁移。批准接入时授予固定复验权限；存量节点明确授权检查在同一事务写入 ACTIVE Agent 授权及检查绑定，关联重放不恢复撤销范围。自动/手动检查保留管理状态，启用和新执行领取复核持续授权。浏览器 environmentStatus 增加 UNCONFIRMED，ENVIRONMENT_CHECK_AUTHORIZATION_REQUIRED 表示待授权，TOOL_RUNTIME_UNAVAILABLE 表示证据待核验；已证实失败仍为 ABNORMAL。检查回执 PASSED/FAILED 枚举不变，完整证据与结论原子保存，旧版仅布局通过回执拒绝。实施与限制见[自动复验证据](evidence/execution-node-auto-inspection-2026-10-16.md)。
 
 > 2026-10-16 普通导入执行：不新增迁移。显式机器能力只领取相同 task_type，默认领取保持导出；配置及含可选 `metadataDigest` 的输入证据进入信封摘要。租约、秘密、取消、日志和事件复用既有短事务。结果以 `normalImport:true` 严格区分，不接受导出文件计数，也不以缺省零值返回浏览器结果；任务中心开放该类型创建、筛选及取消，派生/模板/检查点仍关闭。见 `contracts/normal-import.json` 与[技术契约](normal-import-contract.md)。
 
@@ -66,7 +70,7 @@
 
 ## 1. 目标与范围
 
-> 2026-10-10 永久删除节点补充：新增 `0025_decouple_execution_node_history.sql` 将历史 FK 改向仅含 `node_id` 的不可变 `execution_node_references`；`execution_nodes` 只保存现存配置。历史任务/快照/执行/已完成预检查/事件/审计/日志不改写或级联删除；永久删除保留创建幂等回执并禁止重用同一 node_id，撤销机器身份与未使用注册码。未完成预检查、连接测试与目录请求失效，已有成功数据源连接事实不随节点配置删除而重写。两张预算证据表在新迁移中补齐 STRICT，记录与不可变约束保持。新前端固定调用 `:delete`；旧服务拒绝新路径而不会自动归档。当前只验证隔离 SQLite，不表示用户库已升级。
+> 2026-10-10 永久删除节点补充：新增 `0025_decouple_execution_node_history.sql` 将历史 FK 改向仅含 `node_id` 的不可变 `execution_node_references`；`execution_nodes` 只保存现存配置。历史任务/快照/执行/已完成预检查/事件/审计/日志不改写或级联删除；永久删除保留创建幂等回执并禁止重用同一 node_id，撤销机器身份与接入授权。未完成预检查、连接测试与目录请求失效，已有成功数据源连接事实不随节点配置删除而重写。两张预算证据表在新迁移中补齐 STRICT，记录与不可变约束保持。新前端固定调用 `:delete`；旧服务拒绝新路径而不会自动归档。当前只验证隔离 SQLite，不表示用户库已升级。
 
 > 2026-10-10 执行节点接入补充：新增不可改写历史迁移 `0024_execution_resource_budget.sql`。节点 `execution_budget_policy_json` 保存可配置预留策略；Agent 新列 `execution_worker_limit/execution_workers_active` 保存并行事实，旧单任务 CHECK 列保留兼容，不重建被外键引用表。`execution_resource_allocations` 冻结每份执行的 heap/budget；`execution_claim_receipts` 保存原子领取幂等回执，两个表都禁止 UPDATE/DELETE。释放由可信事件派生，不按超时删除。预算策略修改不重写旧成本。
 >
@@ -115,16 +119,16 @@ AD-R09 已确认，本轮同步修订 AS/CS 契约。实现不得自行选择“
 
 | 接口域 | 前缀 | 身份 | 用途 |
 |---|---|---|---|
-| 浏览器业务 API | `/api/v1` | 已认证用户会话 | 页面查询和用户操作 |
-| Agent 协议 API | `/agent/v1` | Agent 机器凭据 | 心跳、预检查、执行、事件、日志和秘密槽位 |
+| 浏览器业务 API | `/api/v2` | 已认证用户会话 | 页面查询和用户操作 |
+| Agent 协议 API | `/agent/v2` | Agent 机器凭据 | 心跳、预检查、执行、事件、日志和秘密槽位 |
 
 两个接口域使用不同认证中间件、请求模型、限流和审计策略。浏览器会话不能调用 Agent API；机器凭据不能调用业务 API。
 
 ### 3.2 数据格式
 
-- HTTPS + UTF-8 JSON；下载和 SSE 除外；
+- HTTP + UTF-8 JSON；下载和 SSE 除外；
 - JSON 字段使用 `camelCase`，枚举使用稳定大写标识；
-- 控制面新建的浏览器资源 ID 与响应 `requestId` 使用规范小写 UUIDv4，不暴露 SQLite rowid；当前 Agent v1 实现由受认证 Agent 使用同一生成规则产生新的 `agentId`、`bootId` 与协议 `requestId`。这与旧版“外部 ID 均由服务端生成”的表述存在归属冲突，保留为 `TD-ID-01` 待技术决策；在决策前已持久化的非 UUID 旧标识只为恢复和重放保持不透明兼容，禁止原地重写。G3 新 Worker 的 `leaseId` 必须由共享 UUIDv4 生成器产生后再进入协议；
+- 控制面新建的浏览器资源 ID 与响应 `requestId` 使用规范小写 UUIDv4，不暴露 SQLite rowid；当前 Agent v2 实现由受认证 Agent 使用同一生成规则产生新的 `agentId`、`bootId` 与协议 `requestId`。这与旧版“外部 ID 均由服务端生成”的表述存在归属冲突，保留为 `TD-ID-01` 待技术决策；在决策前已持久化的非 UUID 旧标识只为恢复和重放保持不透明兼容，禁止原地重写。G3 新 Worker 的 `leaseId` 必须由共享 UUIDv4 生成器产生后再进入协议；
 - 时间统一输出 RFC 3339 UTC，页面再按平台时区展示；
 - 金额以外的计数使用 JSON 整数；可能超过 JavaScript 安全整数的字节数、行数在 API 中使用十进制字符串；
 - 空值、缺失和空集合语义分开，更新接口不把“字段缺失”解释为空字符串；
@@ -156,17 +160,18 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 | 方法与路径 | 用途 | 关键规则 |
 |---|---|---|
-| `GET /api/v1/session` | 当前身份和有效能力摘要 | 不返回认证凭据；范围只给必要摘要 |
-| `GET /api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT` | 选择节点候选 | G2 只返回有权且管理状态启用的最小投影；候选不等于在线、工具、路径或提交保证，仍由预检查核对 |
-| `GET /api/v1/execution-nodes?eligibleFor=DATA_SOURCE_CONNECTION_TEST` | 选择基础连接诊断节点 | 可返回有权、管理状态为 `DISABLED` 或 `ENABLED`、受认证 Agent 当前在线、平台匹配且容量空闲的最小投影；`MAINTENANCE`、`ARCHIVED` 或事实不完整节点拒绝，诊断候选不获得任务资格 |
-| `POST /api/v1/execution-nodes` | 创建节点最小声明配置 | 仅节点管理员；需要幂等键；请求只能含 `displayName`、`platform`、`allowedRoots`，服务端固定创建为 `DISABLED` |
-| `GET /api/v1/execution-nodes/{nodeId}` | 读取最小配置与失败关闭状态投影 | 返回声明配置和管理状态；未有 Agent 事实时只返回 `PENDING`、`NEVER_CONNECTED`、`NOT_CHECKED`、`UNKNOWN` 与 `acceptsNewTasks=false`，不返回机器凭据 |
-| `PATCH /api/v1/execution-nodes/{nodeId}` | 完整替换节点最小声明配置 | 需要 If-Match；请求仍只允许 `displayName`、`platform`、`allowedRoots`，保留既有管理状态，拒绝浏览器写入 Agent、心跳、环境、容量或管理状态 |
-| `POST /api/v1/execution-nodes/{nodeId}:enrollments` | 签发一次性 Agent 关联材料 | 节点管理范围、CSRF、空请求体和 `no-store`；材料仅在 `201` 响应中显示一次，SQLite/审计/节点投影不保存原值；签发新材料会撤销该节点旧 `ACTIVE` Agent |
-| `POST /api/v1/execution-nodes/{nodeId}:delete` | 永久删除节点 | `If-Match`、CSRF 和节点管理范围必填；运行、待核对或未释放预算阻断；撤销机器凭据/未使用注册码并物理删除配置，历史证据保留；旧服务 404 时不得回退到旧自动归档 DELETE |
-| `DELETE /api/v1/execution-nodes/{nodeId}` | 永久删除兼容入口 | 新服务与 `:delete` 相同；固定 `outcome=DELETED`、`revision=0`、`agentAccessRevoked`，绝不自动归档 |
+| `GET /api/v2/session` | 当前身份和有效能力摘要 | 不返回认证凭据；范围只给必要摘要 |
+| `GET /api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT` | 选择节点候选 | G2 只返回有权且管理状态启用的最小投影；候选不等于在线、工具、路径或提交保证，仍由预检查核对 |
+| `GET /api/v2/execution-nodes?eligibleFor=DATA_SOURCE_CONNECTION_TEST` | 选择基础连接诊断节点 | 可返回有权、管理状态为 `DISABLED` 或 `ENABLED`、受认证 Agent 当前在线、平台匹配且容量空闲的最小投影；`MAINTENANCE`、`ARCHIVED` 或事实不完整节点拒绝，诊断候选不获得任务资格 |
+| `GET /api/v2/agent-admissions` | 近期在线的待接入申请 | 仅节点管理员；返回申请 ID、机器名、平台、来源 IP 和识别码 |
+| `GET /api/v2/execution-nodes/{nodeId}` | 读取最小配置与失败关闭状态投影 | 返回声明配置和管理状态；未有 Agent 事实时只返回 `PENDING`、`NEVER_CONNECTED`、`NOT_CHECKED`、`UNKNOWN` 与 `acceptsNewTasks=false`，不返回机器凭据 |
+| `PATCH /api/v2/execution-nodes/{nodeId}` | 完整替换节点最小声明配置 | 需要 If-Match；请求仍只允许 `displayName`、`platform`、`allowedRoots`，保留既有管理状态，拒绝浏览器写入 Agent、心跳、环境、容量或管理状态 |
+| `POST /api/v2/agent-admissions/{admissionId}:approve` | 确认接入 | 节点管理员、CSRF 和幂等键；仅提交 displayName、platform，平台必须匹配。原子创建禁用节点、绑定身份并授权固定环境复验 |
+| `POST /api/v2/agent-admissions/{admissionId}:reject` | 拒绝接入 | 节点管理员、CSRF，空请求体；拒绝后身份不可重试恢复 |
+| `POST /api/v2/execution-nodes/{nodeId}:delete` | 永久删除节点 | `If-Match`、CSRF 和节点管理范围必填；运行、待核对或未释放预算阻断；撤销机器凭据/接入授权并物理删除配置，历史证据保留；旧服务 404 时不得回退到旧自动归档 DELETE |
+| `DELETE /api/v2/execution-nodes/{nodeId}` | 永久删除兼容入口 | 新服务与 `:delete` 相同；固定 `outcome=DELETED`、`revision=0`、`agentAccessRevoked`，绝不自动归档 |
 
-这一组接口只形成 G2 的节点声明配置闭环，不形成固定环境检查、节点启停/维护或真实任务可执行性闭环。`GET /api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT` 仍只读取既有 `ENABLED` 节点；本轮新建节点固定为 `DISABLED`，不能通过浏览器伪造成导出候选。基础连接诊断是独立例外：已关联且具有当前机器事实的 `DISABLED` 节点可以被选择执行诊断，以解除“必须先启用才能诊断、但启用又依赖验证”的循环；该例外不改变节点管理状态、`acceptsNewTasks` 或导出候选规则。
+这一组接口只形成 G2 的节点声明配置闭环，不形成固定环境检查、节点启停/维护或真实任务可执行性闭环。`GET /api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT` 仍只读取既有 `ENABLED` 节点；本轮新建节点固定为 `DISABLED`，不能通过浏览器伪造成导出候选。基础连接诊断是独立例外：已关联且具有当前机器事实的 `DISABLED` 节点可以被选择执行诊断，以解除“必须先启用才能诊断、但启用又依赖验证”的循环；该例外不改变节点管理状态、`acceptsNewTasks` 或导出候选规则。
 
 节点创建与更新共用严格的完整替换请求模型：
 
@@ -177,7 +182,9 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 ### 5.1.1 首页只读运行快照（2026-10-23）
 
-`GET /api/v1/overview?range=24h|7d` 是固定浏览器只读入口，默认 `24h`。重复范围、未知参数、客户端主体/全局范围和其他窗口一律拒绝；浏览器、Agent 认证域保持隔离。响应结构见 OpenAPI 的 `OverviewReadResponse`，始终 `no-store`。
+`GET /api/v2/overview?range=24h|7d` 是固定浏览器只读入口，默认 `24h`。重复范围、未知参数、客户端主体/全局范围和其他窗口一律拒绝；浏览器、Agent 认证域保持隔离。响应结构见 OpenAPI 的 `OverviewReadResponse`，始终 `no-store`。
+
+> 本节记录 2026-10-23 的首页切片。当前[首页查询](../../internal/server/store/overview.go)的终态总数还包含 `TIMED_OUT`，趋势单列已超时，最近异常同时查询失败和已超时；四张卡不变。见 [D09](decision-audit.md#d09)。
 
 - **快照与权限：** 使用单个短只读 SQLite 事务读取当前身份投影、精确任务指标、终态分桶、本人重点任务、最近失败、节点事实与持久预算。没有新表、迁移、后台聚合或节点/数据库探测，也不读取日志文件、配置秘密或启动工具。任务沿用列表的本人、`TASK_OPERATE_BY_DATA_SOURCE` 与可信全局读取谓词；全局读取仍同时要求可信角色和能力。节点先只读取活动主体所需的标识并在事务外核对既有 `NODE_MANAGE`，只对通过的标识读取环境/预算事实，防止隐藏节点的坏数据通过错误差异泄露存在性；事务结束后再次授权，隔离读取期间的撤销，通过后才形成展示、数量、排序和异常条目。授权服务不进入 SQLite 事务。
 - **时间口径：** 当前系统设置尚未提供生效时区，因此明确返回 `timeZone=UTC`、`timeZoneSource=BUILTIN_UTC`；不声称这是系统设置或浏览器偏好。快照与窗口边界统一为毫秒。今日按 UTC 自然日；24 小时窗口为精确过去 24 小时，按 UTC 整点切桶，非整点时保留首尾部分桶（至多 25 桶）；7 天从 6 天前 UTC 零点到快照时刻，按自然日分桶。所有窗口为 `[from,to)`，不改写任何原始事件时间。
@@ -185,26 +192,26 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 - **有限事实列表：** 本人重点任务最多 5 条，仅本人创建，最近 24 小时失败优先，其次执行中、等待和最近完成，同组按更新时间排序；复用原进度证据与核对标记，不把 100% 解释为成功。可见节点先按不能接收、实际占用和采样时间排序，最多展示 5 条；完整可见数量在限量前计算。心跳、环境、容量和预算接收规则与节点页共用，不依据资源百分比新增健康判断。
 - **异常覆盖：** 最近 24 小时失败按真实终态时间排序，一任务一条；节点不能接收使用本次快照核对时间，不能冒充历史状态转移事件。当前只覆盖 `TASK_STATE` 和已授权 `NODE_STATE`，最多 5 条；没有独立调度/工具日志检索或通用事件采集，不把无匹配提升为所有来源没有异常，也不提供不可用的日志中心下钻。
 - **未知与范围：** 每个分区显式为 `READY/UNAVAILABLE/RESTRICTED`；只有 `READY` 有 `data`，读取失败不得返回零值或旧数据。没有任何可见节点时固定 `RESTRICTED` 且不带名称/数量，不区分未注册与隐藏对象。活动身份可读自己的空任务范围；身份投影不存在/停用统一拒绝且不查询对象。缺失认证/授权/读取依赖失败关闭。
-- **受控摘要（2026-10-31）：** `summary` 继续由 `internal/overview.Describe` 唯一生成，省略零计数并优先异常、不能接收及非零等待/运行事实；部分不可用和受限范围不能被省略成正常。今日零失败时，已授权的有限异常列表仍可证明最近 24 小时存在失败，但不得按条目数推算总量；节点不能接收不得推断为离线。仅精简固定文案，不新增结构、读取、统计或授权能力。
+- **受控摘要（2026-10-31）：** `summary` 继续由 `internal/server/overview.Describe` 唯一生成，省略零计数并优先异常、不能接收及非零等待/运行事实；部分不可用和受限范围不能被省略成正常。今日零失败时，已授权的有限异常列表仍可证明最近 24 小时存在失败，但不得按条目数推算总量；节点不能接收不得推断为离线。仅精简固定文案，不新增结构、读取、统计或授权能力。
 - **刷新生命周期：** 当前工程取值为可见页面串行 30 秒刷新、90 秒标记快照过期，聚合请求 5 秒上限；不增加设置页面。完整请求失败保留上次整份快照并明确旧时间，部分失败整体替换为本次成功/不可用分区，禁止拼接旧新分区。范围切换期间保留整份旧快照并显式说明旧范围；切换 A → B → A、卸载、授权失效、迟到成功/失败/finally 均隔离。401/403 清除快照并停止自动读取，隐藏页面暂停轮询。
 
-**首页分析呈现（2026-10-28 DEC-068）：** 指标仍下钻任务中心；趋势先在独立弹窗使用现有 `GET /api/v1/tasks` 的 `finishedFrom/finishedTo` 和可选终态筛选查询授权任务，详情链接沿用原对象权限。图表捕获的快照与任务列表的当前读取分别标明语义，不承诺跨请求事务一致；无效桶/窗口不发无筛选请求，失权清除弹窗和首页旧事实。不新增接口、字段、迁移或统计定义。
+**首页分析呈现（2026-10-28 DEC-068）：** 指标仍下钻任务中心；趋势先在独立弹窗使用现有 `GET /api/v2/tasks` 的 `finishedFrom/finishedTo` 和可选终态筛选查询授权任务，详情链接沿用原对象权限。图表捕获的快照与任务列表的当前读取分别标明语义，不承诺跨请求事务一致；无效桶/窗口不发无筛选请求，失权清除弹窗和首页旧事实。不新增接口、字段、迁移或统计定义。
 
-本切片只读取已有控制面事实，不提升 EX-V1、NIV、DLV、G3/G4、运行安装或真实工具支持状态。实现入口为 `internal/overview/`、`internal/store/overview.go`、`internal/controlplane/overview.go` 与 `web/src/workbench/overview/`。
+本切片只读取已有控制面事实，不提升 EX-V1、NIV、DLV、G3/G4、运行安装或真实工具支持状态。实现入口为 `internal/server/overview/`、`internal/server/store/overview.go`、`internal/server/httpapi/overview.go` 与 `web/src/workbench/overview/`。
 
 ### 5.2 数据源
 
 | 方法与路径 | 用途 | 关键规则 |
 |---|---|---|
-| `GET /api/v1/data-sources` | 授权列表 | 管理页传 `limit=10`；支持 keyword（名称、主机、集群、租户，不区分大小写）、environment、state、compatibilityMode、connectionStatus。先逐项读取授权，再筛选和按 ID 稳定排序；响应 items、nextCursor（末页为空字符串）、total（授权筛选范围内数量）。游标绑定调用者和查询条件，每次重新授权；无查询参数保留旧调用的完整授权列表。只返回普通业务用户名，不返回 sys 账号、组合用户名或凭据材料 |
-| `POST /api/v1/data-sources` | 新增 | 需要 `Idempotency-Key`；密码为仅写字段；业务与审计原子提交 |
-| `GET /api/v1/data-sources/{dataSourceId}` | 详情 | 读取范围可获取最小详情；仅同时拥有同一对象数据源管理范围的主体可回显拆分保存的普通业务 `username`；不返回密码、密文、nonce、长度、sys 账号或 `<username>@<tenant>#<cluster>` 组合用户名 |
-| `PATCH /api/v1/data-sources/{dataSourceId}` | 编辑/轮换密码 | 需要 `If-Match`；密码缺失表示不变，非空表示新 revision；成功响应复用已确认管理范围的详情投影，可回显普通业务 `username` |
-| `POST /api/v1/data-sources/{dataSourceId}:test-connection` | 基础连接测试 | 提交明确 `nodeId`、`If-Match` 与幂等键后异步排队；允许符合当前机器事实的 `DISABLED` 或 `ENABLED` 节点，拒绝 `MAINTENANCE`/`ARCHIVED`；控制面不在 DB 事务中进行网络连接，结果标明测试节点与节点事实版本 |
-| `POST /api/v1/data-sources/{dataSourceId}:disable` | 禁用 | 幂等状态操作；阻断新任务，不伪装取消运行任务 |
-| `POST /api/v1/data-sources/{dataSourceId}:enable` | 启用 | 不自动恢复旧连接测试或预检查 |
-| `DELETE /api/v1/data-sources/{dataSourceId}` | 永久删除 | `If-Match`、CSRF 和数据源管理范围必填；服务端在写事务内复验活动任务；等待调度、STARTING、RUNNING、CANCELLING 或状态待核对时返回 `DATA_SOURCE_DELETE_INELIGIBLE` 与当前 `lifecycleEligibility`（原因码 `UNFINISHED_TASKS_EXIST`），绝不自动归档；其他情况物理删除配置与凭据，保留历史记录，未完成连接测试及可用预检查失效 |
-| `POST /api/v1/data-sources/{dataSourceId}:archive` | 显式归档 | `If-Match`、CSRF 和数据源管理范围必填；服务端在写事务内复验历史引用，有引用才归档；无引用返回 `DATA_SOURCE_ARCHIVE_INELIGIBLE` 与当前 `lifecycleEligibility`，不会退化为删除 |
+| `GET /api/v2/data-sources` | 授权列表 | 管理页传 `limit=10`；支持 keyword（名称、主机、集群、租户，不区分大小写）、environment、state、compatibilityMode、connectionStatus。先逐项读取授权，再筛选和按 ID 稳定排序；响应 items、nextCursor（末页为空字符串）、total（授权筛选范围内数量）。游标绑定调用者和查询条件，每次重新授权；无查询参数保留旧调用的完整授权列表。只返回普通业务用户名，不返回 sys 账号、组合用户名或凭据材料 |
+| `POST /api/v2/data-sources` | 新增 | 需要 `Idempotency-Key`；密码为仅写字段；业务与审计原子提交 |
+| `GET /api/v2/data-sources/{dataSourceId}` | 详情 | 读取范围可获取最小详情；仅同时拥有同一对象数据源管理范围的主体可回显拆分保存的普通业务 `username`；不返回密码、密文、nonce、长度、sys 账号或 `<username>@<tenant>#<cluster>` 组合用户名 |
+| `PATCH /api/v2/data-sources/{dataSourceId}` | 编辑/轮换密码 | 需要 `If-Match`；密码缺失表示不变，非空表示新 revision；成功响应复用已确认管理范围的详情投影，可回显普通业务 `username` |
+| `POST /api/v2/data-sources/{dataSourceId}:test-connection` | 基础连接测试 | 提交明确 `nodeId`、`If-Match` 与幂等键后异步排队；允许符合当前机器事实的 `DISABLED` 或 `ENABLED` 节点，拒绝 `MAINTENANCE`/`ARCHIVED`；控制面不在 DB 事务中进行网络连接，结果标明测试节点与节点事实版本 |
+| `POST /api/v2/data-sources/{dataSourceId}:disable` | 禁用 | 幂等状态操作；阻断新任务，不伪装取消运行任务 |
+| `POST /api/v2/data-sources/{dataSourceId}:enable` | 启用 | 不自动恢复旧连接测试或预检查 |
+| `DELETE /api/v2/data-sources/{dataSourceId}` | 永久删除 | `If-Match`、CSRF 和数据源管理范围必填；服务端在写事务内复验活动任务；等待调度、STARTING、RUNNING、CANCELLING 或状态待核对时返回 `DATA_SOURCE_DELETE_INELIGIBLE` 与当前 `lifecycleEligibility`（原因码 `UNFINISHED_TASKS_EXIST`），绝不自动归档；其他情况物理删除配置与凭据，保留历史记录，未完成连接测试及可用预检查失效 |
+| `POST /api/v2/data-sources/{dataSourceId}:archive` | 显式归档 | `If-Match`、CSRF 和数据源管理范围必填；服务端在写事务内复验历史引用，有引用才归档；无引用返回 `DATA_SOURCE_ARCHIVE_INELIGIBLE` 与当前 `lifecycleEligibility`，不会退化为删除 |
 
 数据源列表在服务端逐项通过读取范围校验后，返回拆分保存的普通业务 `username`，不需要额外的数据源管理范围。单个详情仍仅在服务端同时确认读取与管理范围时，才额外返回该字段；成功 `PATCH` 已在同一对象管理范围下执行，因此复用该详情投影。`lifecycleEligibility` 同样只在对象管理范围通过时返回，固定包含 enable、disable、delete、archive 四项服务端资格；其稳定原因码可说明当前动作受阻，`referenceCount` 只在管理范围且存在历史引用时出现，绝不返回引用对象标识。它不是服务端返回的可执行组合身份，服务端不得据此拼接或返回 `username@tenant` / `username@tenant#cluster`。创建、状态、删除和其他非详情响应仍不返回 `username`。任何数据源响应均不返回密码、密文、nonce、密码长度、sys 账号、sys 密码或凭据引用。连接测试只返回固定状态、节点、节点事实版本、完成时间和脱敏代码，不返回导入/导出权限、对象诊断、性能结论、SQL、JDBC URL、用户名、密码或异常原文。
 
@@ -212,13 +219,13 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 | 方法与路径 | 用途 | 关键规则 |
 |---|---|---|
-| `POST /api/v1/export-drafts` | 新建草稿 | 需要 `Idempotency-Key`；只接受首条切片字段 |
-| `GET /api/v1/export-drafts/{draftId}` | 读取草稿 | 返回 revision、活动/阻断字段和失效原因 |
-| `PATCH /api/v1/export-drafts/{draftId}` | 更新草稿 | 必须 `If-Match`；只保存草稿值，不生成提交事实 |
-| `POST /api/v1/export-drafts/{draftId}:precheck` | 发起 Agent 预检查 | `202`；绑定当前 revision/fingerprint/node/credential；需要幂等键 |
-| `GET /api/v1/prechecks/{precheckId}` | 查询预检查 | 返回分域结果、执行位置、时间、完整性和过期状态 |
-| `POST /api/v1/export-drafts/{draftId}:preview-command` | 重算命令预览 | 不解析秘密；返回只隐藏密码的有序令牌、固定 `-p ******` 占位、指纹、阻断和证据版本；实际 argv 不含 `-p` |
-| `POST /api/v1/export-drafts/{draftId}:submit` | 提交任务 | 需要 `If-Match` 和 `Idempotency-Key`；重算并原子冻结任务/审计 |
+| `POST /api/v2/task-drafts/export` | 新建草稿 | 需要 `Idempotency-Key`；只接受首条切片字段 |
+| `GET /api/v2/task-drafts/export/{draftId}` | 读取草稿 | 返回 revision、活动/阻断字段和失效原因 |
+| `PATCH /api/v2/task-drafts/export/{draftId}` | 更新草稿 | 必须 `If-Match`；只保存草稿值，不生成提交事实 |
+| `POST /api/v2/task-drafts/export/{draftId}:precheck` | 发起 Agent 预检查 | `202`；绑定当前 revision/fingerprint/node/credential；需要幂等键 |
+| `GET /api/v2/prechecks/{precheckId}` | 查询预检查 | 返回分域结果、执行位置、时间、完整性和过期状态 |
+| `POST /api/v2/task-drafts/export/{draftId}:preview` | 重算命令预览 | 不解析秘密；返回只隐藏密码的有序令牌、固定 `-p ******` 占位、指纹、阻断和证据版本；实际 argv 不含 `-p` |
+| `POST /api/v2/task-drafts/export/{draftId}:submit` | 提交任务 | 需要 `If-Match` 和 `Idempotency-Key`；重算并原子冻结任务/审计 |
 
 预检查采用轮询，不为短时操作新增 WebSocket/SSE。相同配置指纹可以在独立草稿或明确保存的新修订中创建不同任务；指纹不是业务唯一键。普通导入与导出同一草稿修订只允许冻结一个新任务，换幂等键或重新预检查不能重复冻结；冲突返回 `409 SUBMISSION_CONFLICT`。同一幂等键和相同请求摘要在当前授权仍成立时返回原任务，已消费证明过期不阻断成功回执恢复。
 
@@ -226,22 +233,22 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 | 方法与路径 | 用途 | 关键规则 |
 |---|---|---|
-| `GET /api/v1/tasks` | 授权任务列表 | 本人或 `TASK_OPERATE_BY_DATA_SOURCE` 数据源范围；`limit` 只允许 10、20、50，默认 10 的不透明游标分页；`totalPages` 只按同一授权范围与当前页大小计算，不返回全局任务总数、创建者标识、配置、命令、错误或日志；阶段/进度无可靠证据时明确返回 `UNAVAILABLE`。2026-10-14 按 DEC-050 增加 keyword、type、state、createdFrom/To、startedFrom/To、dataSourceId、environment、creatorId 筛选：只收窄授权范围，计数与列表共用同一谓词，游标绑定主体与全部条件；未知枚举、重复单值、倒置区间返回 400，非可信全局身份按他人 creatorId 返回 403。新增 displayName、冻结的 dataSourceName/environment/nodeName、dataSourceDeleted/nodeDeleted、creatorName、cancelRequested 与 availableActions；后者只是展示资格，全局只读身份不获得写操作，写接口仍各自复验 |
-| `GET /api/v1/tasks/filter-options` | 任务筛选候选 | 只取当前授权任务中出现过的数据源、节点、环境，每类至多 100 个；只有可信全局读取身份获得创建人候选；不接受查询参数 |
-| `GET /api/v1/tasks/{taskId}` | 任务概要 | 当前状态是执行事实投影，不覆盖提交快照 |
-| `GET /api/v1/tasks/{taskId}/snapshot` | 不可变配置快照 | 仅必要非敏感数据和 credential revision 引用摘要 |
-| `GET /api/v1/tasks/{taskId}/command-evidence` | 计划/实际命令证据 | 始终隐藏密码；不调用秘密解析 |
-| `GET /api/v1/tasks/{taskId}/execution` | 执行、进程和结果事实 | 不把未知证据伪装成成功/失败 |
-| `GET /api/v1/tasks/{taskId}/logs` | 日志快照查询 | `cursor` 继续固定水位，`after` 从最后可靠游标增量读取；两者主体/任务绑定且不能并用，不返回段路径、SQLite 行号或总数。正文已双层遮蔽秘密，并保留已确认的非秘密运行上下文 |
-| `GET /api/v1/tasks/{taskId}/logs/stream` | 单活动任务 SSE | 只发送已双层完成秘密遮蔽且已持久化记录；正文保留与查询相同的非秘密运行上下文。每条事件 ID 是最后可靠游标，断线使用 `Last-Event-ID` 或 `after` 续读，不把重连写成采集完整 |
-| `POST /api/v1/tasks/{taskId}/logs:download` | 同步脱敏下载 | 复用筛选和权限；服从 100,000 条/100 MiB 上限并审计 |
-| `POST /api/v1/tasks/{taskId}:cancel` | 提交有界取消意图 | 要求 CSRF、`Idempotency-Key` 和任务创建者/`TASK_OPERATE_BY_DATA_SOURCE` 范围；排队任务立即取消，运行中任务进入 `CANCELLING`，不由浏览器直接终止进程 |
+| `GET /api/v2/tasks` | 授权任务列表 | 本人或 `TASK_OPERATE_BY_DATA_SOURCE` 数据源范围；`limit` 只允许 10、20、50，默认 10 的不透明游标分页；`totalPages` 只按同一授权范围与当前页大小计算，不返回全局任务总数、创建者标识、配置、命令、错误或日志；阶段/进度无可靠证据时明确返回 `UNAVAILABLE`。2026-10-14 按 DEC-050 增加 keyword、type、state、createdFrom/To、startedFrom/To、dataSourceId、environment、creatorId 筛选：只收窄授权范围，计数与列表共用同一谓词，游标绑定主体与全部条件；未知枚举、重复单值、倒置区间返回 400，非可信全局身份按他人 creatorId 返回 403。新增 displayName、冻结的 dataSourceName/environment/nodeName、dataSourceDeleted/nodeDeleted、creatorName、cancelRequested 与 availableActions；后者只是展示资格，全局只读身份不获得写操作，写接口仍各自复验 |
+| `GET /api/v2/tasks/filter-options` | 任务筛选候选 | 只取当前授权任务中出现过的数据源、节点、环境，每类至多 100 个；只有可信全局读取身份获得创建人候选；不接受查询参数 |
+| `GET /api/v2/tasks/{taskId}` | 任务概要 | 当前状态是执行事实投影，不覆盖提交快照 |
+| `GET /api/v2/tasks/{taskId}/snapshot` | 不可变配置快照 | 仅必要非敏感数据和 credential revision 引用摘要 |
+| `GET /api/v2/tasks/{taskId}/command-evidence` | 计划/实际命令证据 | 始终隐藏密码；不调用秘密解析 |
+| `GET /api/v2/tasks/{taskId}/execution` | 执行、进程和结果事实 | 不把未知证据伪装成成功/失败 |
+| `GET /api/v2/tasks/{taskId}/logs` | 日志快照查询 | `cursor` 继续固定水位，`after` 从最后可靠游标增量读取；两者主体/任务绑定且不能并用，不返回段路径、SQLite 行号或总数。正文已双层遮蔽秘密，并保留已确认的非秘密运行上下文 |
+| `GET /api/v2/tasks/{taskId}/logs/stream` | 单活动任务 SSE | 只发送已双层完成秘密遮蔽且已持久化记录；正文保留与查询相同的非秘密运行上下文。每条事件 ID 是最后可靠游标，断线使用 `Last-Event-ID` 或 `after` 续读，不把重连写成采集完整 |
+| `POST /api/v2/tasks/{taskId}/logs:download` | 旧规划，标记 `NOT_IMPLEMENTED`；现用 `POST /api/v2/logs/tasks:download` | 复用筛选和权限；服从 100,000 条/100 MiB 上限并审计 |
+| `POST /api/v2/tasks/{taskId}:cancel` | 提交有界取消意图 | 要求 CSRF、`Idempotency-Key` 和任务创建者/`TASK_OPERATE_BY_DATA_SOURCE` 范围；排队任务立即取消，运行中任务进入 `CANCELLING`，不由浏览器直接终止进程 |
 
 首条切片历史契约没有取消、重试、重新执行、检查点继续和任务删除 API；当前 Export v1 仅新增上述单任务取消入口，重试、重新执行、检查点继续和删除仍按各自契约受限。
 
 ### 5.4.1 工具进度安全投影（2026-10-19）
 
-`GET /api/v1/tasks` 与 `GET /api/v1/tasks/{taskId}/execution` 共用 `TaskProgressRead`，只在原有授权范围内返回，沿用 `no-store`。无证据时 `stageEvidence=UNAVAILABLE`、`progressEvidence=UNAVAILABLE` 且省略 `progress`；阶段事实为 `RELIABLE/UNAVAILABLE`；数值事实为 `RELIABLE/PERCENT`。三种组合由 OpenAPI 与前端解码共同校验。
+`GET /api/v2/tasks` 与 `GET /api/v2/tasks/{taskId}/execution` 共用 `TaskProgressRead`，只在原有授权范围内返回，沿用 `no-store`。无证据时 `stageEvidence=UNAVAILABLE`、`progressEvidence=UNAVAILABLE` 且省略 `progress`；阶段事实为 `RELIABLE/UNAVAILABLE`；数值事实为 `RELIABLE/PERCENT`。三种组合由 OpenAPI 与前端解码共同校验。
 
 `progress` 只包含固定 `phase`、`updatedAt`、`incomplete`，数据阶段另有 0–100、最多两位小数的 `percent` 与安全非负整数 `completedTasks/runningTasks`；阶段完成事实不虚构百分比或计数。六种阶段为 `EXPORT_DATA/IMPORT_DATA` 和对应的 `SCHEMA_COMPLETE/RECORD_COMPLETE`。不返回原始日志、路径、对象名、ETA、行数或数据库写入量；100% 不触发成功。列表/详情使用同一投影和展示规则，失败、取消、缺口及核对中保留末次可信值。
 
@@ -249,32 +256,33 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 ## 6. Agent 协议 API
 
-所有请求使用机器凭据认证和 AS 通用信封。路径中的 ID 不能替代信封内 nodeId、agentId、bootId、requestId、租约和摘要交叉校验。
+首次关联交换后，Agent 请求使用机器凭据认证和 AS 通用信封。执行与预检查均通过 SQLite 持久租约领取。路径中的 ID 不能替代信封内 nodeId、agentId、bootId、requestId、租约和摘要交叉校验。历史预检查结果仍按原格式读取，新任务冻结要求现行完整证明。
 
 ### 6.1 既有执行协议落点
 
 | 方法与路径 | 语义 |
 |---|---|
-| `POST /agent/v1/enrollments:exchange` | `EnrollAgent`，单次关联材料换取绑定结果；无既有 Bearer，材料与机器凭据只允许请求写入，响应不回显 |
-| `POST /agent/v1/heartbeats` | `Heartbeat`；仅有效 Agent Bearer，严格 `agent-v1/HEARTBEAT` 信封和最小环境事实 |
-| `POST /agent/v1/executions:claim` | `ClaimExecution` 长轮询 |
-| `POST /agent/v1/executions/{executionId}:acknowledge-lease` | `AcknowledgeLease` |
-| `POST /agent/v1/executions/{executionId}:renew-lease` | `RenewLease` |
-| `POST /agent/v1/executions/{executionId}:poll-control` | 在同一有效租约内轮询固定取消意图；校验 execution、Agent、lease epoch、冻结信封摘要和租约有效期 |
-| `POST /agent/v1/executions/{executionId}/secret-slots:resolve` | 有效租约内解析固定秘密槽位，响应 `no-store` |
-| `POST /agent/v1/executions/{executionId}/events:append` | `AppendExecutionEvents` |
-| `POST /agent/v1/executions/{executionId}/logs:append` | LG 日志批次或 GapNotice |
-| `POST /agent/v1/executions/{executionId}:reconcile` | `ReconcileExecution` |
-| `POST /agent/v1/executions/{executionId}:release` | `ReleaseTerminalExecution` |
+| `POST /agent/v2/admissions:apply` | 首次报到与重试。机器凭据仅请求写入；202 等待审批或配置，200 返回已绑定身份与运行配置，401 拒绝 |
+| `POST /agent/v2/heartbeats` | `Heartbeat`；仅有效 Agent Bearer，严格 `agent-v2/HEARTBEAT` 信封和最小环境事实 |
+| `POST /agent/v2/executions:claim-next` | 按固定能力和当前机器租约事实在 SQLite 事务内领取。无候选返回 204 |
+| `POST /agent/v2/executions/{executionId}:acknowledge-lease` | `AcknowledgeLease` |
+| `POST /agent/v2/executions/{executionId}:renew-lease` | `RenewLease` |
+| `POST /agent/v2/executions/{executionId}:poll-control` | 在同一有效租约内轮询固定取消意图；校验 execution、Agent、lease epoch、冻结信封摘要和租约有效期 |
+| `POST /agent/v2/executions/{executionId}/secret-slots:resolve` | 有效租约内解析固定秘密槽位，响应 `no-store` |
+| `POST /agent/v2/executions/{executionId}:events:append` | `AppendExecutionEvents` |
+| `POST /agent/v2/executions/{executionId}:logs:append` | LG 已脱敏日志批次 |
+| `POST /agent/v2/executions/{executionId}:logs:gap` | 无正文的日志序号缺口 |
+| `POST /agent/v2/executions/{executionId}:reconcile` | `ReconcileExecution`（规划，未找到已接入路由） |
+| `POST /agent/v2/executions/{executionId}:release` | `ReleaseTerminalExecution`（规划，未找到已接入路由） |
 
 ### 6.2 新增预检查协议落点
 
 | 方法与路径 | 语义 |
 |---|---|
-| `POST /agent/v1/prechecks:claim-next` | `ClaimNextPrecheck`，在一个 SQLite 短事务中只领取明确绑定本节点的下一条 `EXPORT_PREFLIGHT`；严格 `agent-v1/EXPORT_PREFLIGHT_CLAIM_NEXT` 信封只允许固定 capability，不接受 precheckId、leaseId、路径、命令、SQL 或秘密；无工作返回 `204 No Content` 且不写回执，成功响应返回冻结 binding、bindingDigest、六项 checkSet 和 `realExecutionEnabled=false` |
-| `POST /agent/v1/prechecks/{precheckId}:acknowledge-lease` | 严格 `agent-v1/EXPORT_PREFLIGHT_ACKNOWLEDGE_LEASE` 信封；确认 leaseId、leaseEpoch 和 bindingDigest，不重新发送或修改 binding |
-| `POST /agent/v1/prechecks/{precheckId}/secret-slots:resolve` | 只解析已确认租约的固定 `DATABASE_CONNECTION`，或仅在对象存储输出的 `STORAGE_AUTH` 阶段解析冻结的 `STORAGE_CREDENTIAL`；两个槽位分别使用 requestId/摘要/回执，响应 `no-store` 且只短时存在于 Agent 内存 |
-| `POST /agent/v1/prechecks/{precheckId}:complete` | 严格 `agent-v1/EXPORT_PREFLIGHT_COMPLETE` 信封；按固定顺序提交六项 `{check,status,evidenceCode}`，不接收独立 `succeeded`、任意文件、SQL、路径或命令 |
+| `POST /agent/v2/prechecks:claim-next` | `ClaimNextPrecheck`，在一个 SQLite 短事务中只领取明确绑定本节点的下一条 `EXPORT_PREFLIGHT`；严格 `agent-v2/EXPORT_PREFLIGHT_CLAIM_NEXT` 信封只允许固定 capability，不接受 precheckId、leaseId、路径、命令、SQL 或秘密；无工作返回 `204 No Content` 且不写回执，成功响应返回冻结 binding、bindingDigest、六项 checkSet |
+| `POST /agent/v2/prechecks/{precheckId}:acknowledge-lease` | 严格 `agent-v2/EXPORT_PREFLIGHT_ACKNOWLEDGE_LEASE` 信封；确认 leaseId、leaseEpoch 和 bindingDigest，不重新发送或修改 binding |
+| `POST /agent/v2/prechecks/{precheckId}/secret-slots:resolve` | 只解析已确认租约的固定 `DATABASE_CONNECTION`，或仅在对象存储输出的 `STORAGE_AUTH` 阶段解析冻结的 `STORAGE_CREDENTIAL`；两个槽位分别使用 requestId/摘要/回执，响应 `no-store` 且只短时存在于 Agent 内存 |
+| `POST /agent/v2/prechecks/{precheckId}:complete` | 严格 `agent-v2/EXPORT_PREFLIGHT_COMPLETE` 信封；按固定顺序提交六项 `{check,status,evidenceCode}`，不接收独立 `succeeded`、任意文件、SQL、路径或命令 |
 
 预检查和正式执行分别领取；Agent 同时只运行一个执行工作，预检查是否占用空闲容量由固定规则决定。控制面不主动连接 Agent，不增加入站端口。
 
@@ -284,8 +292,8 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 
 ### 6.3 关联与心跳的 G2 边界
 
-- Agent 本地状态只能通过 HTTPS、证书链与主机名验证访问控制面；可选 CA 文件必须是本机绝对路径，禁止 HTTP、代理、重定向和跳过 TLS 校验；
-- 关联材料和机器凭据只在 HTTP 边界的短时字节缓冲中存在。控制面只持久化 SHA-256 摘要，Agent 本机只以 AES-GCM 加密状态保存；
+- Agent 只向已配置的 HTTP 地址发送请求，关联后地址保存在受保护的机器身份中；禁止代理和重定向；
+- 机器凭据只在 HTTP 边界的短时字节缓冲中存在。控制面只持久化 SHA-256 摘要，Agent 本机只以 AES-GCM 加密状态保存；
 - 关联交换的响应丢失允许同一 `requestId` 重试。心跳保存最后一份请求标识和稳定摘要：同一请求重放返回原 `factsRevision`，同一标识但内容不同返回 `409 AGENT_HEARTBEAT_CONFLICT`；
 - 环境摘要包含平台、Agent 版本、观测时间、Worker 容量、CPU/内存百分比及物理内存总量/可用量。浏览器授权节点摘要可选成对返回 `memoryTotalBytes/memoryAvailableBytes`：总量为正、可用量为非负安全整数且不超过总量，真实零可用量保留；旧 Agent 缺总量或非法采样整对省略，客户端拒绝部分缺失或精度溢出。已用量只由同一采样相减，不从百分比或执行预算反推。它不含工具或 Java 路径、磁盘路径、数据库连接、密码、命令、日志或任意文件内容；
 - 关联、心跳、平台匹配或容量可用都不等于 `EXPORT_PREFLIGHT` 成功。节点的 `environmentStatus` 在固定检查完成前始终为 `NOT_CHECKED`，任务接收保持关闭。
@@ -373,7 +381,7 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 | `data_sources` | 非敏感连接、环境、状态、revision、最近测试摘要 | 名称按规范唯一；密码不在本表；引用后归档 |
 | `credential_revisions` | AES-GCM 密文、nonce、keyId、AAD 元数据和状态 | credentialId+revision 唯一；绑定 dataSourceId |
 | `execution_nodes` | G2 节点声明配置、管理状态、平台和允许根目录 | 创建固定 `DISABLED`；声明配置与 Agent 在线、环境和容量事实分开，浏览器不能修改管理状态 |
-| `agent_enrollment_tokens` | 一次性关联材料摘要、过期和消费事实 | 只存单向摘要；单次原子消费 |
+| `agent_admissions` | 机器申请、摘要、来源、最近报到和审批状态 | 仅保存单向凭据摘要；同一身份不得重复绑定，删除节点保留撤销记录 |
 | `agents` | agentId、nodeId、凭据校验材料、boot/心跳/容量当前事实 | 一个有效 Agent 绑定一个节点；不存机器凭据原值 |
 | `export_drafts` | 所有者、revision、首条切片草稿 JSON 和失效摘要 | 乐观锁；可编辑；不含密码 |
 | `precheck_runs` | 草稿/指纹/节点/credential 绑定、节点事实版本、bindingDigest、领取 Agent、短租约、检查项 JSON、状态和有效期 | 不创建 TaskExecution；结果只对精确 binding、当前 epoch 和控制面时钟有效 |
@@ -536,8 +544,8 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 | ID | 评审项 | 建议结论 | 状态 |
 |---|---|---|---|
 | AD-R01 | 切片范围 | 只定义数据源、最小节点声明配置、单表 CSV 草稿/预检查/提交、执行、任务和日志接口/数据 | 已确认 |
-| AD-R02 | 接口域 | 浏览器 `/api/v1` 与 Agent `/agent/v1` 分离认证和模型 | 已确认 |
-| AD-R03 | API 格式 | HTTPS、UTF-8 JSON、UTC、随机 UUID、OpenAPI、不透明游标和 no-store | 已确认 |
+| AD-R02 | 接口域 | 浏览器 `/api/v2` 与 Agent `/agent/v2` 分离认证和模型 | 已确认 |
+| AD-R03 | API 格式 | HTTP、UTF-8 JSON、UTC、随机 UUID、OpenAPI、不透明游标和 no-store | 已确认 |
 | AD-R04 | 授权 | 身份、固定能力和对象范围同时校验；无权对象默认 404，失败关闭 | 已确认 |
 | AD-R05 | 错误 | 使用稳定错误码和安全详情，不返回 SQL、堆栈、路径、秘密或枚举差异 | 已确认 |
 | AD-R06 | 乐观并发 | 数据源/草稿使用 revision + If-Match；旧 revision 返回 412 | 已确认 |
@@ -551,7 +559,7 @@ V1.0 不建设用户名密码库、组织、用户组、自定义角色或 IAM �
 | AD-R14 | 最小表集 | 采用第 10 节 `0001` 的 20 表基线及 `0007` 后当前 21 张窄表，不为全 V1.0 或每次心跳/连接测试建表 | 已确认 |
 | AD-R15 | 不可变/唯一约束 | task、事件、审计、封段不可变；execution/task、eventSeq、lease 和日志批次由约束保护 | 已确认 |
 | AD-R16 | 事务 | 业务与审计原子；外部 I/O、长轮询、工具运行和 fsync 不占 SQLite 写事务 | 已确认 |
-| AD-R17 | SQLite 运行 | 本机单实例、WAL、FULL、foreign_keys、5 秒 busy、单写有界读 | 已确认 |
+| AD-R17 | SQLite 运行 | 本机单实例、WAL、FULL、foreign_keys、5 秒 busy、单写有界读；控制面在打开 SQLite 和恢复日志前取得数据目录的跨进程锁 | 已确认 |
 | AD-R18 | 迁移与备份 | 前向校验和 SQL 迁移；升级前一致备份；不改历史迁移、不自动 down migration | 已确认 |
 | AD-R19 | 认证未决边界 | 不信任任意用户头；会话接入和首次管理员继续作为独立生产阻断 | 已确认 |
 | AD-R20 | 平台门禁 | Windows 和三个麒麟目标分别验证初始化、迁移、并发、事件、备份恢复和安全 | 已确认 |

@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -11,7 +12,7 @@ test('权限目录首次读取使用骨架，不提前显示空目录或挂载�
   await permissionFixture(page)
   let release = () => {}
   const pending = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/api/v1/access-control/subjects?*', async route => { await pending; return route.fallback() })
+  await page.route('**/api/v2/access-control/subjects?*', async route => { await pending; return route.fallback() })
   try {
     await page.goto('/settings/access-control')
     await expect(page.getByRole('status', { name: '正在读取用户权限', exact: true })).toBeVisible()
@@ -66,15 +67,15 @@ test('原生 200% 缩放中保存、取消和确认保持可见并可键盘操�
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker')
     const page = await context.newPage()
     await permissionFixture(page)
-    await page.goto('http://127.0.0.1:15174/settings/access-control')
+    await page.goto(platformTestOrigin() + '/settings/access-control')
     await expect(page.getByText('本页 3 位用户')).toBeVisible()
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const target = (await api.tabs.query({})).find(tab => tab.url.includes('15174'))
+      const target = (await api.tabs.query({})).find(tab => tab.url?.startsWith(origin + '/'))
       if (!target) throw new Error('隔离页面不存在')
       await api.tabs.setZoom(target.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     const navigation = page.getByRole('button', { name: '系统管理', exact: true })
     await navigation.focus()

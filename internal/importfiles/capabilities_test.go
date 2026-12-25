@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 func Test受控压缩映射完整摘要与损坏负例(t *testing.T) {

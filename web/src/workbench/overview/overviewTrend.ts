@@ -6,6 +6,7 @@ export const overviewTrendSeries = [
   { key: 'total', label: '终态总数', state: '', className: 'trend-total' },
   { key: 'succeeded', label: '成功', state: 'SUCCEEDED', className: 'trend-succeeded' },
   { key: 'failed', label: '失败', state: 'FAILED', className: 'trend-failed' },
+  { key: 'timedOut', label: '已超时', state: 'TIMED_OUT', className: 'trend-timeout' },
 ] as const
 
 /** 图例系列与任务终态筛选保持同一业务语义。 */
@@ -67,10 +68,10 @@ export function overviewTrendAreaPath(buckets: readonly OverviewBucket[], maximu
   return `${overviewTrendPath(buckets, 'total', maximum)} L${overviewTrendX(buckets, buckets.length - 1)},204 L${overviewTrendX(buckets, 0)},204 Z`
 }
 
-/** 下钻只接受当前会话中的窗口和三类已有终态，保持服务端半开区间与授权读取。 */
+/** 下钻只接受当前会话中的窗口和四类终态，保持服务端半开区间与授权读取。 */
 export function overviewTrendQuery(session: OverviewTrendSession, selectedFrom: string, state: string): LocationQuery | null {
   const bucket = selectedFrom ? session.buckets.find(item => item.from === selectedFrom) : undefined
-  if (selectedFrom && !bucket || !['', 'SUCCEEDED', 'FAILED', 'CANCELLED'].includes(state)) return null
+  if (selectedFrom && !bucket || !['', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(state)) return null
   const from = bucket?.from ?? session.buckets[0]?.from, to = bucket?.to ?? session.buckets.at(-1)?.to
   if (!from || !to || !(Date.parse(from) < Date.parse(to))) return null
   return { finishedFrom: from, finishedTo: to, ...(state ? { state } : {}) }

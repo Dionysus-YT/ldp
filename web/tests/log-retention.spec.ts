@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -84,7 +85,7 @@ test('普通日志编辑可用键盘完成且取消清空原因', async ({ page 
 test('读取中不显示猜测值，读取完成才可编辑', async ({ page }, info) => {
   let release!: () => void
   const pending = new Promise<void>(yes => { release = yes })
-  await page.route('**/api/v1/settings/log-retention', async route => { await pending; await route.fulfill({ json: { item: retentionPolicy() } }) })
+  await page.route('**/api/v2/settings/log-retention', async route => { await pending; await route.fulfill({ json: { item: retentionPolicy() } }) })
   await page.goto('/settings/platform'); await expect(page.getByRole('status')).toContainText('正在读取当前策略')
   await expect(page.getByRole('spinbutton', { name: '普通日志保留天数' })).toHaveCount(0); await expect(page.getByRole('button', { name: '编辑普通日志策略' })).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('retention-loading.png'), fullPage: true })
@@ -108,15 +109,15 @@ test('普通日志策略在原生 200% 缩放下可编辑、确认与保存', as
   const context = await chromium.launchPersistentContext(profilePath, { channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] })
   try {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage()
-    await logRetentionFixture(page); await page.goto('http://127.0.0.1:15174/settings/platform')
+    await logRetentionFixture(page); await page.goto(platformTestOrigin() + '/settings/platform')
     await expect(page.getByRole('spinbutton', { name: '普通日志保留天数' })).toHaveValue('30')
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const tab = (await api.tabs.query({})).find(item => item.url.includes('15174'))
+      const tab = (await api.tabs.query({})).find(item => item.url?.startsWith(origin + '/'))
       if (!tab) throw new Error('隔离测试页面不存在')
       await api.tabs.setZoom(tab.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     await page.getByRole('button', { name: '编辑普通日志策略' }).click()
     await expect(page.getByRole('spinbutton', { name: '普通日志保留天数' })).toBeFocused()

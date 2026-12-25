@@ -7,7 +7,7 @@ import { importObjectLabels } from '../normalImportOptions'
 import type { NormalImportObjectsModel } from '../normalImportStepModels'
 
 const props = defineProps<{ model: NormalImportObjectsModel }>()
-const { form, fieldPrefix, traits, currentFormat, availableObjectTypes, selectScope, fieldError } = toRefs(props.model)
+const { form, fieldPrefix, selectedSource, traits, currentFormat, availableObjectTypes, selectScope, fieldError } = toRefs(props.model)
 </script>
 
 <template>
@@ -15,6 +15,10 @@ const { form, fieldPrefix, traits, currentFormat, availableObjectTypes, selectSc
     <div class="normal-import-field-group">
       <h3>目标对象</h3>
       <Form layout="vertical">
+        <FormItem required :html-for="fieldPrefix + '-database'" :validate-status="fieldError('database') ? 'error' : undefined" :help="fieldError('database')">
+          <template #label><span>目标数据库 / Schema</span><NormalImportParameterHint name="database" /></template>
+          <Input :id="fieldPrefix + '-database'" v-model:value="form.database" aria-label="目标数据库 / Schema" :disabled="!selectedSource" placeholder="填写目标数据库或 Schema" />
+        </FormItem>
         <FormItem label="导入范围" required :validate-status="fieldError('scope') ? 'error' : undefined" :help="fieldError('scope')">
           <RadioGroup :value="form.scope" class="normal-import-inline-options" role="radiogroup" aria-label="导入范围" @update:value="selectScope"><span class="normal-import-option-control"><Radio value="ALL">全部对象</Radio><NormalImportParameterHint name="all" /></span><Radio value="SPECIFIC">指定对象</Radio></RadioGroup>
         </FormItem>

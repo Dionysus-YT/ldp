@@ -12,16 +12,25 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 // MaxFiles 限制一次检查与协议证据大小；超限失败关闭，不能截断后宣称完整。
 const MaxFiles = 1024
+
+// ErrIncompleteInput 仅表示扫描完成后未得到符合当前导入配置的完整集合。
+var ErrIncompleteInput = errors.New("没有完整匹配当前内容与对象的文件集合")
+
+// ErrInputPathUnavailable 不区分目录不存在、越界和无权访问，避免泄露节点目录事实。
+var ErrInputPathUnavailable = errors.New("导入输入路径无法安全访问")
 
 // File 是受限相对路径及可复核输入事实，不包含文件内容或机器绝对路径。
 type File struct {
@@ -53,6 +62,12 @@ type ExecutionInput struct {
 	Manifest Manifest            `json:"manifest"`
 }
 
+type scanFile struct {
+	name string
+	info fs.FileInfo
+	fact File
+}
+
 // Scan 从允许根目录内读取匹配文件的摘要；任何链接、越界、变化、超限或取消都不能产生成功清单。
 func Scan(ctx context.Context, c importdomain.Config, allowedRoots []string) (Manifest, error) {
 	var filter *regexp.Regexp
@@ -76,7 +91,7 @@ func Scan(ctx context.Context, c importdomain.Config, allowedRoots []string) (Ma
 		manifest.Digest = boundManifestDigest(manifest)
 	}
 	if !manifest.Valid(c) {
-		return Manifest{}, errors.New("没有完整匹配当前内容与对象的文件集合")
+		return Manifest{}, ErrIncompleteInput
 	}
 	return manifest, nil
 }
@@ -92,10 +107,11 @@ func ScanMatched(ctx context.Context, path string, allowedRoots []string, matche
 	}
 	inputRoot, relative, err := openBounded(path, allowedRoots)
 	if err != nil {
-		return Manifest{}, errors.New("导入输入路径无法安全访问")
+		return Manifest{}, ErrInputPathUnavailable
 	}
 	defer inputRoot.Close()
-	var files []File
+	var candidates []scanFile
+	var totalBytes int64
 	entries := 0
 	var walk func(string, int) error
 	walk = func(name string, depth int) error {
@@ -140,7 +156,7 @@ func ScanMatched(ctx context.Context, path string, allowedRoots []string, matche
 		if !match {
 			return nil
 		}
-		if len(files) >= MaxFiles {
+		if len(candidates) >= MaxFiles {
 			return errors.New("导入文件数量超限")
 		}
 		recordPath, err := filepath.Rel(relative, name)
@@ -154,57 +170,132 @@ func ScanMatched(ctx context.Context, path string, allowedRoots []string, matche
 		if !safeRelative(recordPath) {
 			return errors.New("导入相对路径无效")
 		}
-		file, err := inputRoot.Open(name)
-		if err != nil {
-			return errors.New("导入文件不可读")
+		if info.Size() < 0 || totalBytes > int64(^uint64(0)>>1)-info.Size() {
+			return errors.New("导入文件总量越界")
 		}
-		hash := sha256.New()
-		buffer := make([]byte, 64<<10)
-		for {
-			if err := ctx.Err(); err != nil {
-				file.Close()
-				return err
-			}
-			n, readErr := file.Read(buffer)
-			if n > 0 {
-				_, _ = hash.Write(buffer[:n])
-			}
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
-			if readErr != nil {
-				file.Close()
-				return errors.New("导入文件读取失败")
-			}
-		}
-		after, err := file.Stat()
-		file.Close()
-		if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
-			return errors.New("导入文件在检查期间变化")
-		}
-		files = append(files, File{Path: recordPath, Kind: kind, Object: object, Size: info.Size(), Modified: info.ModTime().UnixNano(), SHA256: hex.EncodeToString(hash.Sum(nil))})
+		totalBytes += info.Size()
+		candidates = append(candidates, scanFile{
+			name: name, info: info,
+			fact: File{Path: recordPath, Kind: kind, Object: object, Size: info.Size(), Modified: info.ModTime().UnixNano()},
+		})
 		return nil
 	}
 	if err := walk(relative, 0); err != nil {
 		return Manifest{}, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	manifest := Manifest{Files: files, FileCount: len(files)}
-	manifest.MetadataDigest, err = inputMetadataDigest(ctx, inputRoot, relative)
+	files, err := hashScanFiles(ctx, inputRoot, candidates, totalBytes)
 	if err != nil {
 		return Manifest{}, err
 	}
-	for _, file := range files {
-		if file.Size < 0 || manifest.TotalBytes > int64(^uint64(0)>>1)-file.Size {
-			return Manifest{}, errors.New("导入文件总量越界")
-		}
-		manifest.TotalBytes += file.Size
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	manifest := Manifest{Files: files, FileCount: len(files), TotalBytes: totalBytes}
+	manifest.MetadataDigest, err = inputMetadataDigest(ctx, inputRoot, relative)
+	if err != nil {
+		return Manifest{}, err
 	}
 	manifest.Digest = manifestDigest(files, manifest.MetadataDigest)
 	return manifest, nil
 }
 
-// Valid 在协议与控制面复核受限清单，拒绝截断、重复、错误摘要、缺失内容或任意路径。
+// hashScanFiles 先完成有界枚举，再对独立文件并行计算原有全量摘要。单文件与小集合沿用串行。
+func hashScanFiles(ctx context.Context, root *os.Root, candidates []scanFile, totalBytes int64) ([]File, error) {
+	if len(candidates) == 0 {
+		return nil, ctx.Err()
+	}
+	files := make([]File, len(candidates))
+	workers := 1
+	bufferBytes := 64 << 10
+	if totalBytes >= 32<<20 {
+		bufferBytes = 256 << 10
+	}
+	if bufferBytes > 64<<10 && len(candidates) > 1 {
+		workers = min(2, runtime.GOMAXPROCS(0))
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var next atomic.Int32
+	var work sync.WaitGroup
+	var failed sync.Once
+	var firstErr error
+	hashFiles := func() {
+		buffer := make([]byte, bufferBytes)
+		for index := int(next.Add(1) - 1); index < len(candidates) && ctx.Err() == nil; index = int(next.Add(1) - 1) {
+			fact, err := candidates[index].hash(ctx, root, buffer)
+			if err != nil {
+				failed.Do(func() {
+					firstErr = err
+					cancel()
+				})
+				return
+			}
+			files[index] = fact
+		}
+	}
+	if workers == 1 {
+		hashFiles()
+	} else {
+		for range workers {
+			work.Go(hashFiles)
+		}
+		work.Wait()
+	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return files, ctx.Err()
+}
+
+func (candidate scanFile) hash(ctx context.Context, root *os.Root, buffer []byte) (File, error) {
+	if err := ctx.Err(); err != nil {
+		return File{}, err
+	}
+	file, err := root.Open(candidate.name)
+	if err != nil {
+		return File{}, errors.New("导入文件不可读")
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !candidate.matches(opened) {
+		return File{}, errors.New("导入文件在检查期间变化")
+	}
+	hash := sha256.New()
+	var readBytes int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return File{}, err
+		}
+		n, readErr := file.Read(buffer)
+		if int64(n) > candidate.fact.Size-readBytes {
+			return File{}, errors.New("导入文件在检查期间变化")
+		}
+		readBytes += int64(n)
+		if n > 0 {
+			_, _ = hash.Write(buffer[:n])
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return File{}, errors.New("导入文件读取失败")
+		}
+	}
+	after, err := file.Stat()
+	if err != nil || readBytes != candidate.fact.Size || !candidate.matches(after) {
+		return File{}, errors.New("导入文件在检查期间变化")
+	}
+	current, err := root.Lstat(candidate.name)
+	if err != nil || !candidate.matches(current) {
+		return File{}, errors.New("导入文件在检查期间变化")
+	}
+	candidate.fact.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	return candidate.fact, nil
+}
+
+func (candidate scanFile) matches(info fs.FileInfo) bool {
+	return info.Mode().IsRegular() && os.SameFile(candidate.info, info) && candidate.info.Size() == info.Size() && candidate.info.ModTime().Equal(info.ModTime())
+}
+
+// Valid 在协议与服务端复核受限清单，拒绝截断、重复、错误摘要、缺失内容或任意路径。
 func (m Manifest) Valid(c importdomain.Config) bool {
 	if m.FileCount < 1 || m.FileCount > MaxFiles || m.FileCount != len(m.Files) {
 		return false

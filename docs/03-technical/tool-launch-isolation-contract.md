@@ -1,5 +1,9 @@
 # OBDUMPER 跨平台隔离启动入口契约
 
+导出任务的本机输出、显式日志和临时目录沿用预检查的允许根与实际路径解析。Agent 在解析执行凭据前核对一次，并在固定 Java 版本检查之后、创建工具进程前再次核对；解析失败时拒绝启动。命令仍保留原始目录参数，待创建目录核对最近可解析的既有父级。
+
+> 2026-11-04 三平台真实能力装配：Windows AMD64、Linux AMD64/ARM64 按各自官方 4.3.5 默认脚本选择固定 Java 主类与参数。Linux 使用递归排序的包内 JAR、conf 与冒号分隔，不包含当前目录、Windows Hadoop 属性或实验性线程调参；旁路额外固定主包优先和私有日志资源。Java 版本探测复用 8 秒、16 KiB 上限及进程树监管；上下文停止和显式取消均回收整棵树。任务级秘密、日志、JVM 临时文件及堆转储继续隔离。新安装默认启用三类任务，目标机与真实工具验收仍按[三平台记录](evidence/three-platform-execution-2026-11-04.md)区分。
+
 > 2026-10-26 后续真实验收已完成当前选定场景，更新下条等待登录/零任务状态。默认/显式日志、压缩和完整整库内容已有实证；固定 JVM UTF-8 与 Windows Java 8 argv 无损往返保护已安装，实际不可表示参数在创建工具进程前拒绝。20 个代表场景 19 PASS、1 个 `retain-schema` 内容失败；历史全矩阵和完整门禁不提升，见[实际验收](evidence/export-runtime-acceptance-2026-10-26.md)。
 
 > 2026-10-26 后续安装：用户已授权真实验证，当前源码已按原入口安装并恢复两端，原身份、机器凭据、配置、CA 与授权保留。真实 Java 8/原 JAR 的 snappy、zstd 1/22 私有临时目录合成往返通过；平台任务尚因重启后缺少正常登录会话而未执行。不能由依赖检查推导默认日志或压缩任务可用，下条本地整改范围保留为当时记录，现役状态见[后续证据](evidence/export-runtime-real-2026-10-26.md)。
@@ -8,9 +12,9 @@
 
 > 2026-10-22 旁路日志隔离：Windows 固定 4.3.5 启动仍以已核验主 JAR 优先，排除当前工作目录。execution 私有 runtime 排他创建固定、逐字节校验的 `direct-load-log4j2.xml`，只向受控 stdout 输出；同一配置经 SOFA `logging.config.com.alipay.remoting` 供 Bolt 使用，runtime 仅在主包和 lib 后加入类路径用于该资源。官方 LoadClient 会覆盖全局 `logging.path`，不能只靠 JVM 默认目录防止 Bolt 写回输入目录；表客户端独立日志路径绑定私有 raw-logs。配置内容和资源名由平台固定，任务不能提供类、配置或路径。stdout 继续双层脱敏，私有文件沿用 execution 清理边界；普通导入/导出启动不变。
 
-> 2026-10-16 普通导入执行补充（替代下方 G2 状态）：独立开关和显式类型领取后只启动固定 `com.oceanbase.tools.loaddump.cmd.Obloader`。Windows 单独复刻 obloader.bat 的 fs.page/file.split/dry.run/rebalance.import 属性，不混入导出属性或旁路参数；共享的仅 JVM、安全材料与平台进程隔离。启动前复核冻结配置和文件，拒绝 sys/存储槽位；结果不采用输入计数，固定工具完成证据、受控退出及完整日志共同核对。`NormalImportProbe` v10 保持只读，`load.ckpt` 继续未接入。实际安装与验证见[执行证据](evidence/normal-import-execution-2026-10-16.md)。
+> 2026-10-16 普通导入执行补充（替代下方 G2 状态）：按显式类型领取后只启动固定 `com.oceanbase.tools.loaddump.cmd.Obloader`。Windows 单独复刻 obloader.bat 的 fs.page/file.split/dry.run/rebalance.import 属性，不混入导出属性或旁路参数；共享的仅 JVM、安全材料与平台进程隔离。启动前复核冻结配置和文件，拒绝 sys/存储槽位；结果不采用输入计数，固定工具完成证据、受控退出及完整日志共同核对。`NormalImportProbe` v10 保持只读，`load.ckpt` 继续未接入。实际安装与验证见[执行证据](evidence/normal-import-execution-2026-10-16.md)。
 
-> 2026-10-16 普通导入 G2 边界：本契约现有执行入口仍只领取 `OBDUMPER_EXPORT`，普通导入不得复用它启动 OBDUMPER。普通导入工具项只检查固定安装布局；数据库、授权和映射由另一固定 Java 8 主类 `com.obdataorch.jdbcprobe.NormalImportProbe`（现行 v10）只读检查，仍仅加载已核验的 `oceanbase-client-2.4.14.jar`。v10 增加逐表基本权限、定义/数据用途及固定原因，拒绝旧帧、越界权限与额外内容，Go 与内嵌 JAR 配套更新；导出探针协议不变。运行须同时有显式本机开关、固定运行时及完整导入租约；使用一次业务槽位、私有工作区、有界 stdin/stdout、超时和清零，禁止传入文件 SQL、路径、自由 URL/主类/驱动。独立 OBLOADER Worker、成功证据、日志/结果与 `load.ckpt` 恢复尚未实现，当前不可据只读探针或冻结快照宣称可执行。见[普通导入技术契约](normal-import-contract.md)。
+> 2026-10-16 普通导入 G2 边界：本契约现有执行入口仍只领取 `OBDUMPER_EXPORT`，普通导入不得复用它启动 OBDUMPER。普通导入工具项只检查固定安装布局；数据库、授权和映射由另一固定 Java 8 主类 `com.obdataorch.jdbcprobe.NormalImportProbe`（现行 v10）只读检查，仍仅加载已核验的 `oceanbase-client-2.4.14.jar`。v10 增加逐表基本权限、定义/数据用途及固定原因，拒绝旧帧、越界权限与额外内容，Go 与内嵌 JAR 配套更新；导出探针协议不变。运行须同时有固定运行时及完整导入租约；使用一次业务槽位、私有工作区、有界 stdin/stdout、超时和清零，禁止传入文件 SQL、路径、自由 URL/主类/驱动。独立 OBLOADER Worker、成功证据、日志/结果与 `load.ckpt` 恢复尚未实现，当前不可据只读探针或冻结快照宣称可执行。见[普通导入技术契约](normal-import-contract.md)。
 
 2026-10-13 sys 参数增量：附加表定义信息任务复用唯一冻结 argv 和直接 Java 启动。普通 sys 账号由安全事实派生到官方 --sys-user，显示形态遮蔽；sys 密码与业务密码写入同一 execution 私有 RSA 加密配置，各用官方属性 oceanbase.jdbc.sys.password / oceanbase.jdbc.password，两个密码均不进入 argv/环境。Agent 在写入安全材料前复核参数与 sys 槽位对应关系，失败不上进程；进程收尾沿用既有清零与工作区清理。JDBC v6 探针使用重建的固定内嵌 JAR，只进行受限只读参数检查。仅 Java 8 合成验证，不表示官方工具或目标系统实测通过。
 
@@ -200,6 +204,8 @@ Agent 的 Windows 4.3.5 启动配置逐项复刻 `bin/windows/obdumper.bat` 的 
 - 保留 Linux 脚本专属的已发现系统属性，不擅自与 Windows 合并；
 - 不使用共享 `<tool>/conf/security.properties`，由任务属性指向 execution 私有配置；
 - Java 进程不经过 Bash/`eval`；
+- 安装版以自身私有 `data/` 作为运行时 HOME；读取已关联运行时后先创建受限工作区根目录，环境检查及固定版本探针不依赖首个任务先行创建目录，创建失败继续阻断；
+- 计划命令展示沿用唯一生成器的 Linux 引号规则。密码证据只认可精确 `******` 或 `'******'` 占位符，不接受带引号的真实值、附加字符或额外密码选项；
 - Linux AMD64 和 ARM64 可以共用逻辑配置，但必须分别保存实机验证结果，不能以交叉编译替代。
 
 ## 9. 内存、GC 与堆转储

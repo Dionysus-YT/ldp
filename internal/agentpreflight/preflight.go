@@ -7,15 +7,15 @@ import (
 	"errors"
 	"strings"
 
-	"ob-data-orch/internal/agentstate"
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/directload"
-	"ob-data-orch/internal/executionbudget"
-	"ob-data-orch/internal/exportobject"
-	"ob-data-orch/internal/importdomain"
-	"ob-data-orch/internal/importfiles"
-	"ob-data-orch/internal/outputpath"
-	"ob-data-orch/internal/precheckcontract"
+	"ldp/internal/agentstate"
+	"ldp/internal/commandgen"
+	"ldp/internal/directload"
+	"ldp/internal/executionbudget"
+	"ldp/internal/exportobject"
+	"ldp/internal/importdomain"
+	"ldp/internal/importfiles"
+	"ldp/internal/outputpath"
+	"ldp/internal/precheckcontract"
 )
 
 var (
@@ -40,8 +40,8 @@ const (
 	CheckDatabaseConnectivity CheckID = "DATABASE_CONNECTIVITY"
 	CheckObjectAccess         CheckID = "OBJECT_ACCESS"
 	CheckToolEnvironment      CheckID = "TOOL_ENVIRONMENT"
-	// CheckNodeResource 复核控制面计算的静态堆与节点总额度，不预留执行资源。
-	// CheckNodeResource 表示基于控制面静态政策的 JVM 资源资格，不预留实时资源。
+	// CheckNodeResource 复核服务端计算的静态堆与节点总额度，不预留执行资源。
+	// CheckNodeResource 表示基于服务端静态政策的 JVM 资源资格，不预留实时资源。
 	CheckNodeResource   CheckID = "NODE_RESOURCE"
 	CheckOutputPath     CheckID = "OUTPUT_PATH"
 	CheckOutputEmpty    CheckID = "OUTPUT_EMPTY"
@@ -103,7 +103,7 @@ func (kind OutputKind) IsStorageOutput() bool {
 }
 
 // StorageTarget 是对象存储输出任务的最小非秘密预检查输入。
-// URI 是受控存储 URI（无密钥参数）；Endpoint 由控制面从 URI 参数解析（可能为空，空表示无法确定探测目标）；
+// URI 是受控存储 URI（无密钥参数）；Endpoint 由服务端从 URI 参数解析（可能为空，空表示无法确定探测目标）；
 // TmpPath 是 --tmp-path 本地临时分块目录（可空，空表示空间检查无法定位卷）。
 type StorageTarget struct {
 	Provider string
@@ -175,7 +175,7 @@ type Request struct {
 	IncludeColumnNames []string
 	ExcludeColumnNames []string
 	Partitions         []string
-	// ResourceRequirement 由控制面计算，Agent 不得选择预算政策。
+	// ResourceRequirement 由服务端计算，Agent 不得选择预算政策。
 	ResourceRequirement *executionbudget.PreflightRequirement
 	AllowedRoots        []string
 	ActiveExecution     bool
@@ -450,7 +450,7 @@ func validateRequest(request Request) error {
 	}
 	if request.OutputKind.IsStorageOutput() {
 		// EX-I6：对象存储输出的路径字段承载受控 URI（非本地目录）；本地 OUTPUT_PATH 语义不适用。
-		// StorageTarget.URI 必须与控制面下发的 OutputPath 完全一致，防止目标段被替换为另一条 URI。
+		// StorageTarget.URI 必须与服务端下发的 OutputPath 完全一致，防止目标段被替换为另一条 URI。
 		if request.StorageTarget == nil || request.StorageTarget.URI != request.OutputPath || !validStorageTarget(request, request.OutputKind, request.StorageTarget) || !validStorageURI(request.OutputPath) {
 			return ErrInvalidRequest
 		}
@@ -483,7 +483,7 @@ func validStorageTarget(request Request, kind OutputKind, target *StorageTarget)
 }
 
 // validStorageURI 只做结构失败关闭：非空、长度上限且不含控制字符。
-// 受控 URI 的 scheme/参数白名单由控制面在草稿创建时校验，Agent 不重新解释 URI 语义。
+// 受控 URI 的 scheme/参数白名单由服务端在草稿创建时校验，Agent 不重新解释 URI 语义。
 func validStorageURI(value string) bool {
 	return value != "" && len(value) <= 4096 && !strings.ContainsAny(value, "\x00\r\n")
 }

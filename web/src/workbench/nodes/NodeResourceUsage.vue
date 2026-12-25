@@ -2,13 +2,14 @@
 import { Progress as AProgress, Tooltip as ATooltip } from 'ant-design-vue'
 import { computed } from 'vue'
 import type { ExecutionNodeSummary } from '@/api/browser'
-import { resourceCapacity, resourceCapacityLabel, resourcePercentage, resourceUsageColor, type NodeDiskUsage } from './nodeResourcePresentation'
+import { nodeDiskUsage, resourceCapacity, resourceCapacityLabel, resourcePercentage, resourceUsageColor, type NodeDiskUsage } from './nodeResourcePresentation'
 
 const props = defineProps<{ node: ExecutionNodeSummary; diskUsage?: NodeDiskUsage; expanded?: boolean }>()
+const disk = computed(() => props.diskUsage ?? nodeDiskUsage(props.node.diskUsage ? [props.node.diskUsage] : undefined))
 const readings = computed(() => [
   { label: 'CPU', percent: resourcePercentage(props.node.agentFacts?.cpuUsagePercent), capacity: undefined },
   { label: '内存', percent: resourcePercentage(props.node.agentFacts?.memoryUsagePercent), capacity: resourceCapacityLabel(resourceCapacity(props.node.agentFacts?.memoryTotalBytes, props.node.agentFacts?.memoryAvailableBytes)) },
-  { label: '磁盘', percent: resourcePercentage(props.diskUsage?.percent), capacity: resourceCapacityLabel(props.diskUsage) },
+  { label: '磁盘', percent: resourcePercentage(disk.value?.percent), capacity: resourceCapacityLabel(disk.value) },
 ])
 </script>
 

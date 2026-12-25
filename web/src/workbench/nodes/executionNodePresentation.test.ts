@@ -38,7 +38,7 @@ describe('执行节点页面动作与阻断事实', () => {
   })
 
   it('没有可解释原因时保持未知，不显示可用结论', () => {
-    expect(nodeUnavailableReasonLabel('')).toBe('控制面未提供具体阻断原因')
+    expect(nodeUnavailableReasonLabel('')).toBe('服务端未提供具体阻断原因')
     expect(nodeUnavailableReasonLabel('UNRECOGNIZED_REASON')).toContain('未识别')
   })
 

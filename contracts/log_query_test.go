@@ -7,7 +7,7 @@ func Test日志中心契约保持任务权限与固定快照(t *testing.T) {
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
 	schemas := object(t, object(t, spec, "components"), "schemas")
-	for path, method := range map[string]string{"/api/v1/logs/tasks": "get", "/api/v1/logs/task-context": "get", "/api/v1/logs/tasks:download": "post", "/api/v1/logs/task-context:copy": "post"} {
+	for path, method := range map[string]string{"/api/v2/logs/tasks": "get", "/api/v2/logs/task-context": "get", "/api/v2/logs/tasks:download": "post", "/api/v2/logs/task-context:copy": "post"} {
 		p := object(t, paths, path)
 		if len(p) != 1 {
 			t.Fatal("日志入口意外开放其他方法")

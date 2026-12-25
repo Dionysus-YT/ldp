@@ -20,11 +20,11 @@
 
 | 核对对象 | 当前事实 | 权威入口 |
 | --- | --- | --- |
-| 导出模板 | 成功任务保存、列表、改名、删除、创建新草稿已接入；保存时剥离存储凭据引用 | [控制面模板链](../../internal/controlplane/server.go)、[通用导出契约](../03-technical/export-general-contract.md) |
-| 普通导入模板 | 已接入同类型复用；清除源、节点、任务名称，保留路径及活动配置 | [复用契约](../03-technical/normal-import-contract.md#2026-10-19-草稿管理与历史配置复用)、[实现](../../internal/store/normal_import_reuse.go) |
-| 类型边界 | 只允许 OBDUMPER_EXPORT、OBLOADER_NORMAL_IMPORT；旧导出 URL 仍只接受导出 | [0032 迁移](../../migrations/0032_task_config_templates.sql)、[路由类型核对](../../internal/controlplane/template_types.go) |
+| 导出模板 | 成功任务保存、列表、改名、删除、创建新草稿已接入；保存时剥离存储凭据引用 | [控制面模板链](../../internal/server/httpapi/server.go)、[通用导出契约](../03-technical/export-general-contract.md) |
+| 普通导入模板 | 已接入同类型复用；清除源、节点、任务名称，保留路径及活动配置 | [复用契约](../03-technical/normal-import-contract.md#2026-10-19-草稿管理与历史配置复用)、[实现](../../internal/server/store/normal_import_reuse.go) |
+| 类型边界 | 只允许 OBDUMPER_EXPORT、OBLOADER_NORMAL_IMPORT；旧导出 URL 仍只接受导出 | [V2 模板类型约束](../../migrations/ldp/0005_explicit_task_requirements.sql)、[路由类型核对](../../internal/server/httpapi/template_types.go) |
 | 旁路导入 | 可执行和历史配置派生不构成模板能力；当前不提供旁路模板 | [旁路技术契约](../03-technical/direct-load-contract.md) |
-| 权限 | 模板使用与管理分离；共享列表隐藏来源任务 ID；其他主体的模板创建仍未准入 | [权限配置契约](../03-technical/access-control-contract.md)、[权限谓词](../../internal/store/permission_templates.go) |
+| 权限 | 模板使用与管理分离；共享列表隐藏来源任务 ID；其他主体的模板创建仍未准入 | [权限配置契约](../03-technical/access-control-contract.md)、[权限谓词](../../internal/server/store/permission_templates.go) |
 | 验证 | 导出模板链和普通导入模板链已有局部真实或合成记录；不代表本次新页面已验收 | [任务地图](../03-technical/development-task-map.md)、[复用闭环记录](../03-technical/evidence/task-import-reuse-2026-10-19.md) |
 
 ## 2. 当前范围与旧规划的替代关系

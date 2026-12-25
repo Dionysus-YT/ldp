@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"ob-data-orch/internal/auditquery"
-	"ob-data-orch/internal/buildinfo"
-	"ob-data-orch/internal/controlplane"
-	"ob-data-orch/internal/deployment"
-	"ob-data-orch/internal/store"
+	"ldp/internal/buildinfo"
+	"ldp/internal/server/auditquery"
+	"ldp/internal/server/deployment"
+	"ldp/internal/server/httpapi"
+	"ldp/internal/server/store"
 )
 
 // Test审计实际会话CSRF与独立能力 使用合成口令、临时 SQLite 与真实浏览器会话验证完整传输边界。
@@ -39,7 +39,7 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 	if err := database.BootstrapPermissionOwner(ctx, deployment.SubjectID, now); err != nil {
 		t.Fatal(err)
 	}
-	settings, err := deployment.OpenSettings(directory, strings.NewReader("https://orch.example.test:8080\nsynthetic-password-1234\n"), io.Discard)
+	settings, err := deployment.OpenSettings(directory, strings.NewReader("http://orch.example.test:8080\nsynthetic-password-1234\n"), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,23 +59,23 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := controlplane.NewHandlerWithDependencies(buildinfo.Info{}, controlplane.Dependencies{Identity: browser, Authorizer: database, AuditQuery: query, CSRF: browser})
+	api := httpapi.NewHandlerWithDependencies(buildinfo.Info{}, httpapi.Dependencies{Identity: browser, Authorizer: database, AuditQuery: query, CSRF: browser})
 	web := t.TempDir()
-	if err = os.WriteFile(filepath.Join(web, "index.html"), []byte(`<meta name="ob-data-orch-csrf-token" content="local-mvp-csrf-v1">`), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(web, "index.html"), []byte(`<meta name="ldp-csrf-token" content="ldp-csrf-v1">`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := browser.Handler(api, web, web, web)
+	handler, err := browser.Handler(api, web, web)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := func(method, path, body string, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, "https://orch.example.test:8080"+path, strings.NewReader(body))
+		r := httptest.NewRequest(method, "http://orch.example.test:8080"+path, strings.NewReader(body))
 		if cookie != nil {
 			r.AddCookie(cookie)
 		}
 		if method == "POST" {
 			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Origin", "https://orch.example.test:8080")
+			r.Header.Set("Origin", "http://orch.example.test:8080")
 			r.Header.Set("X-CSRF-Token", csrf)
 		}
 		w := httptest.NewRecorder()
@@ -83,12 +83,12 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 		return w
 	}
 	f := url.Values{"from": {now.Add(-time.Minute).Format(time.RFC3339Nano)}, "to": {now.Add(time.Minute).Format(time.RFC3339Nano)}}
-	queryPath := "/api/v1/logs/audit?" + f.Encode()
+	queryPath := "/api/v2/logs/audit?" + f.Encode()
 	if r := request("GET", queryPath, "", nil, ""); r.Code != 401 {
 		t.Fatal("匿名审计读取", r.Code)
 	}
 	form := url.Values{"username": {"admin"}, "password": {"synthetic-password-1234"}}
-	login := httptest.NewRequest("POST", "https://orch.example.test:8080/login", strings.NewReader(form.Encode()))
+	login := httptest.NewRequest("POST", "http://orch.example.test:8080/login", strings.NewReader(form.Encode()))
 	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	out := httptest.NewRecorder()
 	handler.ServeHTTP(out, login)
@@ -99,7 +99,7 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 	if r := request("GET", queryPath, "", cookie, ""); r.Code != 404 {
 		t.Fatal("系统管理员隐含获得审计", r.Code)
 	}
-	if r := request("GET", "/api/v1/logs/audit-access", "", cookie, ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"allowed":false`) {
+	if r := request("GET", "/api/v2/logs/audit-access", "", cookie, ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"allowed":false`) {
 		t.Fatal("入口资格扩大权限", r.Code)
 	}
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=foreign_keys(1)")
@@ -121,23 +121,23 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 			t.Fatal("无效查询未拒绝", r.Code)
 		}
 	}
-	detailPath := "/api/v1/logs/audit-detail?" + url.Values{"token": {page.Item.Items[0].Token}}.Encode()
+	detailPath := "/api/v2/logs/audit-detail?" + url.Values{"token": {page.Item.Items[0].Token}}.Encode()
 	if r := request("GET", detailPath, "", cookie, ""); r.Code != 200 {
 		t.Fatal("详情失败", r.Code)
 	}
 	html := request("GET", "/logs", "", cookie, "")
-	matches := regexp.MustCompile(`name="ob-data-orch-csrf-token" content="([^"]+)"`).FindStringSubmatch(html.Body.String())
-	if len(matches) != 2 || matches[1] == "local-mvp-csrf-v1" {
+	matches := regexp.MustCompile(`name="ldp-csrf-token" content="([^"]+)"`).FindStringSubmatch(html.Body.String())
+	if len(matches) != 2 || matches[1] == "ldp-csrf-v1" {
 		t.Fatal("实际会话 CSRF 未注入")
 	}
 	body, _ := json.Marshal(map[string]string{"token": page.Item.SnapshotToken})
-	if r := request("POST", "/api/v1/logs/audit:download", string(body), cookie, ""); r.Code != 401 {
+	if r := request("POST", "/api/v2/logs/audit:download", string(body), cookie, ""); r.Code != 401 {
 		t.Fatal("未校验 CSRF", r.Code)
 	}
-	if r := request("POST", "/api/v1/logs/audit:download", string(body), cookie, matches[1]); r.Code != 200 || r.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.Contains(r.Body.String(), "已脱敏") {
+	if r := request("POST", "/api/v2/logs/audit:download", string(body), cookie, matches[1]); r.Code != 200 || r.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.Contains(r.Body.String(), "已脱敏") {
 		t.Fatal("下载失败", r.Code)
 	}
-	if r := request("POST", "/api/v1/logs/audit:download", `{"token":"x","path":"synthetic"}`, cookie, matches[1]); r.Code != 400 {
+	if r := request("POST", "/api/v2/logs/audit:download", `{"token":"x","path":"synthetic"}`, cookie, matches[1]); r.Code != 400 {
 		t.Fatal("未知字段未拒绝", r.Code)
 	}
 	if _, err = db.Exec(`DELETE FROM subject_grants WHERE subject_id=? AND grant_code='CAP_AUDIT_LOG'`, deployment.SubjectID); err != nil {
@@ -148,7 +148,7 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 			t.Fatal("撤权后读取旧记录", r.Code)
 		}
 	}
-	if r := request("POST", "/api/v1/logs/audit:download", string(body), cookie, matches[1]); r.Code != 404 {
+	if r := request("POST", "/api/v2/logs/audit:download", string(body), cookie, matches[1]); r.Code != 404 {
 		t.Fatal("撤权后下载旧快照", r.Code)
 	}
 	var n int
@@ -161,7 +161,7 @@ func Test审计实际会话CSRF与独立能力(t *testing.T) {
 	if r := request("POST", "/logout", "", cookie, matches[1]); r.Code != 204 {
 		t.Fatal("注销失败", r.Code)
 	}
-	if r := request("GET", "/api/v1/logs/audit-access", "", cookie, ""); r.Code != 401 {
+	if r := request("GET", "/api/v2/logs/audit-access", "", cookie, ""); r.Code != 401 {
 		t.Fatal("注销后旧会话仍能读取", r.Code)
 	}
 }

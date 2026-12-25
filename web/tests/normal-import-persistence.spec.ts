@@ -10,22 +10,27 @@ async function selectOption(page: Page, label: string, option: string) {
 }
 
 test('普通导入提交受理后响应中断时找回任务，恢复草稿阻止第二次执行', async ({ page }) => {
+  const receiptKeys: string[] = []
+  page.on('request', request => {
+    const key = request.headers()['idempotency-key']
+    if (key && request.method() === 'GET' && request.url().includes('prechecks/')) receiptKeys.push(key)
+  })
   const errors: string[] = [], submitKeys: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   let submittedTaskId = '', checks = 0, revision = 1
   let config: NormalImportConfig = { dataSourceId: normalImportSources[0]!.id, nodeId: normalImportNode.id, database: 'synthetic_database', filePath: 'E:\\synthetic-import', content: 'DATA_ONLY', format: 'CSV', scope: 'ALL', objects: {}, parser: {}, execution: {}, cleanup: 'NONE', mapping: { kind: 'POSITION' } }
-  await page.route('**/api/v1/**', async route => {
+  await page.route('**/api/v2/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/normal-import-drafts/recovery-draft') {
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/task-drafts/normal-import/recovery-draft') {
       if (request.method() === 'PATCH') { revision++; config = request.postDataJSON().config }
-      return route.fulfill({ json: { id: 'recovery-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', executionEnabled: true, ...(submittedTaskId ? { submittedTaskId } : {}) } })
+      return route.fulfill({ json: { id: 'recovery-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', ...(submittedTaskId ? { submittedTaskId } : {}) } })
     }
-    if (path.endsWith(':preview-command')) return route.fulfill({ json: { redactedCommand: 'obloader --csv -p ******', configFingerprint: 'a'.repeat(64), executionEnabled: true } })
+    if (path.endsWith(':preview')) return route.fulfill({ json: { redactedCommand: 'obloader --csv -p ******', configFingerprint: 'a'.repeat(64) } })
     if (path.endsWith(':precheck')) { checks++; return route.fulfill({ status: 202, json: { id: 'recovery-check' } }) }
-    if (path === '/api/v1/normal-import-prechecks/recovery-check') return route.fulfill({ json: {
-      id: 'recovery-check', draftId: 'recovery-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', executionEnabled: true, validUntil: '2099-01-01T00:00:00Z',
+    if (path === '/api/v2/normal-import-prechecks/recovery-check') return route.fulfill({ json: {
+      id: 'recovery-check', draftId: 'recovery-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z',
       results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => ({ check, status: 'PASSED', evidenceCode: 'SYNTHETIC_OK' })),
       inputManifest: { files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 2, modified: '1790000000000000000', sha256: 'b'.repeat(64) }], fileCount: 1, totalBytes: 2, digest: 'c'.repeat(64) },
       ...(submittedTaskId ? { submittedTaskId } : {}),
@@ -46,6 +51,7 @@ test('普通导入提交受理后响应中断时找回任务，恢复草稿阻�
   expect(checks).toBe(priorChecks)
   expect(submitKeys).toHaveLength(1)
   expect(errors).toEqual([])
+  expect(receiptKeys).toEqual([submitKeys[0]])
 })
 
 test('普通导入保存恢复、第五步统一文件检查、脱敏命令和失败关闭预检查形成闭环', async ({ page }, info) => {
@@ -53,19 +59,19 @@ test('普通导入保存恢复、第五步统一文件检查、脱敏命令和�
   page.on('pageerror', error => errors.push(error.message))
   let draft: NormalImportDraft | undefined
   const envelope = () => ({ ...draft, metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' })
-  await page.route('**/api/v1/**', async route => {
+  await page.route('**/api/v2/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method()
     if (method !== 'GET') {
       expect(request.headers()['x-csrf-token']).toBeTruthy(); expect(request.headers()['idempotency-key']).toBeTruthy()
       writes.push({ method, path, revision: request.headers()['if-match'], config: request.postDataJSON()?.config })
     }
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/normal-import-drafts' && method === 'POST') {
-      draft = { id: 'synthetic-normal-draft', revision: 1, configVersion: 'normal-import-v1', config: request.postDataJSON().config as NormalImportConfig, configFingerprint: 'a'.repeat(64), executionEnabled: false }
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/task-drafts/normal-import' && method === 'POST') {
+      draft = { id: 'synthetic-normal-draft', revision: 1, configVersion: 'normal-import-v1', config: request.postDataJSON().config as NormalImportConfig, configFingerprint: 'a'.repeat(64) }
       return route.fulfill({ status: 201, json: envelope() })
     }
-    if (path === '/api/v1/normal-import-drafts/synthetic-normal-draft') {
+    if (path === '/api/v2/task-drafts/normal-import/synthetic-normal-draft') {
       if (method === 'PATCH') {
         expect(request.headers()['if-match']).toBe(`"rev-${draft!.revision}"`)
         draft = { ...draft!, revision: draft!.revision + 1, config: request.postDataJSON().config as NormalImportConfig }
@@ -73,10 +79,10 @@ test('普通导入保存恢复、第五步统一文件检查、脱敏命令和�
       return route.fulfill({ json: envelope() })
     }
     if (path.endsWith(':precheck')) return route.fulfill({ status: 202, json: { id: 'full-check' } })
-    if (path.endsWith(':preview-command')) return route.fulfill({ json: { redactedCommand: `obloader --host 127.0.0.1 --port 2883 --database synthetic_database --file-path E:\\synthetic-import --csv --all -p ******`, configFingerprint: draft!.configFingerprint, executionEnabled: false } })
-    if (path.startsWith('/api/v1/normal-import-prechecks/')) {
+    if (path.endsWith(':preview')) return route.fulfill({ json: { redactedCommand: `obloader --host 127.0.0.1 --port 2883 --database synthetic_database --file-path E:\\synthetic-import --csv --all -p ******`, configFingerprint: draft!.configFingerprint } })
+    if (path.startsWith('/api/v2/normal-import-prechecks/')) {
       const checks = ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING']
-      return route.fulfill({ json: { id: 'full-check', draftId: draft!.id, draftRevision: draft!.revision, configFingerprint: draft!.configFingerprint, checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(), executionEnabled: false,
+      return route.fulfill({ json: { id: 'full-check', draftId: draft!.id, draftRevision: draft!.revision, configFingerprint: draft!.configFingerprint, checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
         results: checks.map(check => ({ check, status: ['WRITE_ACCESS', 'INPUT_MAPPING'].includes(check) ? 'UNKNOWN' : 'PASSED', evidenceCode: ['WRITE_ACCESS', 'INPUT_MAPPING'].includes(check) ? 'IMPORT_UNAVAILABLE' : 'SYNTHETIC_OK' })),
         inputManifest: { files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 12, modified: '1790000000000000000', sha256: 'b'.repeat(64) }], fileCount: 1, totalBytes: 12, digest: 'c'.repeat(64) } } })
     }
@@ -121,12 +127,12 @@ test('普通导入保存恢复、第五步统一文件检查、脱敏命令和�
   await expect(page.getByText('尚未执行完整预检查', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('heading', { name: '任务摘要', exact: true })).not.toBeVisible()
-  const restoredDraft = page.waitForResponse(response => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/normal-import-drafts/synthetic-normal-draft')
+  const restoredDraft = page.waitForResponse(response => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v2/task-drafts/normal-import/synthetic-normal-draft')
   page.once('dialog', dialog => dialog.accept()); await page.reload(); await restoredDraft
   await expect(page.getByText('正在读取普通导入草稿…', { exact: true })).not.toBeVisible()
   await expect(page.getByRole('textbox', { name: '文件或目录路径', exact: true })).toHaveValue('E:\\synthetic-import')
   await expect(page.locator('.page-heading')).toContainText('草稿已保存')
-  expect(writes.filter(write => write.method === 'POST' && write.path === '/api/v1/normal-import-drafts')).toHaveLength(1)
+  expect(writes.filter(write => write.method === 'POST' && write.path === '/api/v2/task-drafts/normal-import')).toHaveLength(1)
   for (const write of writes.filter(write => write.config)) {
     expect(write.config).not.toHaveProperty('credentialRevision'); expect(write.config).not.toHaveProperty('platform'); expect(write.config).not.toHaveProperty('formats'); expect(write.config).not.toHaveProperty('direct')
   }
@@ -135,10 +141,10 @@ test('普通导入保存恢复、第五步统一文件检查、脱敏命令和�
 })
 
 test('普通导入恢复失败保留明确错误并阻断旧草稿写入', async ({ page }) => {
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
     return route.fulfill({ status: 404, json: {} })
   })
   await page.goto('/imports/normal/new?draft=unreadable-draft')
@@ -154,18 +160,18 @@ for (const taskName of ['', '合成自定义导入名称']) {
     let revision = 1, commands = 0, checks = 0
     let submitted: Record<string, unknown> | undefined
     let config: NormalImportConfig = { dataSourceId: normalImportSources[0]!.id, nodeId: normalImportNode.id, database: 'synthetic_database', filePath: 'E:\\synthetic-import', content: 'DATA_ONLY', format: 'CSV', scope: 'ALL', objects: {}, parser: {}, execution: {}, cleanup: 'NONE', mapping: { kind: 'POSITION' } }
-    await page.route('**/api/v1/**', route => {
+    await page.route('**/api/v2/**', route => {
       const request = route.request(), path = new URL(request.url()).pathname
-      if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-      if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-      if (path === '/api/v1/normal-import-drafts/submit-draft') {
+      if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+      if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+      if (path === '/api/v2/task-drafts/normal-import/submit-draft') {
         if (request.method() === 'PATCH') { revision++; config = request.postDataJSON().config }
-        return route.fulfill({ json: { id: 'submit-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', executionEnabled: true } })
+        return route.fulfill({ json: { id: 'submit-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' } })
       }
-      if (path.endsWith(':preview-command')) { commands++; return route.fulfill({ json: { redactedCommand: 'obloader --no-sys --csv -p ******', configFingerprint: 'a'.repeat(64), executionEnabled: true } }) }
+      if (path.endsWith(':preview')) { commands++; return route.fulfill({ json: { redactedCommand: 'obloader --no-sys --csv -p ******', configFingerprint: 'a'.repeat(64) } }) }
       if (path.endsWith(':precheck')) { checks++; return route.fulfill({ status: 202, json: { id: 'submit-check' } }) }
-      if (path === '/api/v1/normal-import-prechecks/submit-check') return route.fulfill({ json: {
-        id: 'submit-check', draftId: 'submit-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', executionEnabled: true, validUntil: new Date(Date.now() + 60000).toISOString(),
+      if (path === '/api/v2/normal-import-prechecks/submit-check') return route.fulfill({ json: {
+        id: 'submit-check', draftId: 'submit-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
         results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => ({ check, status: 'PASSED', evidenceCode: check === 'DATABASE_CONNECTIVITY' ? 'DATABASE_CONNECTED' : check === 'TOOL_ENVIRONMENT' ? 'TOOL_RUNTIME_READY' : check === 'NODE_RESOURCE' ? 'NODE_RESOURCE_READY' : 'IMPORT_VERIFIED' })),
         inputManifest: { files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 12, modified: '1790000000000000000', sha256: 'b'.repeat(64) }], fileCount: 1, totalBytes: 12, digest: 'c'.repeat(64) },
       } })
@@ -198,25 +204,65 @@ for (const taskName of ['', '合成自定义导入名称']) {
   })
 }
 
+for (const [fileCode, detail] of [
+  ['IMPORT_INPUT_SET_INCOMPLETE', '-schema.sql'],
+  ['IMPORT_INPUT_PATH_UNAVAILABLE', '路径拼写'],
+] as const) test(`普通导入 ${fileCode} 时三项探测未执行，仅引导修正文件`, async ({ page }) => {
+  const config: NormalImportConfig = { dataSourceId: normalImportSources[0]!.id, nodeId: normalImportNode.id, database: 'synthetic_database', filePath: 'E:\\synthetic-import', content: 'DATA_ONLY', format: 'SQL', scope: 'ALL', objects: {}, parser: {}, execution: {}, cleanup: 'NONE' }
+  const draft = { id: 'file-draft', revision: 1, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' }
+  await page.route('**/api/v2/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path.endsWith('/normal-import/file-draft')) {
+      if (route.request().method() === 'PATCH') {
+        draft.revision++
+        draft.config = route.request().postDataJSON().config
+      }
+      return route.fulfill({ json: draft })
+    }
+    if (path.endsWith(':precheck')) return route.fulfill({ status: 202, json: { id: 'file-check' } })
+    if (path.endsWith(':preview')) return route.fulfill({ json: { redactedCommand: 'obloader --sql', configFingerprint: draft.configFingerprint } })
+    if (path.endsWith('/normal-import-prechecks/file-check')) return route.fulfill({ json: {
+      id: 'file-check', draftId: draft.id, draftRevision: draft.revision, configFingerprint: draft.configFingerprint, checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z',
+      results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => {
+        if (check === 'INPUT_FILES') return { check, status: 'FAILED', evidenceCode: fileCode }
+        if (check === 'TOOL_ENVIRONMENT' || check === 'NODE_RESOURCE') return { check, status: 'PASSED', evidenceCode: 'SYNTHETIC_OK' }
+        return { check, status: 'UNKNOWN', evidenceCode: 'PRECHECK_BLOCKED_BY_INPUT_FILES' }
+      }),
+    } })
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/imports/normal/new?draft=file-draft&step=5')
+  const table = page.getByRole('region', { name: '普通导入任务预检查', exact: true })
+  await expect(table).toBeVisible({ timeout: 30000 })
+  await expect(table.getByText('前置阻断，未执行', { exact: true })).toHaveCount(3)
+  await expect(table).toContainText(detail)
+  await expect(table.getByRole('button', { name: '检查数据源' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '提交并启动导入', exact: true })).toBeDisabled()
+  await table.getByRole('button', { name: '修改输入文件' }).click()
+  await expect(page.locator('.ant-steps-item-active')).toContainText('导入文件与格式')
+})
+
 test('普通导入自动检查工具前置阻断，手动重检区分未启用检查', async ({ page }, info) => {
   let revision = 1, checksStarted = 0
   let config: NormalImportConfig = { dataSourceId: normalImportSources[0]!.id, nodeId: normalImportNode.id, database: 'synthetic_database', filePath: 'E:\\synthetic-import', content: 'DATA_ONLY', format: 'CSV', scope: 'ALL', objects: {}, parser: {}, execution: {}, cleanup: 'NONE', taskName: '合成工具检查任务', mapping: { kind: 'POSITION' } }
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const request = route.request(), path = new URL(request.url()).pathname
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/normal-import-drafts/synthetic-tool-draft') {
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/task-drafts/normal-import/synthetic-tool-draft') {
       if (request.method() === 'PATCH') { revision++; config = request.postDataJSON().config }
-      return route.fulfill({ json: { id: 'synthetic-tool-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', executionEnabled: false } })
+      return route.fulfill({ json: { id: 'synthetic-tool-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' } })
     }
     if (path.endsWith(':precheck')) { checksStarted++; return route.fulfill({ status: 202, json: { id: `tool-check-${checksStarted}` } }) }
-    if (path.endsWith(':preview-command')) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys -p ******', configFingerprint: 'a'.repeat(64), executionEnabled: false } })
-    if (path.startsWith('/api/v1/normal-import-prechecks/')) {
+    if (path.endsWith(':preview')) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys -p ******', configFingerprint: 'a'.repeat(64) } })
+    if (path.startsWith('/api/v2/normal-import-prechecks/')) {
       const failedTool = path.endsWith('tool-check-1')
       return route.fulfill({ json: {
-        id: path.split('/').at(-1), draftId: 'synthetic-tool-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', executionEnabled: false, validUntil: new Date(Date.now() + 60000).toISOString(),
+        id: path.split('/').at(-1), draftId: 'synthetic-tool-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
         results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(name => {
           if (name === 'TOOL_ENVIRONMENT') return { check: name, status: failedTool ? 'FAILED' : 'PASSED', evidenceCode: failedTool ? 'TOOL_RUNTIME_INVALID' : 'TOOL_RUNTIME_READY' }
           if (['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'INPUT_MAPPING'].includes(name)) return { check: name, status: 'UNKNOWN', evidenceCode: failedTool ? 'PRECHECK_BLOCKED_BY_TOOL' : name === 'DATABASE_CONNECTIVITY' ? 'NORMAL_IMPORT_PROBE_NOT_CONFIGURED' : 'PRECHECK_BLOCKED_BY_DATABASE' }
@@ -258,21 +304,21 @@ test('普通导入低堆阻断提交，调整配置后重新检查清除旧失�
   const fingerprint = () => (config.execution.memory === '512M' ? 'a' : 'b').repeat(64)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const request = route.request(), path = new URL(request.url()).pathname
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/normal-import-drafts/heap-draft') {
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/task-drafts/normal-import/heap-draft') {
       if (request.method() === 'PATCH') { revision++; config = request.postDataJSON().config }
-      return route.fulfill({ json: { id: 'heap-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: fingerprint(), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', executionEnabled: true } })
+      return route.fulfill({ json: { id: 'heap-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: fingerprint(), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' } })
     }
     if (path.endsWith(':submit')) { submitted = true; return route.fulfill({ status: 409, json: {} }) }
     if (path.endsWith(':precheck')) { checksStarted++; return route.fulfill({ status: 202, json: { id: `heap-check-${checksStarted}` } }) }
-    if (path.endsWith(':preview-command')) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys -p ******', configFingerprint: fingerprint(), executionEnabled: true } })
-    if (path.startsWith('/api/v1/normal-import-prechecks/')) {
+    if (path.endsWith(':preview')) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys -p ******', configFingerprint: fingerprint() } })
+    if (path.startsWith('/api/v2/normal-import-prechecks/')) {
       const lowHeap = config.execution.memory === '512M'
       return route.fulfill({ json: {
-        id: path.split('/').at(-1), draftId: 'heap-draft', draftRevision: revision, configFingerprint: fingerprint(), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: lowHeap ? 'FAILED' : 'SUCCEEDED', integrityStatus: 'COMPLETE', executionEnabled: true, validUntil: new Date(Date.now() + 60000).toISOString(),
+        id: path.split('/').at(-1), draftId: 'heap-draft', draftRevision: revision, configFingerprint: fingerprint(), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: lowHeap ? 'FAILED' : 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
         results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => ({ check, status: lowHeap && check === 'NODE_RESOURCE' ? 'FAILED' : 'PASSED', evidenceCode: lowHeap && check === 'NODE_RESOURCE' ? 'IMPORT_JVM_HEAP_TOO_SMALL' : 'SYNTHETIC_OK' })),
         inputManifest: { files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 12, modified: '1790000000000000000', sha256: 'b'.repeat(64) }], fileCount: 1, totalBytes: 12, digest: 'c'.repeat(64) },
       } })
@@ -301,19 +347,19 @@ test('普通导入逐项解释权限拒绝、定义未识别和元信息读取�
   const cases = [['UNKNOWN', 'IMPORT_WRITE_DDL_UNSUPPORTED', 'IMPORT_INPUT_DEFINITION_UNSUPPORTED'], ['FAILED', 'IMPORT_WRITE_DROP_REQUIRED', 'IMPORT_COLUMN_COUNT_MISMATCH'], ['UNKNOWN', 'IMPORT_WRITE_GRANTS_UNAVAILABLE', 'IMPORT_TARGET_METADATA_UNAVAILABLE']] as const
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const request = route.request(), path = new URL(request.url()).pathname
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/normal-import-drafts/reason-draft') {
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/task-drafts/normal-import/reason-draft') {
       if (request.method() === 'PATCH') { revision++; config = request.postDataJSON().config }
-      return route.fulfill({ json: { id: 'reason-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1', executionEnabled: false } })
+      return route.fulfill({ json: { id: 'reason-draft', revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' } })
     }
-    if (path.endsWith(':preview-command')) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys --ddl --csv -p ******', configFingerprint: 'a'.repeat(64), executionEnabled: false } })
+    if (path.endsWith(':preview')) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys --ddl --csv -p ******', configFingerprint: 'a'.repeat(64) } })
     if (path.endsWith(':precheck')) { started++; return route.fulfill({ status: 202, json: { id: `reason-check-${started}` } }) }
-    if (path.startsWith('/api/v1/normal-import-prechecks/')) {
+    if (path.startsWith('/api/v2/normal-import-prechecks/')) {
       const sample = cases[started - 1]
-      return route.fulfill({ json: { id: `reason-check-${started}`, draftId: 'reason-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: sample ? 'FAILED' : 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(), executionEnabled: false,
+      return route.fulfill({ json: { id: `reason-check-${started}`, draftId: 'reason-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: sample ? 'FAILED' : 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
         results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => ({ check, status: sample && ['WRITE_ACCESS', 'INPUT_MAPPING'].includes(check) ? sample[0] : 'PASSED', evidenceCode: sample && check === 'WRITE_ACCESS' ? sample[1] : sample && check === 'INPUT_MAPPING' ? sample[2] : 'SYNTHETIC_OK' })),
         inputManifest: { files: [{ path: 'synthetic-schema.sql', kind: 'DDL', object: 'synthetic', size: 20, modified: '1790000000000000000', sha256: 'b'.repeat(64) }, { path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 12, modified: '1790000000000000000', sha256: 'b'.repeat(64) }], fileCount: 2, totalBytes: 32, digest: 'c'.repeat(64) },
       } })

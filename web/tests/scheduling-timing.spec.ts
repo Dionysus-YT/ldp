@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -34,7 +35,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
   await review(page).getByRole('checkbox').check(); await expect(save).toBeEnabled(); await page.screenshot({ path: info.outputPath(`timing-confirm-${viewport.width}.png`), animations: 'disabled' })
   await save.click(); await expect(region(page).getByRole('spinbutton', { name: '节点心跳超时' })).toHaveValue('60')
   await expect(region(page).getByRole('button', { name: '编辑时间策略' })).toBeFocused(); await expect(page.getByText('调度时间策略已保存，按各项生效范围执行。', { exact: true })).toBeVisible()
-  expect(model.writes[0]?.body).toEqual({ heartbeatTimeoutSeconds: 60, startupTimeoutSeconds: 30, pollingIntervalSeconds: 5, reason: '合成调度时间策略调整', confirmed: true })
+  expect(model.writes[0]?.body).toEqual({ reconciliationTimeoutSeconds: 86400, heartbeatTimeoutSeconds: 60, startupTimeoutSeconds: 30, pollingIntervalSeconds: 5, reason: '合成调度时间策略调整', confirmed: true })
   expect(model.writes[0]?.headers['if-match']).toBe('"rev-1"'); expect(model.writes[0]?.headers['idempotency-key']).toBeTruthy(); expect(model.writes[0]?.headers['x-csrf-token']).toBeTruthy()
   await expect(page.getByRole('spinbutton', { name: '全平台最大并发' })).toHaveValue('8'); await page.reload()
   await expect(region(page).getByRole('spinbutton', { name: '任务启动超时' })).toHaveValue('30'); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -67,9 +68,9 @@ for (const mode of ['denied', 'error', 'invalid'] as const) test(`时间策略 $
   await expect(page.getByRole('button', { name: '编辑平台并发策略' })).toBeVisible(); await page.screenshot({ path: info.outputPath(`timing-${mode}.png`), fullPage: true, animations: 'disabled' })
 })
 
-test('时间策略加载中不以控制面常量补成已读取事实', async ({ page }, info) => {
+test('时间策略加载中不以服务端常量补成已读取事实', async ({ page }, info) => {
   await schedulingFixture(page); let release!: () => void; const pending = new Promise<void>(yes => { release = yes })
-  await page.route('**/api/v1/settings/scheduling/timing', async route => { await pending; await route.fulfill({ json: { item: timingPolicy() } }) })
+  await page.route('**/api/v2/settings/scheduling/timing', async route => { await pending; await route.fulfill({ json: { item: timingPolicy() } }) })
   await page.goto('/settings/scheduling'); await expect(region(page).getByRole('status')).toContainText('正在读取调度时间策略'); await expect(region(page).getByRole('cell')).toHaveCount(0); await expect(region(page).getByRole('spinbutton')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('timing-loading.png'), fullPage: true }); release(); await expect(region(page).getByRole('button', { name: '编辑时间策略' })).toBeVisible()
 })
@@ -106,9 +107,9 @@ test('时间与候选策略原生 200% 下可滚动核对并键盘保存', async
   const artifactRoot = resolve(info.outputDir); await mkdir(artifactRoot, { recursive: true }); const profile = await mkdtemp(resolve(artifactRoot, 'timing-zoom-')), extension = fileURLToPath(new URL('./fixtures/zoom-extension', import.meta.url))
   const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] })
   try {
-    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(); await prepare(page); await page.goto('http://127.0.0.1:15174/settings/scheduling')
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(); await prepare(page); await page.goto(platformTestOrigin() + '/settings/scheduling')
     await expect(region(page).getByRole('button', { name: '编辑时间策略' })).toBeVisible(); const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url.includes('15174')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) })
+    await worker.evaluate(async (origin) => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url?.startsWith(origin + '/')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2); await edit(page)
     await review(page).evaluate(async element => { await Promise.allSettled(element.getAnimations({ subtree: true }).filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished)) })
     const cdp = await context.newCDPSession(page)

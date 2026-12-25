@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test } from '@playwright/test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -15,7 +16,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
   await page.screenshot({ path: info.outputPath('audit-detail.png'), fullPage: true }); await page.keyboard.press('Escape'); await expect(drawer).toBeHidden(); await expect(detailButton).toBeFocused()
   await page.getByRole('button', { name: '下一页', exact: true }).click(); await expect(page.getByText('第 2 页', { exact: true })).toBeVisible(); await page.getByRole('button', { name: '上一页', exact: true }).click(); await expect(page.getByText('第 1 页', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '下载当前结果', exact: true }).click(); const modal = page.getByRole('dialog', { name: '下载脱敏审计日志' }); await expect(modal).toBeVisible(); await page.screenshot({ path: info.outputPath('audit-download-confirm.png'), fullPage: true })
-  const download = page.waitForEvent('download'); await modal.getByRole('button', { name: '确认下载', exact: true }).click(); expect((await download).suggestedFilename()).toBe('audit-logs.log'); expect(fixture.downloads).toHaveLength(1); expect(fixture.downloads[0]?.csrf).toBe('local-mvp-csrf-v1'); expect(fixture.downloads[0]?.body).toEqual({ token: 'snapshot-1' }); expect(errors).toEqual([])
+  const download = page.waitForEvent('download'); await modal.getByRole('button', { name: '确认下载', exact: true }).click(); expect((await download).suggestedFilename()).toBe('audit-logs.log'); expect(fixture.downloads).toHaveLength(1); expect(fixture.downloads[0]?.csrf).toBe('ldp-csrf-v1'); expect(fixture.downloads[0]?.body).toEqual({ token: 'snapshot-1' }); expect(errors).toEqual([])
  })
 }
 
@@ -45,9 +46,9 @@ test('审计原生 200% 缩放、键盘与分页', async ({ browserName }, info)
  const root = resolve(info.outputDir); await mkdir(root, { recursive: true }); const profile = await mkdtemp(resolve(root, 'audit-zoom-')), extension = fileURLToPath(new URL('./fixtures/zoom-extension/', import.meta.url))
  const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] })
  try {
-  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(); await auditLogFixture(page); await page.goto('http://127.0.0.1:15174/logs?preset=audit'); await expect(page.getByRole('tab', { name: '审计日志', exact: true })).toBeVisible()
+  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(); await auditLogFixture(page); await page.goto(platformTestOrigin() + '/logs?preset=audit'); await expect(page.getByRole('tab', { name: '审计日志', exact: true })).toBeVisible()
   const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-  await worker.evaluate(async () => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url.includes('15174')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) })
+  await worker.evaluate(async (origin) => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url?.startsWith(origin + '/')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) }, platformTestOrigin())
   await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2); await page.getByRole('button', { name: '查询', exact: true }).focus(); await page.keyboard.press('Enter'); await expect(page.getByRole('button', { name: '查看详情', exact: true })).toBeVisible(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   const cdp = await context.newCDPSession(page); let capture = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); await writeFile(info.outputPath('audit-native-200-query.png'), Buffer.from(capture.data, 'base64'))
   await page.getByRole('button', { name: '查看详情', exact: true }).focus(); await page.keyboard.press('Enter'); await expect(page.getByRole('dialog', { name: '审计事件详情' })).toBeVisible(); capture = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); await writeFile(info.outputPath('audit-native-200-detail.png'), Buffer.from(capture.data, 'base64')); await page.keyboard.press('Escape')

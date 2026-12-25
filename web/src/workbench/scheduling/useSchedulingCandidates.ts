@@ -1,3 +1,4 @@
+import { requestUUID } from '@/platform/httpBrowser'
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import type { CandidateOrder, SchedulingCandidatesApi, SchedulingCandidatesPolicy, SchedulingCandidatesWrite } from '@/api/schedulingCandidates'
 
@@ -33,7 +34,7 @@ export function useSchedulingCandidates(api: SchedulingCandidatesApi, options: {
     if (!Object.hasOwn(candidateOrderNames, form.order) || !validReason()) { fieldError.value = '请选择内置策略并填写 1–200 字原因，不要填写密码或密钥。'; return }
     options.clearNotice(); failure.value = ''; fieldError.value = ''
     const payload: SchedulingCandidatesWrite = Object.freeze({ order: form.order, reason: form.reason.trim(), confirmed: true }), fingerprint = JSON.stringify([policy.value.revision, payload])
-    if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: options.newKey?.() ?? crypto.randomUUID() }
+    if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: options.newKey?.() ?? requestUUID() }
     review.value = Object.freeze({ session, before: policy.value, payload, key: retry.key }); confirmed.value = false
   }
   function cancelReview() { if (!saving.value) { review.value = undefined; confirmed.value = false } }

@@ -67,7 +67,7 @@ func (f Fact) ValidFor(tool string) bool {
 	return (f.Phase == phase+"_SCHEMA_COMPLETE" || f.Phase == phase+"_RECORD_COMPLETE") && f.Completed == 0 && f.Running == 0
 }
 
-// Equal 用于控制面复算 Agent 的固定结构化事实，不能只信任上传的百分比。
+// Equal 用于服务端复算 Agent 的固定结构化事实，不能只信任上传的百分比。
 func (f Fact) Equal(other Fact) bool {
 	return f.Phase == other.Phase && f.Completed == other.Completed && f.Running == other.Running && ((f.BPS == nil && other.BPS == nil) || (f.BPS != nil && other.BPS != nil && *f.BPS == *other.BPS))
 }

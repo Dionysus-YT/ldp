@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 var controlColumn = regexp.MustCompile("(?i)^([a-z_][a-z_0-9$]*|`[a-z_][a-z_0-9$]*`|\\[[a-z_][a-z_0-9$]*\\])(?:\\s+\"NONE\")?(?:\\s+map\\(([1-9][0-9]*)\\))?$")

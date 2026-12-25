@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/parammeta"
+	"ldp/internal/parammeta"
 )
 
 const testCredentialID = "11111111-1111-4111-8111-111111111111"
@@ -162,7 +162,7 @@ func TestGenerateFailsClosedOnRequestAndFieldErrors(t *testing.T) {
 		field string
 	}{
 		{name: "metadata version", edit: func(r *Request) { r.MetadataVersion = "other" }, code: "METADATA_VERSION_MISMATCH", field: "metadataVersion"},
-		{name: "non ODP connection", edit: func(r *Request) { r.ConnectionKind = ConnectionObserverDirect }, code: "CONNECTION_KIND_NOT_IN_SLICE", field: "connectionKind"},
+		{name: "unsupported connection", edit: func(r *Request) { r.ConnectionKind = ConnectionPublicCloud }, code: "CONNECTION_KIND_NOT_IN_SLICE", field: "connectionKind"},
 		{name: "unknown parameter", edit: func(r *Request) { r.Fields = append(r.Fields, stringField("--unknown", SourceUser, "x")) }, code: "UNKNOWN_PARAMETER", field: "--unknown"},
 		{name: "duplicate parameter", edit: func(r *Request) { r.Fields = append(r.Fields, stringField("--database", SourceUser, "other")) }, code: "DUPLICATE_PARAMETER", field: "--database"},
 		{name: "missing required", edit: func(r *Request) { removeField(r, "--table") }, code: "REQUIRED_PARAMETER_MISSING", field: "--table"},
@@ -355,9 +355,7 @@ func validGeneralizedRequest(platform Platform, capability string) Request {
 	}
 }
 
-// TestGeneralizedReplaysFrozenV6Metadata 验证同一入口按请求冻结版本选择目录：
-// v6 保留历史 -t 发射和指纹，v7 使用修正后的 --table，二者不能静默互换。
-func TestGeneralizedReplaysFrozenV6Metadata(t *testing.T) {
+func TestGeneralizedRejectsRetiredMetadata(t *testing.T) {
 	generator := mustGeneralizedGenerator(t)
 	fields := []FieldInput{
 		stringField("--table", SourceUser, "synthetic_table"),
@@ -366,14 +364,12 @@ func TestGeneralizedReplaysFrozenV6Metadata(t *testing.T) {
 	v6 := validGeneralizedRequest(PlatformWindowsAMD64, "export-odp-full-csv-v1")
 	v6.MetadataVersion = "obdumper-4.3.5-slice-v6"
 	v6.Fields = append(v6.Fields, fields...)
-	v6Result, err := generator.Generate(v6)
-	if err != nil {
-		t.Fatalf("Generate(v6) error = %v", err)
+	for _, version := range []string{v6.MetadataVersion, "obdumper-4.3.5-slice-v8-object-selection"} {
+		v6.MetadataVersion = version
+		if _, err := generator.Generate(v6); err == nil {
+			t.Fatal("退役目录仍可生成命令", version)
+		}
 	}
-	if v6Result.MetadataVersion != v6.MetadataVersion || !containsToken(v6Result.ArgvTemplate, "-tsynthetic_table") {
-		t.Fatalf("v6 replay changed: %#v", v6Result)
-	}
-
 	v7 := validGeneralizedRequest(PlatformWindowsAMD64, "export-odp-full-csv-v1")
 	v7.Fields = append(v7.Fields, fields...)
 	v7Result, err := generator.Generate(v7)
@@ -383,9 +379,7 @@ func TestGeneralizedReplaysFrozenV6Metadata(t *testing.T) {
 	if v7Result.MetadataVersion != v7.MetadataVersion || !containsToken(v7Result.ArgvTemplate, "--table") || !containsToken(v7Result.ArgvTemplate, "synthetic_table") {
 		t.Fatalf("v7 current generation changed: %#v", v7Result)
 	}
-	if v6Result.ConfigFingerprint == v7Result.ConfigFingerprint {
-		t.Fatal("v6 and v7 fingerprints must remain version-separated")
-	}
+
 }
 
 // TestGeneralizedUnverifiedBatch2ParametersStayGated 验证仅被工具接受但缺少行为或权限事实的参数不能进入 argv。

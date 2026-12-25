@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, ref, type EffectScope } from 'vue'
-import type { ExecutionNodeDetail, ExecutionNodeEnrollment } from '@/api/browser'
+import { effectScope, isReadonly, ref, type EffectScope } from 'vue'
+import type { ExecutionNodeDetail } from '@/api/browser'
 import type { NodeApi } from './nodeSession'
 import { useNodeDetail } from './useNodeDetail'
-import { useNodeEnrollment } from './useNodeEnrollment'
 import { useNodeForm } from './useNodeForm'
 import { useNodeList } from './useNodeList'
 import { useNodeListActions } from './useNodeListActions'
@@ -19,7 +18,7 @@ function detail(id = 'synthetic-a'): ExecutionNodeDetail {
   return { id, displayName: id, platform: 'WINDOWS_AMD64', managementState: 'DISABLED', agentAssociationStatus: 'ASSOCIATED', heartbeatStatus: 'ONLINE', lastHeartbeatAt: '2026-10-09T00:00:00Z', environmentStatus: 'NORMAL', capacityStatus: 'AVAILABLE', acceptsNewTasks: false, unavailableReasons: ['NODE_DISABLED'], revision: 1, updatedAt: '2026-10-09T00:00:00Z', createdAt: '2026-10-09T00:00:00Z', allowedRoots: ['/E:/synthetic'], toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java' }
 }
 function apiMock() {
-  return { getExecutionNode: vi.fn(async (id: string) => detail(id)), listExecutionNodes: vi.fn(async () => [detail()]), enableExecutionNode: vi.fn(async (id: string) => ({ ...detail(id), revision: 2 })), requestExecutionNodeEnvironmentCheck: vi.fn(async (id: string) => ({ ...detail(id), revision: 2 })), createExecutionNode: vi.fn(async () => 'synthetic-created'), updateExecutionNode: vi.fn(async (id: string) => ({ ...detail(id), revision: 2 })), deleteExecutionNode: vi.fn(async () => ({ outcome: 'DELETED' as const, revision: 0, agentAccessRevoked: true })), issueExecutionNodeEnrollment: vi.fn(async (id: string): Promise<ExecutionNodeEnrollment> => ({ requestId: 'synthetic-request', enrollmentId: 'synthetic-enrollment', nodeId: id, enrollmentMaterial: 'synthetic-only-material', expiresAt: '2099-01-01T00:00:00Z', displayedOnce: true })) } satisfies NodeApi
+  return { getExecutionNode: vi.fn(async (id: string) => detail(id)), listExecutionNodes: vi.fn(async () => [detail()]), enableExecutionNode: vi.fn(async (id: string) => ({ ...detail(id), revision: 2 })), requestExecutionNodeEnvironmentCheck: vi.fn(async (id: string) => ({ ...detail(id), revision: 2 })), updateExecutionNode: vi.fn(async (id: string) => ({ ...detail(id), revision: 2 })), deleteExecutionNode: vi.fn(async () => ({ outcome: 'DELETED' as const, revision: 0, agentAccessRevoked: true })), listAdmissions: vi.fn(async () => []), approveAdmission: vi.fn(), rejectAdmission: vi.fn() } satisfies NodeApi
 }
 const scopes: EffectScope[] = []
 function mount<T>(fn: () => T) { const scope = effectScope(); scopes.push(scope); return { value: scope.run(fn)!, stop: () => scope.stop() } }
@@ -207,59 +206,54 @@ describe('节点登记与编辑唯一表单', () => {
     ['WINDOWS_AMD64', 'WINDOWS', 'x86_64', '/E:/synthetic'],
     ['LINUX_AMD64', 'LINUX', 'x86_64', '/synthetic'],
     ['LINUX_ARM64', 'LINUX', 'aarch64', '/synthetic'],
-  ] as const)('读取 %s 派生两类选择，原值重选与保存保持平台协议', async (platform, operatingSystem, cpuArchitecture, root) => {
+  ] as const)('读取 %s 只读展示操作系统和架构，保存保持平台协议', async (platform, operatingSystem, cpuArchitecture, root) => {
     const api = apiMock()
     const initial = { ...detail(), platform, allowedRoots: [root] }
     api.getExecutionNode.mockResolvedValueOnce(initial)
     api.updateExecutionNode.mockResolvedValueOnce({ ...initial, revision: 2 })
-    const { value } = mount(() => useNodeForm(ref(initial.id), ref(false), vi.fn(), async () => {}, () => api))
-    value.operatingSystem.value = 'LINUX'; value.cpuArchitecture.value = 'aarch64'
-    expect(value.form.platform).toBe('WINDOWS_AMD64')
+    const { value } = mount(() => useNodeForm(ref(initial.id), async () => {}, () => api))
+    expect(isReadonly(value.operatingSystem)).toBe(true)
+    expect(isReadonly(value.cpuArchitecture)).toBe(true)
     await flush()
     expect(value.operatingSystem.value).toBe(operatingSystem)
     expect(value.cpuArchitecture.value).toBe(cpuArchitecture)
-    value.operatingSystem.value = operatingSystem; value.cpuArchitecture.value = cpuArchitecture
     expect(value.dirty.value).toBe(false)
     expect(await value.save()).toBe(true)
     expect(api.updateExecutionNode).toHaveBeenCalledWith(initial.id, 1, {
       displayName: initial.displayName, platform, toolHome: initial.toolHome, javaPath: initial.javaPath, allowedRoots: [root],
     })
   })
-  it('分类切换只形成支持的组合，Windows 拒绝 aarch64，路径不自动转换', () => {
-    const { value } = mount(() => useNodeForm(ref(''), ref(true), vi.fn(), async () => {}, () => apiMock()))
-    value.form.allowedRootsText = '/E:/synthetic'
-    value.cpuArchitecture.value = 'aarch64'
-    expect(value.form.platform).toBe('WINDOWS_AMD64')
-    expect(value.cpuArchitectureOptions.value.find(option => option.value === 'aarch64')?.disabled).toBe(true)
-    value.operatingSystem.value = 'LINUX'
-    expect(value.form.platform).toBe('LINUX_AMD64')
-    expect(value.cpuArchitectureOptions.value.every(option => !option.disabled)).toBe(true)
-    value.cpuArchitecture.value = 'aarch64'; expect(value.form.platform).toBe('LINUX_ARM64')
-    value.operatingSystem.value = 'WINDOWS'
-    expect(value.form.platform).toBe('WINDOWS_AMD64'); expect(value.cpuArchitecture.value).toBe('x86_64')
-    value.operatingSystem.value = 'LINUX'
-    expect(value.form.platform).toBe('LINUX_AMD64')
-    expect(value.form.allowedRootsText).toBe('/E:/synthetic')
+  it('读取不同机器时平台和目录均来自同一份配置', async () => {
+    const api = apiMock()
+    api.getExecutionNode.mockResolvedValueOnce(detail()).mockResolvedValueOnce({ ...detail('B'), platform: 'LINUX_ARM64', allowedRoots: ['/synthetic'] })
+    const id = ref('A')
+    const { value } = mount(() => useNodeForm(id, async () => {}, () => api))
+    await flush()
+    expect(value.operatingSystem.value).toBe('WINDOWS')
+    id.value = 'B'; await flush()
+    expect(value.cpuArchitecture.value).toBe('aarch64')
+    expect(value.operatingSystem.value).toBe('LINUX')
+    expect(value.form.allowedRootsText).toBe('/synthetic')
   })
-  it('保存、授权失效与卸载后分类写入口不能修改唯一平台值', async () => {
-    const api = apiMock(); const request = deferred<string>(); api.createExecutionNode.mockImplementationOnce(() => request.promise)
-    const { value, stop } = mount(() => useNodeForm(ref(''), ref(true), vi.fn(), async () => {}, () => api))
-    Object.assign(value.form, { displayName: '合成节点', toolHome: 'E:/synthetic-tools', javaPath: 'C:/synthetic-java', allowedRootsText: '/E:/synthetic' })
+  it('授权失效后迟到的保存不能写回已清除的平台和路径', async () => {
+    const api = apiMock(); const request = deferred<ExecutionNodeDetail>()
+    api.getExecutionNode.mockResolvedValueOnce(detail())
+    api.updateExecutionNode.mockImplementationOnce(() => request.promise)
+    const { value, stop } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api))
+    await flush()
     const pending = value.save()
-    value.operatingSystem.value = 'LINUX'; value.cpuArchitecture.value = 'aarch64'
+    value.revokeAccess()
+    request.resolve({ ...detail(), platform: 'LINUX_ARM64' })
+    expect(await pending).toBe(false)
+    expect(value.node.value).toBeUndefined()
+    expect(value.form.allowedRootsText).toBe('')
     expect(value.form.platform).toBe('WINDOWS_AMD64')
-    request.resolve('synthetic-created'); await pending
-    value.operatingSystem.value = 'LINUX'; value.cpuArchitecture.value = 'aarch64'
-    expect(value.form.platform).toBe('LINUX_ARM64')
-    value.revokeAccess(); value.operatingSystem.value = 'LINUX'; value.cpuArchitecture.value = 'aarch64'
-    expect(value.form.platform).toBe('WINDOWS_AMD64')
-    stop(); value.operatingSystem.value = 'LINUX'; value.cpuArchitecture.value = 'aarch64'
-    expect(value.form.platform).toBe('WINDOWS_AMD64')
-    expect(api.createExecutionNode).toHaveBeenCalledTimes(1)
+    stop()
+    expect(api.updateExecutionNode).toHaveBeenCalledTimes(1)
   })
   it('未保存状态覆盖全部输入，预算空值与零等价，保存成功后重新建立基线', async () => {
     const api = apiMock()
-    const { value } = mount(() => useNodeForm(ref('synthetic-a'), ref(false), vi.fn(), async () => {}, () => api))
+    const { value } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api))
     await flush()
     expect(value.dirty.value).toBe(false)
     value.form.displayName = '合成修改'; expect(value.dirty.value).toBe(true)
@@ -271,7 +265,7 @@ describe('节点登记与编辑唯一表单', () => {
   })
   it('保存失败保留当前会话的草稿与未保存状态，不假报成功', async () => {
     const api = apiMock(); api.updateExecutionNode.mockRejectedValueOnce({ status: 503 })
-    const { value } = mount(() => useNodeForm(ref('synthetic-a'), ref(false), vi.fn(), async () => {}, () => api))
+    const { value } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api))
     await flush(); value.form.displayName = '合成草稿'
     expect(await value.save()).toBe(false)
     expect(value.form.displayName).toBe('合成草稿'); expect(value.dirty.value).toBe(true)
@@ -279,7 +273,7 @@ describe('节点登记与编辑唯一表单', () => {
   })
   it.each([401, 403, 404])('读取授权或对象失效 %s 清除旧配置，只有新授权读取才能恢复', async status => {
     const api = apiMock()
-    const { value } = mount(() => useNodeForm(ref('synthetic-a'), ref(false), vi.fn(), async () => {}, () => api))
+    const { value } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api))
     await flush(); value.form.toolHome = 'E:/synthetic-draft'
     api.getExecutionNode.mockRejectedValueOnce({ status }); await value.loadNode()
     expect(value.restricted.value).toBe(true); expect(value.node.value).toBeUndefined()
@@ -289,7 +283,7 @@ describe('节点登记与编辑唯一表单', () => {
   })
   it.each([401, 403, 404])('写入授权或对象失效 %s 清除旧配置与错误，不允许重交', async status => {
     const api = apiMock(); api.updateExecutionNode.mockRejectedValueOnce({ status })
-    const { value } = mount(() => useNodeForm(ref('synthetic-a'), ref(false), vi.fn(), async () => {}, () => api))
+    const { value } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api))
     await flush(); value.form.displayName = '合成草稿'
     await value.save(); await value.save()
     expect(value.restricted.value).toBe(true); expect(value.node.value).toBeUndefined()
@@ -299,26 +293,18 @@ describe('节点登记与编辑唯一表单', () => {
   it('列表撤销授权后重新读取相同节点，旧写响应不能恢复配置或成功反馈', async () => {
     const api = apiMock(); const write = deferred<ExecutionNodeDetail>()
     api.updateExecutionNode.mockImplementationOnce(() => write.promise)
-    const { value } = mount(() => useNodeForm(ref('synthetic-a'), ref(false), vi.fn(), async () => {}, () => api))
+    const { value } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api))
     await flush(); value.form.displayName = '合成旧修改'; const pending = value.save()
     value.revokeAccess(); await value.loadNode()
     write.resolve({ ...detail(), displayName: '合成旧修改', revision: 99 }); expect(await pending).toBe(false)
     expect(value.form.displayName).toBe('synthetic-a'); expect(value.node.value?.revision).toBe(1)
     expect(value.notice.value).toBe(''); expect(value.dirty.value).toBe(false)
   })
-  it('新建清空数字输入后保留自动预算，创建完成才清除未保存状态并导航', async () => {
-    const api = apiMock(); let dirtyAtNavigation = true
-    const { value } = mount(() => useNodeForm(ref(''), ref(true), async () => { dirtyAtNavigation = value.dirty.value }, async () => {}, () => api))
-    Object.assign(value.form, { displayName: '合成节点', toolHome: 'E:/synthetic-tools', javaPath: 'C:/synthetic-java', allowedRootsText: '/E:/synthetic', systemReservedGiB: null, taskOverheadGiB: null })
-    expect(value.dirty.value).toBe(true); expect(await value.save()).toBe(true)
-    expect(api.createExecutionNode).toHaveBeenCalledWith({ displayName: '合成节点', platform: 'WINDOWS_AMD64', toolHome: 'E:/synthetic-tools', javaPath: 'C:/synthetic-java', allowedRoots: ['/E:/synthetic'] })
-    expect(dirtyAtNavigation).toBe(false)
-  })
   it('预算配置按 GiB 编辑并在 DTO 边界转换，恢复自动策略不保留旧预算', async () => {
     const api = apiMock()
     api.getExecutionNode.mockResolvedValue({ ...detail(), budgetPolicy: { systemReservedBytes: 2 ** 31, taskOverheadBytes: 2 ** 30 } })
-    const id = ref('synthetic-a'); const isNew = ref(false)
-    const { value } = mount(() => useNodeForm(id, isNew, vi.fn(), async () => {}, () => api))
+    const id = ref('synthetic-a')
+    const { value } = mount(() => useNodeForm(id, async () => {}, () => api))
     await flush()
     expect(value.form.systemReservedGiB).toBe(2)
     expect(value.form.taskOverheadGiB).toBe(1)
@@ -326,7 +312,7 @@ describe('节点登记与编辑唯一表单', () => {
     value.form.taskOverheadGiB = 1.25
     await value.save()
     expect(api.updateExecutionNode).toHaveBeenCalledWith('synthetic-a', 1, expect.objectContaining({ budgetPolicy: { systemReservedBytes: 0, taskOverheadBytes: 1342177280 } }))
-    isNew.value = true; id.value = ''
+    id.value = ''
     expect(value.form.systemReservedGiB).toBeUndefined()
     expect(value.form.taskOverheadGiB).toBeUndefined()
     expect(validateNodeForm({ displayName: '合成', platform: 'WINDOWS_AMD64', toolHome: 'E:/synthetic', javaPath: 'E:/synthetic/java', allowedRoots: ['/E:/synthetic'], budgetPolicy: { taskOverheadBytes: -1 } }).budgetPolicy).toBeDefined()
@@ -334,43 +320,32 @@ describe('节点登记与编辑唯一表单', () => {
   it('组件卸载后迟到读取不能回填表单或详情，HTTP 信号已取消', async () => {
     const api = apiMock(); const read = deferred<ExecutionNodeDetail>(); api.getExecutionNode.mockImplementation(() => read.promise)
     const signals: AbortSignal[] = []
-    const form = mount(() => useNodeForm(ref('synthetic-a'), ref(false), vi.fn(), async () => {}, signal => { signals.push(signal); return api }))
+    const form = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, signal => { signals.push(signal); return api }))
     const page = mount(() => useNodeDetail(ref('synthetic-a'), signal => { signals.push(signal); return api }))
     form.stop(); page.stop(); read.resolve(detail()); await flush()
     expect(form.value.form.displayName).toBe(''); expect(form.value.failure.value).toBe(''); expect(page.value.node.value).toBeUndefined(); expect(signals.every(signal => signal.aborted)).toBe(true)
   })
 
-  it('编辑 A → B → 新建，清空旧表单并忽略迟到读取', async () => {
+  it('编辑 A → B → 离开，清空旧表单并忽略迟到读取', async () => {
     const api = apiMock(); const old = deferred<ExecutionNodeDetail>(); api.getExecutionNode.mockImplementationOnce(() => old.promise)
-    const id = ref('synthetic-a'); const isNew = ref(false); const { value } = mount(() => useNodeForm(id, isNew, vi.fn(), async () => {}, () => api))
+    const id = ref('synthetic-a'); const { value } = mount(() => useNodeForm(id, async () => {}, () => api))
     id.value = 'synthetic-b'; expect(value.form.displayName).toBe(''); await flush(); expect(value.form.displayName).toBe('synthetic-b')
-    isNew.value = true; old.resolve(detail()); await flush(); expect(value.form.displayName).toBe(''); expect(value.node.value).toBeUndefined(); expect(value.loading.value).toBe(false)
-  })
-  it('新建保存防重并保持 DTO；离开新建后迟到成功不得导航', async () => {
-    const api = apiMock(); const request = deferred<string>(); api.createExecutionNode.mockImplementationOnce(() => request.promise)
-    const id = ref(''); const isNew = ref(true); const navigate = vi.fn(); const { value } = mount(() => useNodeForm(id, isNew, navigate, async () => {}, () => api))
-    Object.assign(value.form, { displayName: ' 合成节点 ', toolHome: ' E:/synthetic-tools ', javaPath: ' C:/synthetic-java ', allowedRootsText: ' /E:/synthetic \r\n /F:/synthetic ' })
-    const pending = value.save(); await value.save(); expect(api.createExecutionNode).toHaveBeenCalledTimes(1)
-    expect(api.createExecutionNode).toHaveBeenCalledWith({ displayName: '合成节点', platform: 'WINDOWS_AMD64', toolHome: 'E:/synthetic-tools', javaPath: 'C:/synthetic-java', allowedRoots: ['/E:/synthetic', '/F:/synthetic'] })
-    isNew.value = false; id.value = 'synthetic-b'; await flush(); request.resolve('synthetic-created'); await pending
-    expect(navigate).not.toHaveBeenCalled(); expect(value.form.displayName).toBe('synthetic-b')
+    id.value = ''; old.resolve(detail()); await flush(); expect(value.form.displayName).toBe(''); expect(value.node.value).toBeUndefined(); expect(value.loading.value).toBe(false)
   })
   it('编辑捕获原节点修订；切换节点后迟到错误不得回写或聚焦', async () => {
     const api = apiMock(); const write = deferred<ExecutionNodeDetail>(); api.updateExecutionNode.mockImplementationOnce(() => write.promise)
-    const id = ref('synthetic-a'); const focus = vi.fn(async () => {}); const { value } = mount(() => useNodeForm(id, ref(false), vi.fn(), focus, () => api)); await flush()
+    const id = ref('synthetic-a'); const focus = vi.fn(async () => {}); const { value } = mount(() => useNodeForm(id, focus, () => api)); await flush()
     const pending = value.save(); await value.save(); expect(api.updateExecutionNode).toHaveBeenCalledTimes(1); expect(api.updateExecutionNode.mock.calls[0]?.slice(0, 2)).toEqual(['synthetic-a', 1])
     id.value = 'synthetic-b'; await flush(); write.reject({ fieldErrors: [{ field: 'displayName', message: '合成错误' }] }); await pending
     expect(value.formErrors).toEqual({}); expect(focus).not.toHaveBeenCalled(); expect(value.busy.value).toBe(false)
   })
-  it('成功新建导航及编辑回填保持原行为，卸载后不导航', async () => {
-    const api = apiMock(); const navigate = vi.fn(); const { value, stop } = mount(() => useNodeForm(ref('synthetic-a'), ref(false), navigate, async () => {}, () => api)); await flush()
+  it('编辑回填后卸载不再保存', async () => {
+    const api = apiMock(); const { value, stop } = mount(() => useNodeForm(ref('synthetic-a'), async () => {}, () => api)); await flush()
     await value.save(); expect(value.node.value?.revision).toBe(2); expect(value.notice.value).toBe('节点配置已保存。')
     stop(); await value.save(); expect(api.updateExecutionNode).toHaveBeenCalledTimes(1)
-    const newForm = mount(() => useNodeForm(ref(''), ref(true), navigate, async () => {}, () => api)).value
-    Object.assign(newForm.form, { displayName: '合成节点', toolHome: 'synthetic', javaPath: 'synthetic', allowedRootsText: '/E:/synthetic' }); await newForm.save(); expect(navigate).toHaveBeenCalledWith('synthetic-created')
   })
   it('缺少节点 ID 结束加载，非法路径与服务端字段白名单保持原规则', async () => {
-    const api = apiMock(); const focus = vi.fn(async () => {}); const { value } = mount(() => useNodeForm(ref(''), ref(false), vi.fn(), focus, () => api))
+    const api = apiMock(); const focus = vi.fn(async () => {}); const { value } = mount(() => useNodeForm(ref(''), focus, () => api))
     expect(value.loading.value).toBe(false); expect(value.failure.value).toBe('未指定执行节点。'); expect(api.getExecutionNode).not.toHaveBeenCalled()
     expect(validateNodeForm({ displayName: '', platform: 'WINDOWS_AMD64', toolHome: '', javaPath: '', allowedRoots: ['/E:/../synthetic'] }).allowedRoots).toBeDefined()
     expect(validateNodeForm({ displayName: '合成', platform: 'LINUX_ARM64', toolHome: '/synthetic', javaPath: '/synthetic', allowedRoots: ['relative'] }).allowedRoots).toBeDefined()
@@ -467,56 +442,5 @@ describe('节点自动刷新生命周期', () => {
     api.listExecutionNodes.mockRejectedValueOnce({ status: 403 }); await vi.advanceTimersByTimeAsync(60000)
     expect(actions.deletionTarget.value).toBeUndefined()
     actions.deletionTarget.value = detail(); await actions.deleteNode(); expect(api.deleteExecutionNode).not.toHaveBeenCalled()
-  })
-})
-
-describe('一次性注册材料的内存生命周期', () => {
-  it('卸载后迟到签发不能恢复材料或弹层状态', async () => {
-    const api = apiMock(); api.getExecutionNode.mockImplementation(async id => ({ ...detail(id), agentAssociationStatus: 'PENDING' }))
-    const request = deferred<ExecutionNodeEnrollment>(); api.issueExecutionNodeEnrollment.mockImplementation(() => request.promise)
-    const { value, stop } = mount(() => { const state = useNodeDetail(ref('synthetic-a'), () => api); return useNodeEnrollment(state.node, state.session) }); await flush()
-    const pending = value.issueEnrollment(); stop(); request.reject({ status: 503 }); await pending
-    expect(value.enrollment.value).toBeUndefined(); expect(value.enrollmentFailure.value).toBe(''); expect(value.enrollmentDialogOpen.value).toBe(false); expect(value.enrollmentBusy.value).toBe(false)
-  })
-
-  it('关闭后迟到签发不得恢复材料；重新打开只接受本次签发', async () => {
-    const api = apiMock(); api.getExecutionNode.mockImplementation(async id => ({ ...detail(id), agentAssociationStatus: 'PENDING' })); const first = deferred<ExecutionNodeEnrollment>(); api.issueExecutionNodeEnrollment.mockImplementationOnce(() => first.promise)
-    const { value: { enrollment } } = mount(() => { const detailState = useNodeDetail(ref('synthetic-a'), () => api); detailState.node.value = { ...detail(), agentAssociationStatus: 'PENDING' }; return { enrollment: useNodeEnrollment(detailState.node, detailState.session) } })
-    const pending = enrollment.issueEnrollment(); await enrollment.issueEnrollment(); expect(api.issueExecutionNodeEnrollment).toHaveBeenCalledTimes(1)
-    enrollment.clearEnrollment(); await enrollment.issueEnrollment(); first.resolve({ requestId: 'synthetic-old-request', enrollmentId: 'synthetic-old-enrollment', nodeId: 'synthetic-a', enrollmentMaterial: 'synthetic-old-material', expiresAt: '2099-01-01T00:00:00Z', displayedOnce: true }); await pending
-    expect(enrollment.enrollment.value?.enrollmentId).toBe('synthetic-enrollment'); enrollment.clearEnrollment(); expect(enrollment.registrationCode.value).toBe(''); expect(enrollment.enrollment.value).toBeUndefined()
-  })
-  it('复制迟到反馈不进入关闭或新节点弹层，关联成功与卸载立即清除材料', async () => {
-    const api = apiMock(); api.getExecutionNode.mockImplementation(async id => ({ ...detail(id), agentAssociationStatus: 'PENDING' }))
-    const copy = deferred<void>(); const id = ref('synthetic-a')
-    const { value: { state, enrollment }, stop } = mount(() => { const state = useNodeDetail(id, () => api); return { state, enrollment: useNodeEnrollment(state.node, state.session, () => copy.promise) } }); await flush()
-    await enrollment.issueEnrollment(); const pending = enrollment.copyEnrollmentValue('注册码', enrollment.registrationCode.value)
-    id.value = 'synthetic-b'; expect(enrollment.registrationCode.value).toBe(''); await flush(); await enrollment.issueEnrollment(); copy.resolve(); await pending
-    expect(enrollment.copyNotice.value).toBe(''); state.node.value = detail('synthetic-b'); expect(enrollment.enrollmentDialogOpen.value).toBe(false); expect(enrollment.enrollment.value).toBeUndefined()
-    state.node.value = { ...detail('synthetic-b'), agentAssociationStatus: 'PENDING' }; await enrollment.issueEnrollment(); stop(); expect(enrollment.registrationCode.value).toBe(''); expect(enrollment.enrollment.value).toBeUndefined()
-  })
-})
-
-
-describe('注册材料复制结果语义', () => {
-  it('失败只进入错误，重试成功与关闭清除两类反馈', async () => {
-    const api = apiMock()
-    api.getExecutionNode.mockImplementation(async id => ({ ...detail(id), agentAssociationStatus: 'PENDING' }))
-    const copy = vi.fn().mockRejectedValueOnce(new Error('synthetic-denied')).mockResolvedValueOnce(undefined)
-    const { value } = mount(() => {
-      const state = useNodeDetail(ref('synthetic-a'), () => api)
-      return useNodeEnrollment(state.node, state.session, copy)
-    })
-    await flush()
-    await value.issueEnrollment()
-    await value.copyEnrollmentValue('注册码', value.registrationCode.value)
-    expect(value.copyNotice.value).toBe('')
-    expect(value.copyFailure.value).toBe('注册码复制失败，请手动选择复制。')
-    await value.copyEnrollmentValue('注册码', value.registrationCode.value)
-    expect(value.copyFailure.value).toBe('')
-    expect(value.copyNotice.value).toBe('注册码已复制。')
-    value.clearEnrollment()
-    expect(value.copyNotice.value).toBe('')
-    expect(value.copyFailure.value).toBe('')
   })
 })

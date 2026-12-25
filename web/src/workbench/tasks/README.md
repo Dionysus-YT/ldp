@@ -4,6 +4,10 @@
 
 2026-10-28 远端结果证据：API 按服务端输出类型严格解析摘要。OSS/S3/COS/OBS 的文件数、字节数和清单必须同时为 `null`；不接受旧远端零值冒充事实，历史兼容由控制面投影完成。本地仍要求数值和数组，显式 `UNAVAILABLE` 位置不接受摘要。普通与旁路导入沿用无输出位置的完成证据，页面不展示导出文件事实。详情对远端显示未知且不展开清单；API 负例及 `tests/task-detail.spec.ts` 验证空值、失配和会话切换。
 
+详情事实独立完成，日志只在日志页可见时读取。每轮沿原 `nextCursor` 最多自动读五页，仍有后页时停在原游标，用户可继续读取。补完固定快照后接续实时流或终态尾部。界面只保留最近读到的 1,000 条记录和相应去重索引，较早记录仍可从头逐段读取。日志视图每页最多挂载 100 行，过滤和首条错误定位覆盖当前窗口，最后具体错误与已知缺口仍随读取更新。原性能基线见[日志性能记录](../../../../docs/03-technical/evidence/task-log-display-performance-2026-11-05.md)。
+
+实时流确认打开或收到记录后，`useTaskLogs` 将定时 REST 补查延后约 30 秒。建立连接期间、断开、日志错误重试、手动刷新和终态补尾仍按原路径读取。`useTaskDetail` 继续独立核对执行状态。每条 SSE 事件的游标仍可独立恢复。[服务端与补查复测](../../../../docs/03-technical/evidence/task-log-display-performance-2026-11-05.md#实时日志读盘与空闲补查)
+
 2026-10-28 日志分页修复：`useTaskLogs` 优先按 `nextCursor` 补齐固定快照，完成后才开启实时流或使用 `lastReliableCursor` 增量；终态同样完整补页。后页失败保留页游标与已读日志，重试不跳过未读记录；循环游标失败关闭。分页成功、失败、过期、授权失效与 finally 沿用详情会话绑定，A → B → A 和卸载均不能复活旧页。`taskDetailLifecycle.test.ts` 覆盖 201 条终态日志、后页失败重试、去重和上述失效负例；后端增量响应须保留固定快照的剩余页游标。
 
 2026-10-24 调度首批：执行响应可在 `WAITING_SCHEDULE` 且未分配执行时携带固定 `schedulingWaitReason`；`api/taskExecutionFacts.ts` 严格校验，`useTaskDetail.ts` 沿用唯一执行事实，详情运行概览以条件 Descriptions 字段展示。不增加本地调度状态、横幅、独立读取或订阅，不从固定原因推断其他领取条件通过。完整权限和计数边界见[调度契约](../../../../docs/03-technical/scheduling-policy-contract.md)。
@@ -26,13 +30,14 @@
 | 概览、快照、命令、执行状态、两秒核对 / 详情页脚本 | `useTaskDetail.ts` | 每个组件实例唯一事实状态；每次 ID 变化建立独立会话及 AbortController；冻结证据成功读取后不反复请求 |
 | 任务绑定与失效资格 | `taskDetailSession.ts` | 只有 ID、API 端口和有效性判定；不包含事实或表单副本；会话对象区分 A → B → A |
 | 日志补读、游标、去重、SSE / 详情页脚本 | `useTaskLogs.ts` | 唯一日志列表、可靠游标与日志错误；消费同一会话及执行事实，不自己读取执行状态 |
+| 日志查看、过滤、分页、跟随与错误定位 | `TaskExecutionLogs.vue` | 只消费已读记录与读取状态，持有当前页面交互，使用原 Ant 控件 |
 | 单流关闭与连接代隔离 / `views/taskLogStreamLifecycle.ts` | `taskLogStreamLifecycle.ts` | 每个实例一个流句柄；旧断开与记录回调不能影响新连接；支持打开过程中同步断开 |
 | 列表及详情操作、确认、模板输入 | `useTaskListActions.ts` + `TaskActionDialogs.vue` | 共用服务端资格与单一写事务；通知与导航使用不同结果类型；对象失效后不提示或导航。旧 `useTaskActions.ts` 只保留既有测试兼容，不再由页面使用 |
-| 状态、时间及字节展示 | `taskStatePresentation.ts` + `taskDetailPresentation.ts` | 列表与详情共用状态/时间；后者只在页面提供字节展示，旧状态函数不再由页面使用 |
-| 失败摘要 / `views/taskFailurePresentation.ts` | `taskFailurePresentation.ts` | 只提取已经脱敏的失败日志，不推断根因 |
+| 状态、时间及字节展示 | `taskStatePresentation.ts` + `taskDetailPresentation.ts` | 列表和详情共用状态与时间格式，详情由后者提供字节格式 |
+| 失败摘要 / `views/taskFailurePresentation.ts` | `taskFailurePresentation.ts` | 使用已核对的最后一条脱敏工具错误或固定提示 |
 | 列表标签、行主操作与 More 菜单顺序 | `taskListPresentation.ts` | 只渲染服务端 `availableActions`，不按状态推断资格；未知状态附核对标识 |
 | 八种状态文案、环境、耗时 | `taskStatePresentation.ts` | 列表与详情共用的唯一文案来源 |
-| 工具阶段与进度 | `taskProgressPresentation.ts` + `TaskProgress.vue` | 纯展示规则及 Ant Progress；消费原列表/执行事实，不另存摘要、订阅或读取日志。API 白名单由 `../../api/taskProgress.ts` 统一校验，后端摘要来自 `internal/store/execution_progress.go`，解析入口为 `internal/toolprogress` |
+| 工具阶段与进度 | `taskProgressPresentation.ts` + `TaskProgress.vue` | 纯展示规则及 Ant Progress；消费原列表/执行事实，不另存摘要、订阅或读取日志。API 白名单由 `../../api/taskProgress.ts` 统一校验，后端摘要来自 `internal/server/store/execution_progress.go`，解析入口为 `internal/toolprogress` |
 | 列表筛选、游标、自动刷新 / 原 `TaskCenterView.vue` 脚本 | `useTaskList.ts` + `taskListQuery.ts` | 路由 query 是筛选与条数唯一来源；条件签名变化使旧读取失效；游标栈按条件缓存于模块内；非终态且页面可见时每 10 秒读取；写事务期间暂停 |
 | 列表行写操作 | `useTaskListActions.ts` | 一次一个写事务；确认后执行；结束无论成败复读列表；卸载后迟到响应不导航不提示 |
 | 派生导航目标 | `taskDerivationRoutes.ts` | 详情与列表共用，不各自拼路由 |

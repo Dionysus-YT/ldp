@@ -248,7 +248,22 @@ describe('普通导入唯一表单与活动参数', () => {
     expect(projectNormalImport(form, oracle).objects).toEqual({ table: 'synthetic_table' })
   })
 
-  it('路径不转换，错误平台、相对路径、URI 与控制字符被阻断', () => {
+  it('Windows 普通导入在投影时统一三类本机路径，Linux 不转换', () => {
+    const form = configuredForm()
+    form.logPath = 'E:/logs'
+    form.formats.CSV.mapping = 'CONTROL'
+    form.formats.CSV.ctlPath = '/E:/ctl'
+    for (const path of ['E:/合成 输入', '/E:/合成 输入', 'E:\\合成 输入']) {
+      form.filePath = path
+      expect(isImportAbsolutePath(path, 'WINDOWS_AMD64')).toBe(true)
+      expect(projectNormalImport(form, facts)).toMatchObject({ filePath: 'E:\\合成 输入', logPath: 'E:\\logs', mapping: { ctlPath: 'E:\\ctl' } })
+      expect(form.filePath).toBe(path)
+    }
+    form.filePath = '/E:/literal'
+    expect(projectNormalImport(form, { ...facts, node: { ...normalImportNode, platform: 'LINUX_AMD64' } }).filePath).toBe(form.filePath)
+  })
+
+  it('错误平台、相对路径、URI 与控制字符被阻断', () => {
     for (const path of ['E:\\synthetic-input', 'E:/合成输入/文件.csv']) expect(isImportAbsolutePath(path, 'WINDOWS_AMD64')).toBe(true)
     for (const path of ['/var/synthetic-input', 'relative.csv', 's3://synthetic-bucket/prefix', '\\\\synthetic\\share', 'E:\\input\n']) expect(isImportAbsolutePath(path, 'WINDOWS_AMD64')).toBe(false)
     const form = configuredForm()

@@ -1,3 +1,4 @@
+import { importLocalPath } from '../importLocalPath'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import type { DirectLoadApi, DirectLoadConfig } from '@/api/directLoad'
@@ -11,7 +12,7 @@ import { useDirectLoadReview } from './useDirectLoadReview'
 /** 只组合独立能力与五步导航；入口阅读确认不授予预检查或执行资格。 */
 export function useDirectLoadWizard(deps: { api: DirectLoadApi & DirectLoadReferenceApi; route: Pick<RouteLocationNormalizedLoaded, 'query'>; router: Pick<Router, 'replace' | 'push'> }) {
   const form = createDirectLoadForm(), references = useDirectLoadReferences(form, deps.api)
-  const input = computed(() => directLoadInput(form))
+  const input = computed(() => directLoadInput({ ...form, filePath: importLocalPath(form.filePath, references.selectedNode.value?.platform) }))
   const draft = useDirectLoadDraft({ api: deps.api, form, input, bindRoute: id => deps.router.replace({ query: { ...deps.route.query, draft: id } }) })
   const issues = computed(() => directLoadIssues(input.value, references.selectedSource.value, references.selectedNode.value))
   const binding = computed(() => JSON.stringify([input.value, references.selectedSource.value?.revision, references.selectedSource.value?.credentialRevision, references.selectedSource.value?.environment, references.selectedNode.value?.revision, references.selectedNode.value?.platform]))

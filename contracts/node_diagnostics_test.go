@@ -27,11 +27,11 @@ func Test节点诊断契约保持有界只读且详情不降为通用对象(t *t
 		}
 	}
 	paths := spec["paths"].(map[string]any)
-	response := paths["/api/v1/execution-nodes/{nodeId}"].(map[string]any)["get"].(map[string]any)["responses"].(map[string]any)["200"].(map[string]any)
+	response := paths["/api/v2/execution-nodes/{nodeId}"].(map[string]any)["get"].(map[string]any)["responses"].(map[string]any)["200"].(map[string]any)
 	if response["$ref"] != "#/components/responses/ExecutionNodeDetail" {
 		t.Fatal("详情仍使用无边界通用响应")
 	}
-	completion := paths["/agent/v1/execution-node-environment-checks/{checkId}:complete"].(map[string]any)["post"].(map[string]any)["requestBody"].(map[string]any)
+	completion := paths["/agent/v2/execution-node-environment-checks/{checkId}:complete"].(map[string]any)["post"].(map[string]any)["requestBody"].(map[string]any)
 	if completion["$ref"] != "#/components/requestBodies/AgentNodeEnvironmentInspectionCompletion" {
 		t.Fatal("完整检查仍使用允许自由载荷的占位请求体")
 	}

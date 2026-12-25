@@ -23,7 +23,7 @@ const columns: TableColumnsType<AuditItem> = [{ key: 'time', title: '记录时�
 </script>
 <template>
   <MessageContext />
-  <section class="orch-management" aria-label="审计日志查询">
+  <section aria-label="审计日志查询">
     <AForm name="audit-query" :model="model.filters" layout="vertical" class="log-query-filters" @finish="state.run()">
       <AFormItem label="记录时间范围（UTC）" :validate-status="model.errors.time ? 'error' : undefined" :help="model.errors.time" class="log-query-range"><ARangePicker class="log-query-picker" :value="range" :show-time="true" format="YYYY-MM-DD HH:mm:ss" :allow-clear="true" :placeholder="['开始时间', '结束时间']" @change="updateRange" /></AFormItem>
       <AFormItem label="操作人 ID" :validate-status="model.errors.actorId ? 'error' : undefined" :help="model.errors.actorId"><AInput v-model:value="model.filters.actorId" aria-label="操作人 ID" :maxlength="200" allow-clear placeholder="可选，精确匹配" /></AFormItem>

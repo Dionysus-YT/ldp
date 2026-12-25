@@ -15,9 +15,9 @@ describe('首页下钻与时间口径', () => {
     expect(taskListDateRangeError({ ...state, finishedTo: state.finishedFrom })).not.toBe('')
   })
   it('趋势明细按真实分桶起止展示，部分桶不补齐整点或整日', () => {
-    expect(overviewBucketLabel({ from: '2026-10-22T08:30:00Z', to: '2026-10-22T09:00:00Z', total: 1, succeeded: 0, failed: 0 }, '24h')).toBe('10-22 08:30 – 09:00')
-    expect(overviewBucketLabel({ from: '2026-10-22T00:00:00Z', to: '2026-10-23T00:00:00Z', total: 1, succeeded: 0, failed: 0 }, '7d')).toBe('10-22')
-    expect(overviewBucketLabel({ from: '2026-10-23T00:00:00Z', to: '2026-10-23T08:30:00Z', total: 1, succeeded: 0, failed: 0 }, '7d')).toBe('10-23 至 08:30')
+    expect(overviewBucketLabel({ from: '2026-10-22T08:30:00Z', to: '2026-10-22T09:00:00Z', total: 1, timedOut: 0, succeeded: 0, failed: 0 }, '24h')).toBe('10-22 08:30 – 09:00')
+    expect(overviewBucketLabel({ from: '2026-10-22T00:00:00Z', to: '2026-10-23T00:00:00Z', total: 1, timedOut: 0, succeeded: 0, failed: 0 }, '7d')).toBe('10-22')
+    expect(overviewBucketLabel({ from: '2026-10-23T00:00:00Z', to: '2026-10-23T08:30:00Z', total: 1, timedOut: 0, succeeded: 0, failed: 0 }, '7d')).toBe('10-23 至 08:30')
   })
   it('首页时间与进度说明使用同一声明时区，不把百分比转换为成功', () => {
     expect(overviewTime('2026-10-23T08:30:00+08:00')).toBe('2026-10-23 00:30:00')

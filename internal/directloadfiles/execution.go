@@ -1,8 +1,8 @@
 package directloadfiles
 
 import (
-	"ob-data-orch/internal/directload"
-	"ob-data-orch/internal/importfiles"
+	"ldp/internal/directload"
+	"ldp/internal/importfiles"
 )
 
 // ExecutionInput 只携带旁路冻结配置和单表输入清单，不包含连接秘密或客户端声称的结果。

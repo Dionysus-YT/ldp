@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"ob-data-orch/internal/parammeta"
+	"ldp/internal/parammeta"
 )
 
 const directLoadCapability = "direct-load-local-v1"

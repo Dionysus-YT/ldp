@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -89,7 +90,7 @@ test('键盘编辑及未保存输入的离开保护', async ({ page }, info) => 
 test('策略读取中不展示猜测值', async ({ page }, info) => {
   await timingFixture(page)
   let release!: () => void; const pending = new Promise<void>(yes => { release = yes })
-  await page.route('**/api/v1/settings/scheduling', async route => { await pending; await route.fulfill({ json: { item: schedulingPolicy() } }) })
+  await page.route('**/api/v2/settings/scheduling', async route => { await pending; await route.fulfill({ json: { item: schedulingPolicy() } }) })
   await page.goto('/settings/scheduling'); await expect(page.getByRole('region', { name: '全平台执行并发', exact: true }).getByRole('status')).toContainText('正在读取当前策略'); await expect(number(page)).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('scheduling-loading.png'), fullPage: true }); release(); await expect(number(page)).toHaveValue('8')
 })
@@ -98,7 +99,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
   const duplicateKeys: string[] = []; page.on('console', message => { if (message.text().includes('Duplicate keys')) duplicateKeys.push(message.text()) })
   await page.setViewportSize(viewport)
   await mockFacts(page); let reason = 'PLATFORM_CONCURRENCY_LIMIT'
-  await page.route('**/api/v1/tasks/synthetic-task/execution', route => route.fulfill({ json: { item: { state: 'WAITING_SCHEDULE', schedulingWaitReason: reason, reconciliationRequired: false, stageEvidence: 'UNAVAILABLE', progressEvidence: 'UNAVAILABLE', updatedAt: '2026-10-24T00:00:00Z' } } }))
+  await page.route('**/api/v2/tasks/synthetic-task/execution', route => route.fulfill({ json: { item: { state: 'WAITING_SCHEDULE', schedulingWaitReason: reason, reconciliationRequired: false, stageEvidence: 'UNAVAILABLE', progressEvidence: 'UNAVAILABLE', updatedAt: '2026-10-24T00:00:00Z' } } }))
   await page.goto('/tasks/synthetic-task'); await expect(page.getByRole('cell').filter({ hasText: '平台并发上限暂时阻止新增执行' })).toBeVisible()
   await page.screenshot({ path: info.outputPath(`task-scheduling-wait-${viewport.width}.png`), fullPage: true })
   reason = 'SCHEDULING_POLICY_UNAVAILABLE'; await page.getByRole('button', { name: '刷新', exact: true }).click(); await expect(page.getByRole('cell').filter({ hasText: '调度策略暂不可用' })).toBeVisible()
@@ -110,9 +111,9 @@ test('调度策略原生 200% 下确认保存可达', async ({ browserName }, in
   const artifactRoot = fileURLToPath(new URL('../../artifacts/', import.meta.url)), profile = await mkdtemp(`${artifactRoot}scheduling-zoom-`), extension = fileURLToPath(new URL('./fixtures/zoom-extension', import.meta.url))
   const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] })
   try {
-    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(); await schedulingFixture(page); await page.goto('http://127.0.0.1:15174/settings/scheduling')
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker'), page = await context.newPage(); await schedulingFixture(page); await page.goto(platformTestOrigin() + '/settings/scheduling')
     await expect(number(page)).toHaveValue('8'); const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url.includes('15174')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) })
+    await worker.evaluate(async (origin) => { const api = (globalThis as unknown as { chrome: { tabs: { query(value: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome; const tab = (await api.tabs.query({})).find(item => item.url?.startsWith(origin + '/')); if (!tab) throw new Error('隔离测试页面不存在'); await api.tabs.setZoom(tab.id, 2) }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     await edit(page); await review(page).getByRole('checkbox').check(); const save = review(page).getByRole('button', { name: '确认保存' }); await save.focus(); await expect(save).toBeInViewport()
     await review(page).evaluate(async element => { await Promise.allSettled(element.getAnimations({ subtree: true }).filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished)) })

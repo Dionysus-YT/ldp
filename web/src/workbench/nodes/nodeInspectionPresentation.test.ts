@@ -25,12 +25,13 @@ describe('环境检查的可行动解释', () => {
     expect(JSON.stringify(missing)).not.toContain('synthetic-private-tool')
   })
 
-  it('版本不兼容显示已取得版本和正确基线，不把未执行或超时说成版本不支持', () => {
+  it('版本不兼容说明 Java 要求并引导下载工具包，不把未执行或超时说成版本不支持', () => {
     const java = inspectionItemGuidance(item('JAVA_RUNTIME', 'FAILED', 'VERSION_UNSUPPORTED', { version: '17.0.1' }))!
     const tool = inspectionItemGuidance(item('OBDUMPER_RUNTIME', 'FAILED', 'VERSION_UNSUPPORTED', { version: '4.3.6-RELEASE' }))!
     expect(java.reason).toContain('17.0.1')
     expect(java.reason).toContain('Java 8')
-    expect(tool.reason).toContain('4.3.5')
+    expect(tool.reason).toBe('导出工具版本不兼容。')
+    expect(tool.action).toContain('下载匹配的 OB Loader/Dumper 安装包')
     const unrequested = inspectionItemGuidance(item('JAVA_RUNTIME', 'UNKNOWN', 'VERSION_PROBE_NOT_REQUESTED'))!
     expect(unrequested.reason).toContain('没有执行版本检查')
     expect(unrequested.action).toContain('授权并检查环境')

@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ob-data-orch/internal/exportobject"
+	"ldp/internal/exportobject"
 )
 
 // Group 是固定对象目录中的一个分类；不可用时不得携带对象名。

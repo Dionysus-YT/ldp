@@ -1,7 +1,23 @@
 import dayjs from 'dayjs'
-import type { TaskEnvironment } from '@/api/browser'
+import type { ActualResult, DetailWaitReason, WaitingReasonCode, TaskEnvironment } from '@/api/browser'
 
-// 八种任务状态的唯一文案来源；列表与详情共用，避免同一状态出现两种说法。
+export const waitingReasons: Record<WaitingReasonCode, string> = {
+  CREDENTIAL_ROTATED: '需要处理 · 凭据已轮换',
+  WRITE_CONFLICT: '等待写入目标解除冲突',
+  AGENT_RECOVERY_PENDING: '等待节点核对残留进程',
+}
+
+export const detailWaitReasons: Record<DetailWaitReason, string> = {
+  ...waitingReasons,
+  NODE_OFFLINE: '执行节点离线，请检查节点连接和心跳。',
+  PRECHECK_EXPIRED: '预检查已过期，重新检查通过后才能执行。',
+}
+
+export const recoveryLabels: Record<ActualResult, string> = {
+  SUCCEEDED: '执行成功', FAILED: '执行失败', CANCELLED: '已取消', STOPPED: '进程已停止，结果未知', RUNNING: '进程仍在运行',
+}
+
+// 九种任务状态的唯一文案来源；列表与详情共用，避免同一状态出现两种说法。
 const taskStateLabels: Readonly<Record<string, string>> = {
   DRAFT: '草稿',
   WAITING_SCHEDULE: '等待调度',
@@ -10,12 +26,13 @@ const taskStateLabels: Readonly<Record<string, string>> = {
   CANCELLING: '取消中',
   SUCCEEDED: '成功',
   FAILED: '失败',
+  TIMED_OUT: '已超时',
   CANCELLED: '已取消',
 }
 
-/** 未知状态不伪装为任何业务状态，统一显示状态核对中。 */
+/** 未知状态不伪装为任何业务状态，也不推断为核对中。 */
 export function taskStateText(state?: string): string {
-  return isKnownTaskState(state) ? taskStateLabels[state ?? '']! : '状态核对中'
+  return isKnownTaskState(state) ? taskStateLabels[state ?? '']! : '未知状态'
 }
 
 // 只接受白名单自有属性，不能把对象原型成员当作业务状态。
@@ -30,7 +47,7 @@ export function isActiveTaskState(state?: string): boolean {
 
 /** Ant Badge 状态只作补充，文字始终表达状态本身。 */
 export function taskStateBadge(state?: string, reconciliationRequired = false): 'success' | 'error' | 'processing' | 'warning' | 'default' {
-  if (reconciliationRequired || !isKnownTaskState(state)) return 'warning'
+  if (state === 'TIMED_OUT' || reconciliationRequired || !isKnownTaskState(state)) return 'warning'
   if (state === 'SUCCEEDED') return 'success'
   if (state === 'FAILED') return 'error'
   if (state === 'STARTING' || state === 'RUNNING' || state === 'CANCELLING') return 'processing'

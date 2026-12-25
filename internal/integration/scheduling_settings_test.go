@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"ob-data-orch/internal/buildinfo"
-	"ob-data-orch/internal/controlplane"
-	"ob-data-orch/internal/store"
+	"ldp/internal/buildinfo"
+	"ldp/internal/server/httpapi"
+	"ldp/internal/server/store"
 )
 
 // Test调度设置从实际接口保存到三类候选读取并跨重启 仅使用临时 SQLite 与合成身份和心跳。
@@ -42,7 +42,7 @@ func Test调度设置从实际接口保存到三类候选读取并跨重启(t *t
 		t.Fatal(err)
 	}
 	handler := func(database *store.Store) http.Handler {
-		return controlplane.NewHandlerWithDependencies(buildinfo.Info{}, controlplane.Dependencies{Identity: integrationIdentityProvider{}, Authorizer: database, CSRF: integrationCSRF{}, NodeManagement: database, NodeCandidates: database, SchedulingPolicy: database, SchedulingTiming: database, SchedulingCandidates: database, HeartbeatTTL: 2 * time.Minute})
+		return httpapi.NewHandlerWithDependencies(buildinfo.Info{}, httpapi.Dependencies{Identity: integrationIdentityProvider{}, Authorizer: database, CSRF: integrationCSRF{}, NodeManagement: database, NodeCandidates: database, SchedulingPolicy: database, SchedulingTiming: database, SchedulingCandidates: database, HeartbeatTTL: 2 * time.Minute})
 	}
 	h := handler(metadata)
 	readIDs := func(url string) string {
@@ -62,24 +62,24 @@ func Test调度设置从实际接口保存到三类候选读取并跨重启(t *t
 		}
 		return result
 	}
-	if ids := readIDs("/api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT"); ids != "node-1,node-2," {
+	if ids := readIDs("/api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT"); ids != "node-1,node-2," {
 		t.Fatalf("升级初值改变顺序=%s", ids)
 	}
 	headers := map[string]string{"If-Match": `"rev-1"`, "Idempotency-Key": "synthetic-closure-candidates", "X-CSRF-Token": "synthetic-only"}
 	body := `{"order":"ONLINE_FIRST","reason":"合成候选闭环","confirmed":true}`
-	request(t, h, "PATCH", "/api/v1/settings/scheduling/candidates", body, headers, 200)
-	for _, url := range []string{"/api/v1/execution-nodes?eligibleFor=OBDUMPER_EXPORT", "/api/v1/execution-nodes?candidateOrder=platform"} {
+	request(t, h, "PATCH", "/api/v2/settings/scheduling/candidates", body, headers, 200)
+	for _, url := range []string{"/api/v2/execution-nodes?eligibleFor=OBDUMPER_EXPORT", "/api/v2/execution-nodes?candidateOrder=platform"} {
 		if ids := readIDs(url); ids != "node-2,node-1," {
 			t.Fatalf("策略未联动=%s", ids)
 		}
 	}
-	if ids := readIDs("/api/v1/execution-nodes"); ids != "node-1,node-2," {
+	if ids := readIDs("/api/v2/execution-nodes"); ids != "node-1,node-2," {
 		t.Fatal("改写管理列表顺序")
 	}
 	headers["Idempotency-Key"] = "synthetic-closure-concurrency"
-	request(t, h, "PATCH", "/api/v1/settings/scheduling", `{"maxConcurrentExecutions":1,"reason":"合成并发闭环","confirmed":true}`, headers, 200)
+	request(t, h, "PATCH", "/api/v2/settings/scheduling", `{"maxConcurrentExecutions":1,"reason":"合成并发闭环","confirmed":true}`, headers, 200)
 	headers["Idempotency-Key"] = "synthetic-closure-timing"
-	request(t, h, "PATCH", "/api/v1/settings/scheduling/timing", `{"heartbeatTimeoutSeconds":60,"startupTimeoutSeconds":30,"pollingIntervalSeconds":5,"reason":"合成时间闭环","confirmed":true}`, headers, 200)
+	request(t, h, "PATCH", "/api/v2/settings/scheduling/timing", `{"heartbeatTimeoutSeconds":60,"startupTimeoutSeconds":30,"pollingIntervalSeconds":5,"reason":"合成时间闭环","confirmed":true}`, headers, 200)
 	if err = metadata.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +89,11 @@ func Test调度设置从实际接口保存到三类候选读取并跨重启(t *t
 	}
 	defer metadata.Close()
 	h = handler(metadata)
-	if ids := readIDs("/api/v1/execution-nodes?candidateOrder=platform"); ids != "node-2,node-1," {
+	if ids := readIDs("/api/v2/execution-nodes?candidateOrder=platform"); ids != "node-2,node-1," {
 		t.Fatal("重启丢失策略")
 	}
 	headers["Idempotency-Key"] = "synthetic-closure-candidates"
-	raw := request(t, h, "PATCH", "/api/v1/settings/scheduling/candidates", body, headers, 200)
+	raw := request(t, h, "PATCH", "/api/v2/settings/scheduling/candidates", body, headers, 200)
 	var replay struct {
 		Item struct {
 			Replayed bool `json:"replayed"`

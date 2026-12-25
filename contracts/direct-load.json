@@ -251,7 +251,7 @@
           "$ref": "#/$defs/Digest"
         }
       },
-      "description": "执行与独立旁路探针开关默认关闭；显式开启后仍须当前完整九项检查、三键安全投影、单表输入证明、数据源写权限、管理员及当前配置风险确认。浏览器不能提交 argv、版本、结构、表空状态或节点事实。"
+      "description": "提交仍须当前完整九项检查、三键安全投影、单表输入证明、数据源写权限、管理员及当前配置风险确认。浏览器不能提交 argv、版本、结构、表空状态或节点事实。"
     },
     "Draft": {
       "type": "object",
@@ -264,7 +264,6 @@
         "configFingerprint",
         "metadataVersion",
         "capabilityVersion",
-        "executionEnabled",
         "updatedAt",
         "rpcPortSource",
         "parametersLocked"
@@ -291,10 +290,6 @@
         },
         "capabilityVersion": {
           "const": "direct-load-local-v1"
-        },
-        "executionEnabled": {
-          "type": "boolean",
-          "default": false
         },
         "updatedAt": {
           "type": "string",
@@ -368,8 +363,7 @@
         "validUntil",
         "checkKind",
         "results",
-        "inputManifest",
-        "executionEnabled"
+        "inputManifest"
       ],
       "properties": {
         "id": {
@@ -411,10 +405,6 @@
             "DIRECT_LOAD_FILES",
             "DIRECT_LOAD_PREFLIGHT"
           ]
-        },
-        "executionEnabled": {
-          "type": "boolean",
-          "default": false
         },
         "inputManifest": {
           "oneOf": [
@@ -464,6 +454,13 @@
                 "enum": [
                   "DIRECT_LOAD_VERIFIED",
                   "DIRECT_LOAD_REJECTED",
+                  "DIRECT_LOAD_NO_MATCHING_FILES",
+                  "DIRECT_LOAD_VERSION_UNSUPPORTED",
+                  "PRECHECK_BLOCKED_BY_INPUT_FILES",
+                  "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE",
+                  "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE",
+                  "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE",
+                  "DIRECT_LOAD_VERSION_UNVERIFIED",
                   "DIRECT_LOAD_UNAVAILABLE",
                   "DIRECT_LOAD_PROBE_NOT_CONFIGURED",
                   "PRECHECK_BLOCKED_BY_TOOL",
@@ -510,6 +507,8 @@
                     "evidenceCode": {
                       "enum": [
                         "DIRECT_LOAD_REJECTED",
+                        "DIRECT_LOAD_NO_MATCHING_FILES",
+                        "DIRECT_LOAD_VERSION_UNSUPPORTED",
                         "DIRECT_LOAD_TABLE_NOT_FOUND",
                         "DIRECT_LOAD_BIT_BLOCKED",
                         "DIRECT_LOAD_BINARY_BLOCKED",
@@ -537,11 +536,28 @@
                         "DIRECT_LOAD_PROBE_NOT_CONFIGURED",
                         "PRECHECK_BLOCKED_BY_TOOL",
                         "PRECHECK_BLOCKED_BY_DATABASE",
+                        "PRECHECK_BLOCKED_BY_INPUT_FILES",
+                        "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE",
+                        "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE",
+                        "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE",
+                        "DIRECT_LOAD_VERSION_UNVERIFIED",
                         "DIRECT_LOAD_TABLE_FACT_UNAVAILABLE"
                       ]
                     }
                   }
                 }
+              },
+              {
+                "if": { "properties": { "evidenceCode": { "enum": ["DIRECT_LOAD_VERSION_UNSUPPORTED", "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE", "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE", "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE", "DIRECT_LOAD_VERSION_UNVERIFIED"] } } },
+                "then": { "properties": { "check": { "const": "DIRECT_LOAD_VERSION" } } }
+              },
+              {
+                "if": { "properties": { "evidenceCode": { "const": "DIRECT_LOAD_NO_MATCHING_FILES" } } },
+                "then": { "properties": { "check": { "const": "INPUT_FILES" } } }
+              },
+              {
+                "if": { "properties": { "evidenceCode": { "const": "PRECHECK_BLOCKED_BY_INPUT_FILES" } } },
+                "then": { "properties": { "check": { "enum": ["DATABASE_CONNECTIVITY", "RPC_CONNECTIVITY", "DIRECT_LOAD_VERSION", "WRITE_ACCESS", "DIRECT_LOAD_STRUCTURE", "DIRECT_LOAD_CONFIG"] } } }
               },
               {
                 "if": {
@@ -832,6 +848,13 @@
           "enum": [
             "DIRECT_LOAD_VERIFIED",
             "DIRECT_LOAD_REJECTED",
+            "DIRECT_LOAD_NO_MATCHING_FILES",
+            "DIRECT_LOAD_VERSION_UNSUPPORTED",
+            "PRECHECK_BLOCKED_BY_INPUT_FILES",
+            "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE",
+            "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE",
+            "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE",
+            "DIRECT_LOAD_VERSION_UNVERIFIED",
             "DIRECT_LOAD_UNAVAILABLE",
             "DIRECT_LOAD_PROBE_NOT_CONFIGURED",
             "PRECHECK_BLOCKED_BY_TOOL",
@@ -878,6 +901,8 @@
               "evidenceCode": {
                 "enum": [
                   "DIRECT_LOAD_REJECTED",
+                  "DIRECT_LOAD_NO_MATCHING_FILES",
+                  "DIRECT_LOAD_VERSION_UNSUPPORTED",
                   "DIRECT_LOAD_TABLE_NOT_FOUND",
                   "DIRECT_LOAD_BIT_BLOCKED",
                   "DIRECT_LOAD_BINARY_BLOCKED",
@@ -905,11 +930,28 @@
                   "DIRECT_LOAD_PROBE_NOT_CONFIGURED",
                   "PRECHECK_BLOCKED_BY_TOOL",
                   "PRECHECK_BLOCKED_BY_DATABASE",
+                  "PRECHECK_BLOCKED_BY_INPUT_FILES",
+                  "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE",
+                  "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE",
+                  "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE",
+                  "DIRECT_LOAD_VERSION_UNVERIFIED",
                   "DIRECT_LOAD_TABLE_FACT_UNAVAILABLE"
                 ]
               }
             }
           }
+        },
+        {
+          "if": { "properties": { "evidenceCode": { "enum": ["DIRECT_LOAD_VERSION_UNSUPPORTED", "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE", "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE", "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE", "DIRECT_LOAD_VERSION_UNVERIFIED"] } } },
+          "then": { "properties": { "check": { "const": "DIRECT_LOAD_VERSION" } } }
+        },
+        {
+          "if": { "properties": { "evidenceCode": { "const": "DIRECT_LOAD_NO_MATCHING_FILES" } } },
+          "then": { "properties": { "check": { "const": "INPUT_FILES" } } }
+        },
+        {
+          "if": { "properties": { "evidenceCode": { "const": "PRECHECK_BLOCKED_BY_INPUT_FILES" } } },
+          "then": { "properties": { "check": { "enum": ["DATABASE_CONNECTIVITY", "RPC_CONNECTIVITY", "DIRECT_LOAD_VERSION", "WRITE_ACCESS", "DIRECT_LOAD_STRUCTURE", "DIRECT_LOAD_CONFIG"] } } }
         },
         {
           "if": {

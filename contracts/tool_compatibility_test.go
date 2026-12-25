@@ -5,7 +5,7 @@ import "testing"
 // Test工具与兼容契约保持只读与严格投影 验证固定方法、无缓存和关闭未知字段。
 func Test工具与兼容契约保持只读与严格投影(t *testing.T) {
 	spec := loadOpenAPI(t)
-	path := object(t, object(t, spec, "paths"), "/api/v1/settings/tools")
+	path := object(t, object(t, spec, "paths"), "/api/v2/settings/tools")
 	if len(path) != 1 {
 		t.Fatal("工具状态意外开放写操作")
 	}

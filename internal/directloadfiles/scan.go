@@ -12,13 +12,19 @@ import (
 	"strings"
 	"unicode"
 
-	"ob-data-orch/internal/directload"
-	"ob-data-orch/internal/importfiles"
+	"ldp/internal/directload"
+	"ldp/internal/importfiles"
 )
+
+// ErrNoMatchingFiles 仅表示安全扫描完整结束，且没有文件符合当前格式和命名规则。
+var ErrNoMatchingFiles = errors.New("未匹配旁路输入文件")
 
 // Scan 完整扫描当前格式的文件；其他表的同格式文件也会进入集合并阻断，不能先过滤掉再宣称单表。
 func Scan(ctx context.Context, c directload.Config, roots []string) (importfiles.Manifest, error) {
 	m, err := importfiles.ScanMatched(ctx, c.FilePath, roots, func(name string) (string, string, bool) { return classify(name, c.Format) })
+	if err == nil && m.FileCount == 0 {
+		return importfiles.Manifest{}, ErrNoMatchingFiles
+	}
 	if err != nil || !Valid(m, c) {
 		return importfiles.Manifest{}, errors.New("旁路输入集合无法证明为同一目标表")
 	}

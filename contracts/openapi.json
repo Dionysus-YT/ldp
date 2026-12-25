@@ -1,13 +1,12 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "OB Data Orch Export v1 API",
-    "version": "0.1.0-dev02",
+    "title": "LDP v2 API",
+    "version": "2.0.0-dev",
     "description": "Structural and security-boundary contract for the private ODP and versioned OBDUMPER export slices. It does not make real execution available."
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "x-development-gate": "G2_CONTRACT_ONLY",
-  "x-real-execution-enabled": false,
   "x-schema-completeness": "STRUCTURAL_BASELINE",
   "x-authentication-blocker": "Initial administrator is initialized by the single startup entry; cross-machine recovery validation remains pending.",
   "tags": [
@@ -70,7 +69,7 @@
     }
   ],
   "paths": {
-    "/api/v1/task-drafts": {
+    "/api/v2/task-drafts": {
       "get": {
         "operationId": "listTaskDrafts",
         "tags": [
@@ -126,7 +125,7 @@
         }
       }
     },
-    "/api/v1/config-templates": {
+    "/api/v2/config-templates": {
       "get": {
         "operationId": "listConfigTemplates",
         "tags": [
@@ -155,7 +154,7 @@
         }
       }
     },
-    "/api/v1/config-templates/{templateId}": {
+    "/api/v2/config-templates/{templateId}": {
       "parameters": [
         {
           "name": "templateId",
@@ -228,7 +227,7 @@
         }
       }
     },
-    "/api/v1/config-templates/{templateId}:create-draft": {
+    "/api/v2/config-templates/{templateId}:create-draft": {
       "parameters": [
         {
           "name": "templateId",
@@ -275,7 +274,7 @@
         }
       }
     },
-    "/api/v1/direct-load-drafts": {
+    "/api/v2/task-drafts/direct-load": {
       "get": {
         "operationId": "listDirectLoadDrafts",
         "tags": [
@@ -341,7 +340,7 @@
         }
       }
     },
-    "/api/v1/direct-load-drafts/{draftId}": {
+    "/api/v2/task-drafts/direct-load/{draftId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -445,7 +444,7 @@
         }
       }
     },
-    "/api/v1/direct-load-drafts/{draftId}:discover-files": {
+    "/api/v2/task-drafts/direct-load/{draftId}:discover-files": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -486,7 +485,7 @@
         }
       }
     },
-    "/api/v1/direct-load-drafts/{draftId}:precheck": {
+    "/api/v2/task-drafts/direct-load/{draftId}:precheck": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -527,7 +526,7 @@
         }
       }
     },
-    "/api/v1/direct-load-drafts/{draftId}:preview-command": {
+    "/api/v2/task-drafts/direct-load/{draftId}:preview": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -567,7 +566,7 @@
         }
       }
     },
-    "/api/v1/direct-load-drafts/{draftId}:submit": {
+    "/api/v2/task-drafts/direct-load/{draftId}:submit": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -605,7 +604,7 @@
             "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
-        "description": "独立旁路探针与执行开关默认关闭，未启用返回 DIRECT_LOAD_EXECUTION_GATED。显式开启后要求当前完整九项证明及三键安全投影、单表清单、数据源写权限、管理员与确认指纹；只冻结独立旁路任务，由显式旁路 Worker 领取。无检查点恢复、模板或运行中取消。 同一份完整预检查仅可冻结一个旁路任务；原幂等键及原请求可找回已提交任务，即使预检查已过期。换键或异内容请求返回409，GET预检查的submittedTaskId仅用于所有者核对。",
+        "description": "提交要求当前完整九项证明及三键安全投影、单表清单、数据源写权限、管理员与确认指纹；只冻结独立旁路任务，由显式旁路 Worker 领取。无检查点恢复、模板或运行中取消。 同一份完整预检查仅可冻结一个旁路任务；原幂等键及原请求可找回已提交任务，即使预检查已过期。换键或异内容请求返回409，GET预检查的submittedTaskId仅用于所有者核对。",
         "responses": {
           "201": {
             "description": "独立旁路任务已冻结；真实能力仍以准入验证为准。",
@@ -650,8 +649,19 @@
         }
       }
     },
-    "/api/v1/direct-load-prechecks/{precheckId}": {
+    "/api/v2/direct-load-prechecks/{precheckId}": {
       "parameters": [
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "description": "核对提交结果时传入原键，仅匹配原主体、原证明及原受理任务时返回 submittedTaskId。",
+          "schema": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 200
+          }
+        },
         {
           "$ref": "#/components/parameters/PrecheckId"
         }
@@ -683,7 +693,7 @@
         }
       }
     },
-    "/api/v1/direct-load-parameter-metadata": {
+    "/api/v2/direct-load-parameter-metadata": {
       "get": {
         "operationId": "getDirectLoadParameterMetadata",
         "tags": [
@@ -705,7 +715,7 @@
         }
       }
     },
-    "/api/v1/normal-import-drafts": {
+    "/api/v2/task-drafts/normal-import": {
       "get": {
         "operationId": "listNormalImportDrafts",
         "tags": [
@@ -771,7 +781,7 @@
         }
       }
     },
-    "/api/v1/normal-import-drafts/{draftId}": {
+    "/api/v2/task-drafts/normal-import/{draftId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -875,7 +885,7 @@
         }
       }
     },
-    "/api/v1/normal-import-drafts/{draftId}:discover-files": {
+    "/api/v2/task-drafts/normal-import/{draftId}:discover-files": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -916,7 +926,7 @@
         }
       }
     },
-    "/api/v1/normal-import-drafts/{draftId}:precheck": {
+    "/api/v2/task-drafts/normal-import/{draftId}:precheck": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -957,7 +967,7 @@
         }
       }
     },
-    "/api/v1/normal-import-drafts/{draftId}:preview-command": {
+    "/api/v2/task-drafts/normal-import/{draftId}:preview": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -997,7 +1007,7 @@
         }
       }
     },
-    "/api/v1/normal-import-drafts/{draftId}:submit": {
+    "/api/v2/task-drafts/normal-import/{draftId}:submit": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -1013,7 +1023,6 @@
             "BrowserSession": []
           }
         ],
-        "x-implementation-status": "G2_FREEZE_ONLY_EXECUTION_GATED",
         "requestBody": {
           "required": true,
           "content": {
@@ -1035,7 +1044,7 @@
             "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
-        "description": "仅隔离依赖可验证冻结提交。默认返回 NORMAL_IMPORT_EXECUTION_GATED；尚无真实 OBLOADER 执行与 load.ckpt 恢复，不能进入导出 Worker。",
+        "description": "普通导入要求当前完整预检查、数据源写权限和风险确认；冻结后由普通导入 Worker 领取。",
         "responses": {
           "200": {
             "description": "当前授权下重放原提交任务标识与 replayed=true"
@@ -1052,8 +1061,19 @@
         }
       }
     },
-    "/api/v1/normal-import-prechecks/{precheckId}": {
+    "/api/v2/normal-import-prechecks/{precheckId}": {
       "parameters": [
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "description": "核对提交结果时传入原键，仅匹配原主体、原证明及原受理任务时返回 submittedTaskId。",
+          "schema": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 200
+          }
+        },
         {
           "$ref": "#/components/parameters/PrecheckId"
         }
@@ -1085,7 +1105,7 @@
         }
       }
     },
-    "/agent/v1/runtime-configuration:sync": {
+    "/agent/v2/runtime-configuration:sync": {
       "post": {
         "operationId": "syncAgentRuntimeConfiguration",
         "tags": [
@@ -1109,7 +1129,7 @@
                 ],
                 "properties": {
                   "protocolVersion": {
-                    "const": "agent-v1"
+                    "const": "agent-v2"
                   }
                 }
               }
@@ -1202,7 +1222,7 @@
         }
       }
     },
-    "/api/v1/session": {
+    "/api/v2/session": {
       "get": {
         "operationId": "getSession",
         "description": "现役部署认证适配器返回当前已认证登录名；固定 admin 来自服务端，不从主体 ID 或客户端参数推导。禁止缓存。",
@@ -1222,8 +1242,16 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["username"],
-                  "properties": { "username": { "type": "string", "minLength": 1, "maxLength": 256 } }
+                  "required": [
+                    "username"
+                  ],
+                  "properties": {
+                    "username": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  }
                 }
               }
             }
@@ -1234,13 +1262,23 @@
         }
       }
     },
-    "/api/v1/session/password": {
+    "/api/v2/session/password": {
       "post": {
         "operationId": "changeCurrentPassword",
-        "tags": ["Session"],
+        "tags": [
+          "Session"
+        ],
         "description": "仅修改当前固定 admin 的登录密码。复验有效会话、同源、CSRF 与当前密码；旧密码尝试与登录共享每分钟 12 次限额。新密码须为 8 至 256 UTF-8 字节且与旧密码不同。持久化成功后撤销全部浏览器会话并清除 Cookie，Agent 身份不变。持久化失败不切换内存凭据；结果未知不得自动重试。",
-        "security": [{ "BrowserSession": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/CsrfToken" }],
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1248,26 +1286,52 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["currentPassword", "newPassword"],
+                "required": [
+                  "currentPassword",
+                  "newPassword"
+                ],
                 "properties": {
-                  "currentPassword": { "type": "string", "writeOnly": true, "minLength": 1, "maxLength": 256 },
-                  "newPassword": { "type": "string", "writeOnly": true, "minLength": 1, "maxLength": 256, "description": "按 UTF-8 字节数校验 8 至 256，不修剪空白；浏览器确认密码不随请求发送。" }
+                  "currentPassword": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "按 UTF-8 字节数校验 8 至 256，不修剪空白；浏览器确认密码不随请求发送。"
+                  }
                 }
               }
             }
           }
         },
         "responses": {
-          "204": { "description": "密码已持久化，全部浏览器会话已撤销，客户端返回登录页。" },
-          "400": { "description": "CURRENT_PASSWORD_INVALID 或 PASSWORD_FIELDS_INVALID；不回显输入。" },
-          "401": { "description": "当前会话无效，未执行修改。" },
-          "403": { "description": "同源或 CSRF 校验失败，未执行修改。" },
-          "429": { "description": "PASSWORD_RATE_LIMITED，Retry-After: 60。" },
-          "503": { "description": "PASSWORD_CHANGE_UNAVAILABLE，未提交密码。" }
+          "204": {
+            "description": "密码已持久化，全部浏览器会话已撤销，客户端返回登录页。"
+          },
+          "400": {
+            "description": "CURRENT_PASSWORD_INVALID 或 PASSWORD_FIELDS_INVALID；不回显输入。"
+          },
+          "401": {
+            "description": "当前会话无效，未执行修改。"
+          },
+          "403": {
+            "description": "同源或 CSRF 校验失败，未执行修改。"
+          },
+          "429": {
+            "description": "PASSWORD_RATE_LIMITED，Retry-After: 60。"
+          },
+          "503": {
+            "description": "PASSWORD_CHANGE_UNAVAILABLE，未提交密码。"
+          }
         }
       }
     },
-    "/api/v1/execution-nodes": {
+    "/api/v2/execution-nodes": {
       "get": {
         "operationId": "listExecutionNodes",
         "tags": [
@@ -1307,41 +1371,9 @@
             "$ref": "#/components/responses/Error"
           }
         }
-      },
-      "post": {
-        "operationId": "createExecutionNode",
-        "tags": [
-          "ExecutionNodes"
-        ],
-        "security": [
-          {
-            "BrowserSession": []
-          }
-        ],
-        "description": "G2 创建节点的固定本机配置声明。服务端固定将新节点保存为 DISABLED；首次关联后的 Agent 必须在本机复核工具、Java 和数据目录，浏览器不能写入心跳、资源采样或管理状态。",
-        "x-idempotency": "REQUIRED",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/CsrfToken"
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "$ref": "#/components/requestBodies/ExecutionNodeWrite"
-        },
-        "responses": {
-          "201": {
-            "$ref": "#/components/responses/Created"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
       }
     },
-    "/api/v1/execution-nodes/{nodeId}": {
+    "/api/v2/execution-nodes/{nodeId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/NodeId"
@@ -1408,7 +1440,7 @@
             "BrowserSession": []
           }
         ],
-        "description": "永久删除节点配置；保留历史任务、快照、执行、预检查、事件、审计和日志证据的原标识。原子撤销机器身份和未使用注册码，运行或待核对执行阻断删除，不自动归档。新前端使用独立 :delete 动作，避免旧控制面自动归档。",
+        "description": "永久删除节点配置；保留历史任务、快照、执行、预检查、事件、审计和日志证据的原标识。原子撤销机器身份和接入授权，运行或待核对执行阻断删除，不自动归档。新前端使用独立 :delete 动作，避免旧控制面自动归档。",
         "x-optimistic-lock": "REQUIRED",
         "parameters": [
           {
@@ -1428,7 +1460,7 @@
         }
       }
     },
-    "/api/v1/execution-nodes/{nodeId}:delete": {
+    "/api/v2/execution-nodes/{nodeId}:delete": {
       "parameters": [
         {
           "$ref": "#/components/parameters/NodeId"
@@ -1464,41 +1496,7 @@
         }
       }
     },
-    "/api/v1/execution-nodes/{nodeId}:enrollments": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/NodeId"
-        }
-      ],
-      "post": {
-        "operationId": "issueAgentEnrollment",
-        "tags": [
-          "ExecutionNodes",
-          "AgentEnrollment"
-        ],
-        "security": [
-          {
-            "BrowserSession": []
-          }
-        ],
-        "description": "节点管理员签发一次性关联材料，同时明确授予即将关联的当前 Agent 持续固定本机复验权限，包含 Java / OB Loader/Dumper 固定版本查询；不包含数据库、秘密解析或数据任务。旧材料不追认，机器身份撤销或替换后授权失效。该操作没有请求体；材料只在 201 响应中展示一次，响应丢失后必须重新签发。",
-        "x-secret-response": "DISPLAY_ONCE",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/CsrfToken"
-          }
-        ],
-        "responses": {
-          "201": {
-            "$ref": "#/components/responses/EnrollmentMaterialIssued"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      }
-    },
-    "/api/v1/execution-nodes/{nodeId}:environment-check": {
+    "/api/v2/execution-nodes/{nodeId}:environment-check": {
       "parameters": [
         {
           "$ref": "#/components/parameters/NodeId"
@@ -1535,7 +1533,7 @@
         }
       }
     },
-    "/api/v1/execution-nodes/{nodeId}:enable": {
+    "/api/v2/execution-nodes/{nodeId}:enable": {
       "parameters": [
         {
           "$ref": "#/components/parameters/NodeId"
@@ -1572,7 +1570,7 @@
         }
       }
     },
-    "/api/v1/export-config-templates": {
+    "/api/v2/export-config-templates": {
       "get": {
         "operationId": "listExportConfigTemplates",
         "tags": [
@@ -1604,7 +1602,7 @@
           }
         ],
         "x-implementation-status": "NOT_IMPLEMENTED",
-        "description": "手工新建模板契约保持声明但未实现；EX-I8 只支持从成功任务保存模板（见 /api/v1/tasks/{taskId}:save-template），不能将其视为可用能力。",
+        "description": "手工新建模板契约保持声明但未实现；EX-I8 只支持从成功任务保存模板（见 /api/v2/tasks/{taskId}:save-template），不能将其视为可用能力。",
         "x-idempotency": "REQUIRED",
         "parameters": [
           {
@@ -1627,7 +1625,7 @@
         }
       }
     },
-    "/api/v1/export-config-templates/{templateId}": {
+    "/api/v2/export-config-templates/{templateId}": {
       "parameters": [
         {
           "name": "templateId",
@@ -1721,7 +1719,7 @@
         }
       }
     },
-    "/api/v1/export-config-templates/{templateId}:create-draft": {
+    "/api/v2/export-config-templates/{templateId}:create-draft": {
       "parameters": [
         {
           "name": "templateId",
@@ -1765,7 +1763,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}:save-template": {
+    "/api/v2/tasks/{taskId}:save-template": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -1807,7 +1805,7 @@
         }
       }
     },
-    "/api/v1/data-sources": {
+    "/api/v2/data-sources": {
       "get": {
         "operationId": "listDataSources",
         "tags": [
@@ -1911,7 +1909,7 @@
         }
       }
     },
-    "/api/v1/data-sources/{dataSourceId}": {
+    "/api/v2/data-sources/{dataSourceId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DataSourceId"
@@ -1963,6 +1961,9 @@
           "200": {
             "$ref": "#/components/responses/DataSourceDetail"
           },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -1997,7 +1998,7 @@
         }
       }
     },
-    "/api/v1/data-sources/{dataSourceId}:archive": {
+    "/api/v2/data-sources/{dataSourceId}:archive": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DataSourceId"
@@ -2036,7 +2037,7 @@
         }
       }
     },
-    "/api/v1/data-sources/{dataSourceId}:test-connection": {
+    "/api/v2/data-sources/{dataSourceId}:test-connection": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DataSourceId"
@@ -2083,7 +2084,7 @@
         }
       }
     },
-    "/api/v1/data-sources/{dataSourceId}:search-export-objects": {
+    "/api/v2/data-sources/{dataSourceId}:search-export-objects": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DataSourceId"
@@ -2130,7 +2131,7 @@
         }
       }
     },
-    "/api/v1/export-object-catalog-queries/{queryId}": {
+    "/api/v2/export-object-catalog-queries/{queryId}": {
       "get": {
         "operationId": "getExportObjectCatalogQuery",
         "tags": [
@@ -2152,7 +2153,7 @@
         }
       }
     },
-    "/api/v1/data-source-connection-tests/{connectionTestId}": {
+    "/api/v2/data-source-connection-tests/{connectionTestId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ConnectionTestId"
@@ -2180,7 +2181,7 @@
         }
       }
     },
-    "/api/v1/data-sources/{dataSourceId}:disable": {
+    "/api/v2/data-sources/{dataSourceId}:disable": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DataSourceId"
@@ -2217,7 +2218,7 @@
         }
       }
     },
-    "/api/v1/data-sources/{dataSourceId}:enable": {
+    "/api/v2/data-sources/{dataSourceId}:enable": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DataSourceId"
@@ -2254,7 +2255,7 @@
         }
       }
     },
-    "/api/v1/export-drafts": {
+    "/api/v2/task-drafts/export": {
       "get": {
         "operationId": "listExportDrafts",
         "tags": [
@@ -2334,7 +2335,7 @@
         }
       }
     },
-    "/api/v1/export-drafts/{draftId}": {
+    "/api/v2/task-drafts/export/{draftId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -2425,7 +2426,7 @@
         }
       }
     },
-    "/api/v1/export-drafts/{draftId}:precheck": {
+    "/api/v2/task-drafts/export/{draftId}:precheck": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -2466,8 +2467,19 @@
         }
       }
     },
-    "/api/v1/prechecks/{precheckId}": {
+    "/api/v2/prechecks/{precheckId}": {
       "parameters": [
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "description": "核对提交结果时传入原键，仅匹配原主体、原证明及原受理任务时返回 submittedTaskId。",
+          "schema": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 200
+          }
+        },
         {
           "$ref": "#/components/parameters/PrecheckId"
         }
@@ -2492,7 +2504,7 @@
         }
       }
     },
-    "/api/v1/export-drafts/{draftId}:preview-command": {
+    "/api/v2/task-drafts/export/{draftId}:preview": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -2531,7 +2543,7 @@
         }
       }
     },
-    "/api/v1/export-drafts/{draftId}:submit": {
+    "/api/v2/task-drafts/export/{draftId}:submit": {
       "parameters": [
         {
           "$ref": "#/components/parameters/DraftId"
@@ -2548,7 +2560,6 @@
           }
         ],
         "x-idempotency": "REQUIRED",
-        "x-real-execution": "WINDOWS_LOCAL_MVP_EXPLICIT_SUBMIT",
         "description": "同一草稿修订仅冻结一次。换键或新证明重复提交返回409 SUBMISSION_CONFLICT；原键同请求在当前授权复验后返回200原任务，即使已消费证明过期。Windows 本机 MVP：仅当冻结草稿绑定的预检查仍完整成功时创建任务。目标契约只要求预检查标识；query-sql 使用普通任务授权，不要求敏感 capability、风险指纹或提交级二次确认。过渡期保留旧确认字段的 schema 解析兼容，但它不得成为新 query-sql 的提交条件。请求不接收命令、路径或密码；关联 Agent 领取后才会按固定 OBDUMPER_EXPORT 信封启动工具。",
         "parameters": [
           {
@@ -2580,7 +2591,7 @@
         }
       }
     },
-    "/api/v1/tasks": {
+    "/api/v2/tasks": {
       "get": {
         "operationId": "listTasks",
         "tags": [
@@ -2741,7 +2752,7 @@
         }
       }
     },
-    "/api/v1/tasks/filter-options": {
+    "/api/v2/tasks/filter-options": {
       "get": {
         "operationId": "listTaskFilterOptions",
         "tags": [
@@ -2770,7 +2781,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}": {
+    "/api/v2/tasks/{taskId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2797,7 +2808,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/snapshot": {
+    "/api/v2/tasks/{taskId}/snapshot": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2824,7 +2835,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/operations": {
+    "/api/v2/tasks/{taskId}/operations": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2856,7 +2867,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/command-evidence": {
+    "/api/v2/tasks/{taskId}/command-evidence": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2884,7 +2895,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/execution": {
+    "/api/v2/tasks/{taskId}/execution": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2911,7 +2922,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}:cancel": {
+    "/api/v2/tasks/{taskId}:cancel": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2928,7 +2939,6 @@
           }
         ],
         "x-idempotency": "REQUIRED",
-        "x-real-execution": "WINDOWS_LOCAL_MVP_EXPLICIT_SUBMIT",
         "description": "提交当前任务的一次性有界取消意图。排队任务直接进入 CANCELLED；已领取任务由同一 Agent 轮询并终止受控进程树。请求不接收命令、路径、秘密或自由原因。",
         "parameters": [
           {
@@ -2954,7 +2964,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/logs": {
+    "/api/v2/tasks/{taskId}/logs": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -2990,7 +3000,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/logs/stream": {
+    "/api/v2/tasks/{taskId}/logs/stream": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -3026,7 +3036,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}/logs:download": {
+    "/api/v2/tasks/{taskId}/logs:download": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -3062,7 +3072,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}:rebuild-draft": {
+    "/api/v2/tasks/{taskId}:rebuild-draft": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -3105,7 +3115,7 @@
         }
       }
     },
-    "/api/v1/tasks/{taskId}:resume-checkpoint": {
+    "/api/v2/tasks/{taskId}:resume-checkpoint": {
       "parameters": [
         {
           "$ref": "#/components/parameters/TaskId"
@@ -3122,7 +3132,7 @@
           }
         ],
         "x-idempotency": "REQUIRED",
-        "description": "EX-I8：从失败导出任务创建检查点继续任务——继承原快照并追加官方 --retry，不重新执行预检查。仅当失败终态 + Agent 确认输出目录存在可读 dump.ckpt + 原预检查曾成功完成时可用；不满足条件返回 CHECKPOINT_RESUME_UNAVAILABLE。",
+        "description": "EX-I8：从失败导出任务创建检查点继续任务——继承原快照并追加官方 --retry。创建任务不代表已获执行资格，领取时原预检查证明必须仍有效；过期后须完成恢复场景复检才能执行。仅当失败终态 + Agent 确认输出目录存在可读 dump.ckpt + 原预检查曾成功完成时可用；不满足条件返回 CHECKPOINT_RESUME_UNAVAILABLE。",
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
@@ -3144,7 +3154,7 @@
         }
       }
     },
-    "/api/v1/storage-credentials": {
+    "/api/v2/storage-credentials": {
       "get": {
         "operationId": "listStorageCredentials",
         "tags": [
@@ -3198,7 +3208,7 @@
         }
       }
     },
-    "/api/v1/storage-credentials/{storageCredentialId}:rotate": {
+    "/api/v2/storage-credentials/{storageCredentialId}:rotate": {
       "parameters": [
         {
           "$ref": "#/components/parameters/StorageCredentialId"
@@ -3235,13 +3245,16 @@
           "200": {
             "$ref": "#/components/responses/StorageCredentialItem"
           },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
         }
       }
     },
-    "/api/v1/storage-credentials/{storageCredentialId}": {
+    "/api/v2/storage-credentials/{storageCredentialId}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/StorageCredentialId"
@@ -3277,31 +3290,7 @@
         }
       }
     },
-    "/agent/v1/enrollments:exchange": {
-      "post": {
-        "operationId": "exchangeAgentEnrollment",
-        "tags": [
-          "AgentEnrollment"
-        ],
-        "security": [],
-        "x-secret-inputs": [
-          "enrollmentMaterial",
-          "machineCredential"
-        ],
-        "requestBody": {
-          "$ref": "#/components/requestBodies/EnrollmentExchange"
-        },
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/AgentEnrollmentAccepted"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      }
-    },
-    "/agent/v1/heartbeats": {
+    "/agent/v2/heartbeats": {
       "post": {
         "operationId": "agentHeartbeat",
         "tags": [
@@ -3325,7 +3314,7 @@
         }
       }
     },
-    "/agent/v1/execution-node-environment-checks/{checkId}:complete": {
+    "/agent/v2/execution-node-environment-checks/{checkId}:complete": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionNodeEnvironmentCheckId"
@@ -3355,9 +3344,9 @@
         }
       }
     },
-    "/agent/v1/executions:claim": {
+    "/agent/v2/executions:claim-next": {
       "post": {
-        "operationId": "claimExecution",
+        "operationId": "claimNextExecution",
         "tags": [
           "AgentExecutions"
         ],
@@ -3371,7 +3360,19 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/AgentOk"
+            "description": "Machine-authenticated protocol response.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionClaimed"
+                }
+              }
+            }
           },
           "204": {
             "$ref": "#/components/responses/NoWork"
@@ -3382,7 +3383,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}:acknowledge-lease": {
+    "/agent/v2/executions/{executionId}:acknowledge-lease": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3411,7 +3412,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}:renew-lease": {
+    "/agent/v2/executions/{executionId}:renew-lease": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3440,7 +3441,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}:poll-control": {
+    "/agent/v2/executions/{executionId}:poll-control": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3470,7 +3471,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}/secret-slots:resolve": {
+    "/agent/v2/executions/{executionId}/secret-slots:resolve": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3500,7 +3501,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}/events:append": {
+    "/agent/v2/executions/{executionId}:events:append": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3529,7 +3530,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}/logs:append": {
+    "/agent/v2/executions/{executionId}:logs:append": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3561,7 +3562,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}/logs:gap": {
+    "/agent/v2/executions/{executionId}:logs:gap": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3592,7 +3593,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}:reconcile": {
+    "/agent/v2/executions/{executionId}:reconcile": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3621,7 +3622,7 @@
         }
       }
     },
-    "/agent/v1/executions/{executionId}:release": {
+    "/agent/v2/executions/{executionId}:release": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ExecutionId"
@@ -3650,7 +3651,7 @@
         }
       }
     },
-    "/agent/v1/prechecks:claim-next": {
+    "/agent/v2/prechecks:claim-next": {
       "post": {
         "operationId": "claimNextPrecheck",
         "tags": [
@@ -3662,7 +3663,7 @@
           }
         ],
         "x-capability": "EXPORT_PREFLIGHT",
-        "description": "G2 固定 EXPORT_PREFLIGHT 的服务端原子领取。请求不接受预检查标识、租约标识、秘密、任意 SQL、路径或工具命令；204 表示当前没有可领取工作且不产生副作用，真实执行保持关闭。",
+        "description": "固定 EXPORT_PREFLIGHT 的服务端原子领取。请求不接受预检查标识、租约标识、秘密、任意 SQL、路径或工具命令；204 表示当前没有可领取工作且不产生副作用，预检查租约不授权任务执行。",
         "requestBody": {
           "$ref": "#/components/requestBodies/AgentPrecheckClaimNext"
         },
@@ -3679,7 +3680,7 @@
         }
       }
     },
-    "/agent/v1/prechecks/{precheckId}:acknowledge-lease": {
+    "/agent/v2/prechecks/{precheckId}:acknowledge-lease": {
       "parameters": [
         {
           "$ref": "#/components/parameters/PrecheckId"
@@ -3708,7 +3709,7 @@
         }
       }
     },
-    "/agent/v1/prechecks/{precheckId}/secret-slots:resolve": {
+    "/agent/v2/prechecks/{precheckId}/secret-slots:resolve": {
       "parameters": [
         {
           "$ref": "#/components/parameters/PrecheckId"
@@ -3726,7 +3727,6 @@
         ],
         "description": "仅受认证 Agent 可在已确认的固定 EXPORT_PREFLIGHT 租约中解析 DATABASE_CONNECTION，或仅在对象存储输出的 STORAGE_AUTH / STORAGE_WRITE 受控阶段解析 STORAGE_CREDENTIAL。每个阶段各最多一次，并使用独立请求标识与回执；响应只能短时进入 Agent 内存，不得进入状态文件、日志、审计、浏览器或任务快照；该协议不开放工具启动或真实执行。",
         "x-secret-response": "AGENT_MEMORY_ONLY_NO_STORE",
-        "x-real-execution": "DISABLED_UNTIL_G3_VALIDATION",
         "requestBody": {
           "$ref": "#/components/requestBodies/AgentPrecheckSecretSlotResolve"
         },
@@ -3740,7 +3740,7 @@
         }
       }
     },
-    "/agent/v1/prechecks/{precheckId}:complete": {
+    "/agent/v2/prechecks/{precheckId}:complete": {
       "parameters": [
         {
           "$ref": "#/components/parameters/PrecheckId"
@@ -3775,7 +3775,7 @@
         }
       }
     },
-    "/agent/v1/data-source-connection-tests:claim-next": {
+    "/agent/v2/data-source-connection-tests:claim-next": {
       "post": {
         "operationId": "claimNextDataSourceConnectionTest",
         "tags": [
@@ -3804,7 +3804,7 @@
         }
       }
     },
-    "/agent/v1/data-source-connection-tests/{connectionTestId}:acknowledge-lease": {
+    "/agent/v2/data-source-connection-tests/{connectionTestId}:acknowledge-lease": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ConnectionTestId"
@@ -3833,7 +3833,7 @@
         }
       }
     },
-    "/agent/v1/data-source-connection-tests/{connectionTestId}/secret-slots:resolve": {
+    "/agent/v2/data-source-connection-tests/{connectionTestId}/secret-slots:resolve": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ConnectionTestId"
@@ -3851,7 +3851,6 @@
         ],
         "description": "仅当前受认证 Agent 可在确认后的有效连接测试租约内解析唯一数据库连接槽位。响应只短时进入 Agent 内存，禁止持久化、回显、记录或用于导出执行。",
         "x-secret-response": "AGENT_MEMORY_ONLY_NO_STORE",
-        "x-real-execution": "DISABLED_UNTIL_G3_VALIDATION",
         "requestBody": {
           "$ref": "#/components/requestBodies/AgentDataSourceConnectionTestSecretSlotResolve"
         },
@@ -3865,7 +3864,7 @@
         }
       }
     },
-    "/agent/v1/data-source-connection-tests/{connectionTestId}:complete": {
+    "/agent/v2/data-source-connection-tests/{connectionTestId}:complete": {
       "parameters": [
         {
           "$ref": "#/components/parameters/ConnectionTestId"
@@ -3902,7 +3901,7 @@
         }
       }
     },
-    "/api/v1/overview": {
+    "/api/v2/overview": {
       "get": {
         "operationId": "getOverviewSnapshot",
         "tags": [
@@ -3955,7 +3954,7 @@
         }
       }
     },
-    "/api/v1/access-control/subjects": {
+    "/api/v2/access-control/subjects": {
       "get": {
         "operationId": "listPermissionSubjects",
         "tags": [
@@ -4053,7 +4052,7 @@
         }
       }
     },
-    "/api/v1/access-control/candidates": {
+    "/api/v2/access-control/candidates": {
       "get": {
         "operationId": "listPermissionCandidates",
         "tags": [
@@ -4130,7 +4129,7 @@
         }
       }
     },
-    "/api/v1/access-control/subjects/{subjectId}": {
+    "/api/v2/access-control/subjects/{subjectId}": {
       "parameters": [
         {
           "name": "subjectId",
@@ -4240,7 +4239,7 @@
         }
       }
     },
-    "/api/v1/settings/log-retention": {
+    "/api/v2/settings/log-retention": {
       "get": {
         "operationId": "getLogRetention",
         "tags": [
@@ -4344,7 +4343,7 @@
         }
       }
     },
-    "/api/v1/settings/scheduling": {
+    "/api/v2/settings/scheduling": {
       "get": {
         "operationId": "getSchedulingPolicy",
         "tags": [
@@ -4448,7 +4447,7 @@
         }
       }
     },
-    "/api/v1/settings/scheduling/timing": {
+    "/api/v2/settings/scheduling/timing": {
       "get": {
         "operationId": "getSchedulingTiming",
         "tags": [
@@ -4552,7 +4551,7 @@
         }
       }
     },
-    "/api/v1/settings/scheduling/candidates": {
+    "/api/v2/settings/scheduling/candidates": {
       "get": {
         "operationId": "getSchedulingCandidates",
         "tags": [
@@ -4656,7 +4655,7 @@
         }
       }
     },
-    "/api/v1/settings/security": {
+    "/api/v2/settings/security": {
       "get": {
         "operationId": "getSecurityPolicy",
         "tags": [
@@ -4695,7 +4694,7 @@
         }
       }
     },
-    "/api/v1/settings/tools": {
+    "/api/v2/settings/tools": {
       "get": {
         "operationId": "getToolCompatibility",
         "tags": [
@@ -4734,7 +4733,7 @@
         }
       }
     },
-    "/api/v1/logs/tasks": {
+    "/api/v2/logs/tasks": {
       "get": {
         "operationId": "queryTaskLogs",
         "tags": [
@@ -4845,7 +4844,7 @@
         ]
       }
     },
-    "/api/v1/logs/task-context": {
+    "/api/v2/logs/task-context": {
       "get": {
         "operationId": "getLogContext",
         "tags": [
@@ -4893,7 +4892,7 @@
         ]
       }
     },
-    "/api/v1/logs/tasks:download": {
+    "/api/v2/logs/tasks:download": {
       "post": {
         "operationId": "downloadQueriedTaskLogs",
         "tags": [
@@ -4952,7 +4951,7 @@
         }
       }
     },
-    "/api/v1/logs/task-context:copy": {
+    "/api/v2/logs/task-context:copy": {
       "post": {
         "operationId": "copyLogContext",
         "tags": [
@@ -5004,7 +5003,7 @@
         }
       }
     },
-    "/api/v1/logs/audit": {
+    "/api/v2/logs/audit": {
       "get": {
         "operationId": "queryAuditLogs",
         "tags": [
@@ -5152,7 +5151,7 @@
         ]
       }
     },
-    "/api/v1/logs/audit-access": {
+    "/api/v2/logs/audit-access": {
       "get": {
         "operationId": "getAuditAccess",
         "tags": [
@@ -5190,7 +5189,7 @@
         "parameters": []
       }
     },
-    "/api/v1/logs/audit-detail": {
+    "/api/v2/logs/audit-detail": {
       "get": {
         "operationId": "getAuditDetail",
         "tags": [
@@ -5238,7 +5237,7 @@
         ]
       }
     },
-    "/api/v1/logs/audit:download": {
+    "/api/v2/logs/audit:download": {
       "post": {
         "operationId": "downloadAuditLogs",
         "tags": [
@@ -5296,6 +5295,153 @@
           }
         }
       }
+    },
+    "/api/v2/agent-admissions": {
+      "get": {
+        "operationId": "listAgentAdmissions",
+        "tags": [
+          "ExecutionNodes",
+          "AgentEnrollment"
+        ],
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AgentAdmissions"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v2/agent-admissions/{admissionId}:approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdmissionId"
+        }
+      ],
+      "post": {
+        "operationId": "approveAgentAdmission",
+        "tags": [
+          "ExecutionNodes"
+        ],
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "description": "批准在线申请，创建禁用节点并授权本机固定版本复验。配置完成后才能开始心跳。",
+        "x-idempotency": "REQUIRED",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "displayName",
+                  "platform"
+                ],
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "WINDOWS_AMD64",
+                      "LINUX_AMD64",
+                      "LINUX_ARM64"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Created"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v2/agent-admissions/{admissionId}:reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdmissionId"
+        }
+      ],
+      "post": {
+        "operationId": "rejectAgentAdmission",
+        "tags": [
+          "ExecutionNodes",
+          "AgentEnrollment"
+        ],
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "description": "拒绝此机器身份的接入申请。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AdmissionRejected"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/agent/v2/admissions:apply": {
+      "post": {
+        "operationId": "applyAgentAdmission",
+        "tags": [
+          "AgentEnrollment"
+        ],
+        "security": [],
+        "x-secret-inputs": [
+          "machineCredential"
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/AdmissionRequest"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AgentEnrollmentAccepted"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          },
+          "202": {
+            "$ref": "#/components/responses/AdmissionWaiting"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5303,8 +5449,8 @@
       "BrowserSession": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "__Host-ob_data_orch_session",
-        "description": "Secure, HttpOnly, SameSite browser session. Initial admin login uses a salted PBKDF2-SHA256 verifier and an expiring server-side session."
+        "name": "ldp_session",
+        "description": "HttpOnly, SameSite=Strict browser session over HTTP. Initial admin login uses a salted PBKDF2-SHA256 verifier and an expiring server-side session."
       },
       "AgentCredential": {
         "type": "http",
@@ -5471,6 +5617,14 @@
         "schema": {
           "$ref": "#/components/schemas/OpaqueId"
         }
+      },
+      "AdmissionId": {
+        "name": "admissionId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/OpaqueId"
+        }
       }
     },
     "requestBodies": {
@@ -5576,12 +5730,12 @@
           }
         }
       },
-      "EnrollmentExchange": {
+      "AdmissionRequest": {
         "required": true,
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/EnrollmentExchange"
+              "$ref": "#/components/schemas/AdmissionRequest"
             }
           }
         }
@@ -5845,6 +5999,27 @@
           "taskSummary": {
             "$ref": "#/components/schemas/NodeTaskSummary"
           },
+          "diskUsage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "totalBytes",
+              "availableBytes"
+            ],
+            "description": "当前受授权节点中使用率最高的已核验磁盘容量对。缺少可靠采样时省略。",
+            "properties": {
+              "totalBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "availableBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            }
+          },
           "agentFacts": {
             "type": "object",
             "additionalProperties": false,
@@ -6071,7 +6246,7 @@
         }
       },
       "ExecutionNodeDeletion": {
-        "description": "执行节点配置已永久删除，历史证据保留；机器身份和未使用注册材料已原子撤销。",
+        "description": "执行节点配置已永久删除，历史证据保留；机器身份和接入授权已原子撤销。",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -6355,23 +6530,8 @@
           }
         }
       },
-      "EnrollmentMaterialIssued": {
-        "description": "One-time enrollment material displayed only in this response.",
-        "headers": {
-          "Cache-Control": {
-            "$ref": "#/components/headers/NoStore"
-          }
-        },
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/EnrollmentMaterialIssuedEnvelope"
-            }
-          }
-        }
-      },
       "AgentEnrollmentAccepted": {
-        "description": "Enrollment exchange accepted without echoing either input secret.",
+        "description": "接入已批准且配置完整，不回显机器凭据。",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -6401,7 +6561,7 @@
         }
       },
       "AgentPrecheckClaimed": {
-        "description": "Fixed EXPORT_PREFLIGHT lease was issued with immutable binding and check set; no real execution is enabled.",
+        "description": "Fixed EXPORT_PREFLIGHT lease was issued with immutable binding and check set; this lease does not authorize task execution.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -6416,7 +6576,7 @@
         }
       },
       "AgentPrecheckLeaseAcknowledged": {
-        "description": "Agent acknowledged the fixed precheck lease; no real execution is enabled.",
+        "description": "Agent acknowledged the fixed precheck lease; this lease does not authorize task execution.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -6446,7 +6606,7 @@
         }
       },
       "AgentPrecheckCompleted": {
-        "description": "Fixed precheck results were accepted as SUCCEEDED or FAILED; no real execution is enabled.",
+        "description": "Fixed precheck results were accepted as SUCCEEDED or FAILED; this lease does not authorize task execution.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -6461,7 +6621,7 @@
         }
       },
       "AgentDataSourceConnectionTestClaimed": {
-        "description": "A fixed node-bound connection-test lease was issued. No export execution is enabled.",
+        "description": "A fixed node-bound connection-test lease was issued. This lease does not authorize export execution.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -6694,6 +6854,51 @@
             }
           }
         }
+      },
+      "AgentAdmissions": {
+        "description": "近期在线的待接入申请",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AgentAdmissionsEnvelope"
+            }
+          }
+        }
+      },
+      "AdmissionRejected": {
+        "description": "申请已拒绝",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdmissionRejectedEnvelope"
+            }
+          }
+        }
+      },
+      "AdmissionWaiting": {
+        "description": "等待管理员确认或补齐配置",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdmissionWaitingEnvelope"
+            }
+          }
+        }
       }
     },
     "headers": {
@@ -6821,7 +7026,14 @@
           "availableActions": {
             "type": "array",
             "uniqueItems": true,
-            "items": { "type": "string", "enum": ["CREATE_DRAFT", "RENAME", "DELETE"] },
+            "items": {
+              "type": "string",
+              "enum": [
+                "CREATE_DRAFT",
+                "RENAME",
+                "DELETE"
+              ]
+            },
             "description": "当前主体在此模板上的操作资格；不授予数据源或节点权限，写入时重新复验。"
           },
           "id": {
@@ -6883,7 +7095,7 @@
       "OpaqueId": {
         "type": "string",
         "format": "uuid",
-        "description": "New control-plane resource IDs and response requestId values use canonical lower-case UUIDv4. Agent v1 accepts already-persisted opaque identifiers only for recovery compatibility; it never rewrites them in place."
+        "description": "New server resource IDs and response requestId values use canonical lower-case UUIDv4. Agent v2 accepts already-persisted opaque identifiers only for recovery compatibility; it never rewrites them in place."
       },
       "ExecutionNodeWrite": {
         "type": "object",
@@ -6934,7 +7146,7 @@
             "$ref": "#/components/schemas/ExecutionNodeBudgetPolicy"
           }
         },
-        "description": "节点注册界面的一次性完整替换输入。工具目录、Java 路径和导出数据目录均为目标机器绝对路径声明；首次关联 Agent 会在本机复核并固化，不能从心跳或后续控制面请求动态覆盖。"
+        "description": "节点配置完整替换输入。平台应与批准接入时一致；工具目录、Java 路径和任务数据目录均为目标机器绝对路径，由 Agent 同步并复验。"
       },
       "ExecutionNodeBudgetPolicy": {
         "type": "object",
@@ -7064,6 +7276,27 @@
           },
           "taskSummary": {
             "$ref": "#/components/schemas/NodeTaskSummary"
+          },
+          "diskUsage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "totalBytes",
+              "availableBytes"
+            ],
+            "description": "当前受授权节点中使用率最高的已核验磁盘容量对。缺少可靠采样时省略。",
+            "properties": {
+              "totalBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "availableBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            }
           },
           "agentFacts": {
             "type": "object",
@@ -8367,15 +8600,14 @@
           }
         }
       },
-      "EnrollmentExchange": {
+      "AdmissionRequest": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "requestId",
-          "enrollmentId",
-          "enrollmentMaterial",
           "agentId",
-          "nodeId",
+          "hostname",
+          "platform",
           "machineCredential",
           "protocolVersion"
         ],
@@ -8383,20 +8615,21 @@
           "requestId": {
             "$ref": "#/components/schemas/OpaqueId"
           },
-          "enrollmentId": {
-            "$ref": "#/components/schemas/OpaqueId"
-          },
-          "enrollmentMaterial": {
-            "type": "string",
-            "minLength": 32,
-            "maxLength": 4096,
-            "writeOnly": true
-          },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
           },
-          "nodeId": {
-            "$ref": "#/components/schemas/OpaqueId"
+          "hostname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "WINDOWS_AMD64",
+              "LINUX_AMD64",
+              "LINUX_ARM64"
+            ]
           },
           "machineCredential": {
             "type": "string",
@@ -8426,7 +8659,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -8476,7 +8709,6 @@
       "NodeRuntimeVersions": {
         "type": "object",
         "additionalProperties": false,
-        "required": [],
         "properties": {
           "java": {
             "allOf": [
@@ -9413,7 +9645,8 @@
               "CANCELLING",
               "SUCCEEDED",
               "FAILED",
-              "CANCELLED"
+              "CANCELLED",
+              "TIMED_OUT"
             ]
           },
           "reconciliationRequired": {
@@ -9591,7 +9824,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -9644,7 +9877,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -9685,7 +9918,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -9726,7 +9959,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -10000,7 +10233,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -10053,7 +10286,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -10115,7 +10348,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -10184,7 +10417,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -10533,7 +10766,7 @@
         ]
       },
       "AgentPrecheckResults": {
-        "description": "新完成回执只接受本地七项或对象存储九项。历史六项报告仅可读取，不能为新提交提供证明。",
+        "description": "新完成回执只接受本地七项或对象存储九项。拒绝旧六项报告。",
         "oneOf": [
           {
             "type": "array",
@@ -11003,7 +11236,7 @@
         ],
         "properties": {
           "protocolVersion": {
-            "const": "agent-v1"
+            "const": "agent-v2"
           },
           "agentId": {
             "$ref": "#/components/schemas/OpaqueId"
@@ -11201,7 +11434,7 @@
           },
           "agentAccessRevoked": {
             "type": "boolean",
-            "description": "永久删除事务是否撤销了当前机器凭据或未使用注册材料。"
+            "description": "永久删除事务是否撤销了当前机器凭据或接入授权。"
           }
         }
       },
@@ -11427,7 +11660,8 @@
               "CANCELLING",
               "SUCCEEDED",
               "FAILED",
-              "CANCELLED"
+              "CANCELLED",
+              "TIMED_OUT"
             ]
           },
           "stageEvidence": {
@@ -11537,6 +11771,14 @@
               "SCHEDULING_POLICY_UNAVAILABLE"
             ],
             "description": "仅未分配的等待任务提供；是当前平台约束观察，不暴露其他任务、数量或上限，不承诺其他条件已通过。"
+          },
+          "waitingReasonCode": {
+            "type": "string",
+            "enum": [
+              "CREDENTIAL_ROTATED",
+              "WRITE_CONFLICT",
+              "AGENT_RECOVERY_PENDING"
+            ]
           }
         }
       },
@@ -11724,6 +11966,47 @@
               "CHECKPOINT_RESUME"
             ],
             "description": "EX-I8：派生方式；原始任务缺省。与 parentTaskId 成对出现。"
+          },
+          "waitingReasonCodes": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "CREDENTIAL_ROTATED",
+                "AGENT_RECOVERY_PENDING",
+                "WRITE_CONFLICT",
+                "NODE_OFFLINE",
+                "PRECHECK_EXPIRED"
+              ]
+            }
+          },
+          "waitingReasonCode": {
+            "type": "string",
+            "enum": [
+              "CREDENTIAL_ROTATED",
+              "WRITE_CONFLICT",
+              "AGENT_RECOVERY_PENDING"
+            ]
+          },
+          "recoveredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reconciliationDeadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actualResult": {
+            "type": "string",
+            "enum": [
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED",
+              "STOPPED",
+              "RUNNING"
+            ]
           }
         }
       },
@@ -12229,7 +12512,8 @@
               "CANCELLING",
               "SUCCEEDED",
               "FAILED",
-              "CANCELLED"
+              "CANCELLED",
+              "TIMED_OUT"
             ]
           },
           "executionId": {
@@ -12483,7 +12767,8 @@
               "CANCELLING",
               "SUCCEEDED",
               "FAILED",
-              "CANCELLED"
+              "CANCELLED",
+              "TIMED_OUT"
             ]
           },
           "cancellationRequestId": {
@@ -12541,6 +12826,134 @@
               "null"
             ],
             "minimum": 1
+          }
+        }
+      },
+      "ExecutionClaimed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId",
+          "serverTime",
+          "status",
+          "payload"
+        ],
+        "properties": {
+          "requestId": {
+            "$ref": "#/components/schemas/OpaqueId"
+          },
+          "serverTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "EXECUTION_CLAIMED"
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "taskType",
+              "taskId",
+              "executionId",
+              "leaseId",
+              "leaseEpoch",
+              "expiresAt",
+              "envelopeDigest",
+              "argv",
+              "toolVersion",
+              "metadataVersion",
+              "capabilityVersion"
+            ],
+            "properties": {
+              "taskType": {
+                "type": "string",
+                "minLength": 1
+              },
+              "taskId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "executionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "leaseId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "leaseEpoch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "envelopeDigest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "argv": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 160
+              },
+              "toolVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "metadataVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "capabilityVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "normalImport": {
+                "type": "object"
+              },
+              "directLoad": {
+                "type": "object"
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "taskType": {
+                    "const": "OBDUMPER_EXPORT"
+                  },
+                  "normalImport": false,
+                  "directLoad": false
+                }
+              },
+              {
+                "properties": {
+                  "taskType": {
+                    "const": "OBLOADER_NORMAL_IMPORT"
+                  },
+                  "directLoad": false
+                },
+                "required": [
+                  "normalImport"
+                ]
+              },
+              {
+                "properties": {
+                  "taskType": {
+                    "const": "OBLOADER_DIRECT_LOAD"
+                  },
+                  "normalImport": false
+                },
+                "required": [
+                  "directLoad"
+                ]
+              }
+            ]
           }
         }
       },
@@ -12604,8 +13017,7 @@
           "sourceEpoch",
           "firstSequence",
           "lastSequence",
-          "batchDigest",
-          "realExecutionEnabled"
+          "batchDigest"
         ],
         "properties": {
           "decision": {
@@ -12636,9 +13048,6 @@
           "batchDigest": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
-          },
-          "realExecutionEnabled": {
-            "const": true
           }
         }
       },
@@ -12677,8 +13086,7 @@
           "sourceEpoch",
           "firstSequence",
           "lastSequence",
-          "gapDigest",
-          "realExecutionEnabled"
+          "gapDigest"
         ],
         "properties": {
           "decision": {
@@ -12709,45 +13117,6 @@
           "gapDigest": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
-          },
-          "realExecutionEnabled": {
-            "const": true
-          }
-        }
-      },
-      "EnrollmentMaterialIssuedEnvelope": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "requestId",
-          "enrollmentId",
-          "nodeId",
-          "enrollmentMaterial",
-          "expiresAt",
-          "displayedOnce"
-        ],
-        "properties": {
-          "requestId": {
-            "$ref": "#/components/schemas/OpaqueId"
-          },
-          "enrollmentId": {
-            "$ref": "#/components/schemas/OpaqueId"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/OpaqueId"
-          },
-          "enrollmentMaterial": {
-            "type": "string",
-            "minLength": 32,
-            "maxLength": 4096,
-            "description": "Only returned when issued; never accepted by browser APIs, persisted, or returned by exchange responses."
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "displayedOnce": {
-            "const": true
           }
         }
       },
@@ -12779,7 +13148,6 @@
               "nodeId",
               "protocolVersion",
               "replayed",
-              "realExecutionEnabled",
               "runtimeConfiguration"
             ],
             "properties": {
@@ -12790,13 +13158,10 @@
                 "$ref": "#/components/schemas/OpaqueId"
               },
               "protocolVersion": {
-                "const": "agent-v1"
+                "const": "agent-v2"
               },
               "replayed": {
                 "type": "boolean"
-              },
-              "realExecutionEnabled": {
-                "const": false
               },
               "runtimeConfiguration": {
                 "type": "object",
@@ -12877,8 +13242,7 @@
             "additionalProperties": false,
             "required": [
               "factsRevision",
-              "environmentStatus",
-              "realExecutionEnabled"
+              "environmentStatus"
             ],
             "properties": {
               "factsRevision": {
@@ -12896,9 +13260,6 @@
                 "type": "string",
                 "maxLength": 256,
                 "description": "仅在当前 Agent 有待处理固定环境检查时返回控制面生成的不透明标识；空字符串表示无待处理检查。"
-              },
-              "realExecutionEnabled": {
-                "const": false
               }
             }
           }
@@ -12935,8 +13296,7 @@
               "binding",
               "bindingDigest",
               "checkSet",
-              "executionContext",
-              "realExecutionEnabled"
+              "executionContext"
             ],
             "properties": {
               "precheckId": {
@@ -12978,9 +13338,6 @@
                     "$ref": "direct-load.json#/$defs/PrecheckExecutionContext"
                   }
                 ]
-              },
-              "realExecutionEnabled": {
-                "const": false
               }
             },
             "allOf": [
@@ -13105,14 +13462,7 @@
           "payload": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "realExecutionEnabled"
-            ],
-            "properties": {
-              "realExecutionEnabled": {
-                "const": false
-              }
-            }
+            "properties": {}
           }
         }
       },
@@ -13148,8 +13498,7 @@
                   "leaseEpoch",
                   "bindingDigest",
                   "slot",
-                  "connection",
-                  "realExecutionEnabled"
+                  "connection"
                 ],
                 "properties": {
                   "agentRequestId": {
@@ -13173,9 +13522,6 @@
                   },
                   "connection": {
                     "$ref": "#/components/schemas/AgentPrecheckDatabaseConnectionSlot"
-                  },
-                  "realExecutionEnabled": {
-                    "const": false
                   }
                 }
               },
@@ -13189,8 +13535,7 @@
                   "leaseEpoch",
                   "bindingDigest",
                   "slot",
-                  "storageCredential",
-                  "realExecutionEnabled"
+                  "storageCredential"
                 ],
                 "properties": {
                   "agentRequestId": {
@@ -13214,9 +13559,6 @@
                   },
                   "storageCredential": {
                     "$ref": "#/components/schemas/AgentPrecheckStorageCredentialSlot"
-                  },
-                  "realExecutionEnabled": {
-                    "const": false
                   }
                 }
               }
@@ -13328,8 +13670,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "status",
-              "realExecutionEnabled"
+              "status"
             ],
             "properties": {
               "status": {
@@ -13337,9 +13678,6 @@
                   "SUCCEEDED",
                   "FAILED"
                 ]
-              },
-              "realExecutionEnabled": {
-                "const": false
               }
             }
           }
@@ -13375,8 +13713,7 @@
               "expiresAt",
               "binding",
               "bindingDigest",
-              "verificationSource",
-              "realExecutionEnabled"
+              "verificationSource"
             ],
             "properties": {
               "connectionTestId": {
@@ -13404,9 +13741,6 @@
                   "G2_SYNTHETIC",
                   "AGENT_JDBC"
                 ]
-              },
-              "realExecutionEnabled": {
-                "const": false
               }
             }
           }
@@ -13435,14 +13769,7 @@
           "payload": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "realExecutionEnabled"
-            ],
-            "properties": {
-              "realExecutionEnabled": {
-                "const": false
-              }
-            }
+            "properties": {}
           }
         }
       },
@@ -13476,8 +13803,7 @@
               "leaseEpoch",
               "bindingDigest",
               "slot",
-              "connection",
-              "realExecutionEnabled"
+              "connection"
             ],
             "properties": {
               "agentRequestId": {
@@ -13504,9 +13830,6 @@
               },
               "connection": {
                 "$ref": "#/components/schemas/AgentDataSourceConnectionTestDatabaseConnectionSlot"
-              },
-              "realExecutionEnabled": {
-                "const": false
               }
             }
           }
@@ -13573,8 +13896,7 @@
               "evidenceCode",
               "verificationSource",
               "sysVerificationStatus",
-              "sysEvidenceCode",
-              "realExecutionEnabled"
+              "sysEvidenceCode"
             ],
             "properties": {
               "status": {
@@ -13621,9 +13943,6 @@
                   "SYS_CONNECTION_FAILED",
                   "SYS_CONNECTION_UNAVAILABLE"
                 ]
-              },
-              "realExecutionEnabled": {
-                "const": false
               }
             }
           }
@@ -14487,8 +14806,7 @@
           "id",
           "parentTaskId",
           "derivationKind",
-          "replayed",
-          "realExecutionEnabled"
+          "replayed"
         ],
         "properties": {
           "requestId": {
@@ -14505,9 +14823,6 @@
             "const": "CHECKPOINT_RESUME"
           },
           "replayed": {
-            "type": "boolean"
-          },
-          "realExecutionEnabled": {
             "type": "boolean"
           }
         }
@@ -14678,7 +14993,8 @@
           "to",
           "total",
           "succeeded",
-          "failed"
+          "failed",
+          "timedOut"
         ],
         "properties": {
           "from": {
@@ -14700,6 +15016,11 @@
             "maximum": 9007199254740991
           },
           "failed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "timedOut": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
@@ -14748,7 +15069,8 @@
               "CANCELLING",
               "SUCCEEDED",
               "FAILED",
-              "CANCELLED"
+              "CANCELLED",
+              "TIMED_OUT"
             ]
           },
           "reconciliationRequired": {
@@ -15011,7 +15333,8 @@
             "type": "string",
             "enum": [
               "TASK_FAILED",
-              "NODE_UNAVAILABLE"
+              "NODE_UNAVAILABLE",
+              "TASK_TIMED_OUT"
             ]
           },
           "objectId": {
@@ -16208,7 +16531,8 @@
           "candidateStrategy",
           "revision",
           "applicationMode",
-          "restartRequired"
+          "restartRequired",
+          "reconciliationTimeoutSeconds"
         ],
         "properties": {
           "heartbeatTimeoutSeconds": {
@@ -16265,6 +16589,11 @@
           "restartRequired": {
             "type": "boolean",
             "const": false
+          },
+          "reconciliationTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31536000
           }
         },
         "allOf": [
@@ -16345,7 +16674,8 @@
           "startupTimeoutSeconds",
           "pollingIntervalSeconds",
           "reason",
-          "confirmed"
+          "confirmed",
+          "reconciliationTimeoutSeconds"
         ],
         "properties": {
           "heartbeatTimeoutSeconds": {
@@ -16377,6 +16707,11 @@
           },
           "confirmed": {
             "type": "boolean"
+          },
+          "reconciliationTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31536000
           }
         },
         "description": "三个时间字段均须显式提供；未配置的启动/检查覆盖可继续为 null，配置后不可重置为空。缩短心跳、首次或缩短启动期限及任意检查频率变化须确认。"
@@ -16538,11 +16873,7 @@
           "sensitiveCommandView",
           "productionConfirmation",
           "auditRetentionDays",
-          "auditAutomaticCleanup",
-          "realExecutionEnabled",
-          "normalImportExecutionEnabled",
-          "directLoadProbeEnabled",
-          "directLoadExecutionEnabled"
+          "auditAutomaticCleanup"
         ],
         "properties": {
           "capturedAt": {
@@ -16596,60 +16927,8 @@
           "auditAutomaticCleanup": {
             "type": "boolean",
             "const": false
-          },
-          "realExecutionEnabled": {
-            "type": "boolean"
-          },
-          "normalImportExecutionEnabled": {
-            "type": "boolean"
-          },
-          "directLoadProbeEnabled": {
-            "type": "boolean"
-          },
-          "directLoadExecutionEnabled": {
-            "type": "boolean"
           }
-        },
-        "allOf": [
-          {
-            "if": {
-              "properties": {
-                "realExecutionEnabled": {
-                  "const": false
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "normalImportExecutionEnabled": {
-                  "const": false
-                },
-                "directLoadProbeEnabled": {
-                  "const": false
-                },
-                "directLoadExecutionEnabled": {
-                  "const": false
-                }
-              }
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "directLoadExecutionEnabled": {
-                  "const": true
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "directLoadProbeEnabled": {
-                  "const": true
-                }
-              }
-            }
-          }
-        ]
+        }
       },
       "SecurityPolicyResponse": {
         "type": "object",
@@ -16683,8 +16962,7 @@
           "usage": {
             "type": "string",
             "enum": [
-              "TASK_CONFIGURATION",
-              "HISTORICAL_REPLAY"
+              "TASK_CONFIGURATION"
             ]
           }
         }
@@ -17470,6 +17748,86 @@
           "token": {
             "type": "string",
             "maxLength": 8192
+          }
+        }
+      },
+      "AgentAdmissionsEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId",
+          "items"
+        ],
+        "properties": {
+          "requestId": {
+            "$ref": "#/components/schemas/OpaqueId"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "hostname",
+                "platform",
+                "sourceIp",
+                "code"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/OpaqueId"
+                },
+                "hostname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "WINDOWS_AMD64",
+                    "LINUX_AMD64",
+                    "LINUX_ARM64"
+                  ]
+                },
+                "sourceIp": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string",
+                  "pattern": "^[A-F0-9]{10}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AdmissionRejectedEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId"
+        ],
+        "properties": {
+          "requestId": {
+            "$ref": "#/components/schemas/OpaqueId"
+          }
+        }
+      },
+      "AdmissionWaitingEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "CONFIGURATION_REQUIRED"
+            ]
           }
         }
       }

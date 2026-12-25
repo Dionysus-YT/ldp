@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ob-data-orch/internal/outputpath"
+	"ldp/internal/outputpath"
 )
 
 // HostInventory 是固定本机系统接口取得的机器摘要，不包含用户、进程列表或网络探测结果。
@@ -69,7 +69,7 @@ var supportedJavaVersionPattern = regexp.MustCompile(`^1\.8\.0_[0-9]+(?:[-+][0-9
 func InspectionKinds() [10]string { return inspectionKinds }
 
 // SupportedRuntimeVersion 固定当前 Java 8 与 OB Loader/Dumper 4.3.5 的版本边界。
-// 发送端与控制面使用相同规则，自报 PASSED 不能扩大工具支持范围。
+// 发送端与服务端使用相同规则，自报 PASSED 不能扩大工具支持范围。
 func SupportedRuntimeVersion(kind, version string) bool {
 	if !ValidVersion(version) {
 		return false

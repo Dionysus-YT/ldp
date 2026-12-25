@@ -1,9 +1,12 @@
 .log-query-workspace { min-inline-size: 0; }
-.log-query-filters { display: grid; grid-template-columns: minmax(350px, 2fr) minmax(160px, 1fr) minmax(160px, 1fr); gap: 0 var(--ob-foundation-space-4); padding: var(--ob-foundation-space-4); }
+.log-query-filters { display: grid; grid-template-columns: minmax(350px, 2fr) minmax(160px, 1fr) minmax(160px, 1fr); gap: 0 var(--ob-foundation-space-4); padding-block: var(--ob-foundation-space-4); }
 .log-query-picker { inline-size: 100%; }
 .log-query-submit { align-self: center; margin-block-end: var(--ob-foundation-space-4); }
 .log-query-meta { flex-wrap: wrap; gap: var(--ob-foundation-space-3); }
-.log-query-summary { padding-inline: var(--ob-foundation-space-4); color: var(--ob-color-secondary); overflow-wrap: anywhere; }
+.log-query-workspace > .orch-management { container-type: inline-size; }
+.log-query-filters, .log-query-summary { padding-inline: var(--ob-foundation-space-6); }
+@container (max-width: 600px) { .log-query-filters, .log-query-summary, .log-query-meta { padding-inline: var(--ob-foundation-space-3); } }
+.log-query-summary { color: var(--ob-color-secondary); overflow-wrap: anywhere; }
 .log-query-task { display: block; min-inline-size: 0; overflow-wrap: anywhere; }
 .log-query-time { font-size: var(--ob-component-table-metadata-size); white-space: nowrap; }
 .log-query-secondary { display: block; color: var(--ob-color-secondary); font-size: var(--ob-component-table-metadata-size); overflow-wrap: anywhere; }

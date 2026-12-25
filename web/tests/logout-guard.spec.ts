@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page, type Route } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { writeFile } from 'node:fs/promises'
@@ -15,7 +16,7 @@ test.afterEach(async ({ page }, info) => {
 })
 
 async function fixture(page: Page, response: (route: Route) => Promise<void> = route => route.fulfill({ status: 204 })) {
-  await page.context().grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:15174' })
+  await page.context().grantPermissions(['local-network-access'], { origin: platformTestOrigin() })
   let posts = 0
   const nativeDialogs: string[] = [], pageErrors: string[] = []
   const consoleErrors: string[] = []
@@ -27,17 +28,17 @@ async function fixture(page: Page, response: (route: Route) => Promise<void> = r
   })
   page.on('dialog', dialog => { nativeDialogs.push(dialog.type()); void dialog.dismiss() })
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/v1/session') return route.fulfill({ json: { username: 'admin' } })
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: normalImportSources } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
-    if (path === '/api/v1/storage-credentials') return route.fulfill({ json: { items: [] } })
+    if (path === '/api/v2/session') return route.fulfill({ json: { username: 'admin' } })
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: normalImportSources } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (path === '/api/v2/storage-credentials') return route.fulfill({ json: { items: [] } })
     return route.fulfill({ status: 404, json: {} })
   })
   await page.route('**/logout', route => {
     expect(route.request().method()).toBe('POST')
-    expect(route.request().headers()['x-csrf-token']).toBe('local-mvp-csrf-v1')
+    expect(route.request().headers()['x-csrf-token']).toBe('ldp-csrf-v1')
     posts++
     return response(route)
   })
@@ -121,7 +122,7 @@ test('干净页面直接退出，未触发业务确认或原生提示', async ({
 test('缺少 CSRF 不发送退出请求且保留刷新保护', async ({ page }) => {
   const observed = await fixture(page)
   await dirtyWizard(page)
-  await page.evaluate(() => document.querySelector('meta[name="ob-data-orch-csrf-token"]')?.remove())
+  await page.evaluate(() => document.querySelector('meta[name="ldp-csrf-token"]')?.remove())
   await chooseLogout(page)
   await page.getByRole('dialog', { name: '离开普通导入配置？', exact: true }).getByRole('button', { name: '放弃配置并离开', exact: true }).click()
   const failure = page.getByRole('dialog', { name: '退出登录未完成', exact: true })
@@ -186,7 +187,7 @@ test('账户改密与退出失败弹窗在原生 200% 缩放下可读、键盘�
   expect(browserName).toBe('chromium')
   const extension = fileURLToPath(new URL('./fixtures/zoom-extension', import.meta.url))
   const context = await chromium.launchPersistentContext('', {
-    channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, baseURL: 'http://127.0.0.1:15174',
+    channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, baseURL: platformTestOrigin(),
     args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   })
   try {
@@ -195,12 +196,12 @@ test('账户改密与退出失败弹窗在原生 200% 缩放下可读、键盘�
     const observed = await fixture(page, route => route.fulfill({ status: 503 }))
     await dirtyWizard(page)
     const ratio = await page.evaluate(() => devicePixelRatio)
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(options: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const target = (await api.tabs.query({})).find(tab => tab.url.includes('127.0.0.1:15174'))
+      const target = (await api.tabs.query({})).find(tab => tab.url?.startsWith(origin + '/'))
       if (!target) throw new Error('隔离测试标签不存在')
       await api.tabs.setZoom(target.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(ratio * 2)
     await accountButton(page).click()
     await expect(page.getByRole('menuitem', { name: '修改密码', exact: true })).toBeEnabled()

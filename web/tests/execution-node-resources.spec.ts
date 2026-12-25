@@ -10,7 +10,7 @@ const node = {
 test('预算表单读取和保存真实字节策略，清空恢复自动值', async ({ page }) => {
   let saved: Record<string, unknown> | undefined
   const item = { ...node, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt, acceptsNewTasks: false, managementState: 'DISABLED', unavailableReasons: ['NODE_DISABLED'], budgetPolicy: { systemReservedBytes: 2147483648, taskOverheadBytes: 1073741824 } }
-  await page.route('**/api/v1/execution-nodes/synthetic-online', route => {
+  await page.route('**/api/v2/execution-nodes/synthetic-online', route => {
     if (route.request().method() === 'PATCH') { saved = route.request().postDataJSON(); return route.fulfill({ json: { item: { ...item, revision: 2, budgetPolicy: saved?.budgetPolicy } } }) }
     return route.fulfill({ json: { item } })
   })
@@ -31,8 +31,8 @@ test('预算表单读取和保存真实字节策略，清空恢复自动值', as
 for (const scope of ['MINE', 'ALL'] as const) {
   test(`服务端 ${scope} 额度与完整节点任务统计实际接入`, async ({ page }) => {
     const item = { ...node, executionQuota: { totalGiB: 20, usedGiB: 10, reservedGiB: 5 }, taskSummary: { scope, running: 3, waiting: 23, reconciling: 1 }, budgetPolicy: {}, defaultJvmMemory: '4G' }
-    await page.route('**/api/v1/execution-nodes', route => route.fulfill({ json: { items: [item] } }))
-    await page.route('**/api/v1/execution-nodes/*', route => route.fulfill({ json: { item: { ...item, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
+    await page.route('**/api/v2/execution-nodes', route => route.fulfill({ json: { items: [item] } }))
+    await page.route('**/api/v2/execution-nodes/*', route => route.fulfill({ json: { item: { ...item, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
     await page.goto('/nodes')
     await expect(page.getByRole('columnheader', { name: scope === 'ALL' ? '全部任务' : '我的任务', exact: true })).toBeVisible()
     await expect(page.locator('[aria-label="执行额度占用 75.0%"]')).toBeVisible()
@@ -46,13 +46,11 @@ for (const scope of ['MINE', 'ALL'] as const) {
 
 test('节点统一六列表格展示真实资源，未知额度不采用固定任务容量', async ({ page }, info) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
-  const online = { ...node, agentFacts: { ...node.agentFacts, memoryUsagePercent: 75, memoryAvailableBytes: 4 * gib } }
+  const online = { ...node, diskUsage: { totalBytes: 400 * gib, availableBytes: 20 * gib }, agentFacts: { ...node.agentFacts, memoryUsagePercent: 75, memoryAvailableBytes: 4 * gib } }
   const offline = { ...node, id: 'synthetic-offline', displayName: '合成离线节点', heartbeatStatus: 'OFFLINE', acceptsNewTasks: false, unavailableReasons: ['HEARTBEAT_OFFLINE'] }
-  await page.route('**/api/v1/execution-nodes', route => route.fulfill({ json: { items: [online, offline] } }))
-  await page.route('**/api/v1/execution-nodes/*', route => {
-    const summary = route.request().url().endsWith(offline.id) ? offline : online
-    return route.fulfill({ json: { item: { ...summary, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt, dataRootUsages: [{ root: '/E:/synthetic', totalBytes: 400 * gib, availableBytes: 20 * gib }] } } })
-  })
+  await page.route('**/api/v2/execution-nodes', route => route.fulfill({ json: { items: [online, offline] } }))
+  let detailRequests = 0
+  await page.route('**/api/v2/execution-nodes/*', route => { detailRequests++; return route.abort() })
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto('/nodes')
   await expect(page.getByRole('heading', { name: '执行节点', exact: true })).toBeVisible()
@@ -100,9 +98,10 @@ test('节点统一六列表格展示真实资源，未知额度不采用固定�
   await expect(region.locator('.node-resources.is-stale')).toHaveCount(1)
   await expect(row.getByText('1 / 0', { exact: true })).toHaveCount(0)
   await expect(row.getByRole('link', { name: '查看任务' })).toHaveAttribute('href', '/tasks?nodeId=synthetic-online&scope=MINE')
+  expect(detailRequests).toBe(0)
   for (const width of [1920, 1440, 1280, 640, 320]) {
     await page.setViewportSize({ width, height: 900 })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px 页面不横滚`).toBe(true)
+    await expect.poll(() => page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), { message: `${width}px 页面不横滚` }).toBe(0)
     await page.screenshot({ path: info.outputPath(`node-resources-${width}.png`), fullPage: true })
   }
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -113,13 +112,11 @@ test('节点统一六列表格展示真实资源，未知额度不采用固定�
 })
 
 test('资源容量提示保留耗尽零值与离线标记，缺失容量不从使用率推算', async ({ page }) => {
-  const full = { ...node, id: 'synthetic-full', displayName: '合成耗尽节点', agentFacts: { ...node.agentFacts, memoryUsagePercent: 100, memoryAvailableBytes: 0 } }
+  const full = { ...node, id: 'synthetic-full', displayName: '合成耗尽节点', diskUsage: { totalBytes: 1024, availableBytes: 0 }, agentFacts: { ...node.agentFacts, memoryUsagePercent: 100, memoryAvailableBytes: 0 } }
   const unknown = { ...node, id: 'synthetic-unknown', displayName: '合成未知节点', heartbeatStatus: 'OFFLINE', acceptsNewTasks: false, unavailableReasons: ['HEARTBEAT_OFFLINE'], agentFacts: { ...node.agentFacts, memoryTotalBytes: undefined, memoryAvailableBytes: undefined } }
-  await page.route('**/api/v1/execution-nodes', route => route.fulfill({ json: { items: [full, unknown] } }))
-  await page.route('**/api/v1/execution-nodes/*', route => {
-    const summary = route.request().url().endsWith(full.id) ? full : unknown
-    return route.fulfill({ json: { item: { ...summary, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt, dataRootUsages: summary.id === full.id ? [{ root: '/E:/synthetic', totalBytes: 1024, availableBytes: 0 }] : [] } } })
-  })
+  await page.route('**/api/v2/execution-nodes', route => route.fulfill({ json: { items: [full, unknown] } }))
+  let detailRequests = 0
+  await page.route('**/api/v2/execution-nodes/*', route => { detailRequests++; return route.abort() })
   await page.goto('/nodes')
   const fullRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: full.displayName, exact: true }) })
   await fullRow.locator('[aria-label="内存 100.0%"]') .hover()
@@ -136,6 +133,7 @@ test('资源容量提示保留耗尽零值与离线标记，缺失容量不从�
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await unknownRow.locator('[aria-label="磁盘 尚未采集"]') .hover()
   await expect(page.getByRole('tooltip').filter({ hasText: '容量尚未采集' })).toHaveText('容量尚未采集离线前快照')
+  expect(detailRequests).toBe(0)
 })
 
 test('手动刷新展示忙态与完成反馈，快速成功仍可感知，失败保留上次快照', async ({ page }, info) => {
@@ -143,13 +141,13 @@ test('手动刷新展示忙态与完成反馈，快速成功仍可感知，失�
   let reads = 0
   let complete!: () => void
   const pending = new Promise<void>(resolve => { complete = resolve })
-  await page.route('**/api/v1/execution-nodes', async route => {
+  await page.route('**/api/v2/execution-nodes', async route => {
     reads++
     if (response === 'hold') await pending
     if (response === 'error') return route.fulfill({ status: 503, json: { code: 'TEMPORARY', message: '合成读取失败' } })
     return route.fulfill({ json: { items: [node] } })
   })
-  await page.route('**/api/v1/execution-nodes/*', route => route.fulfill({ json: { item: { ...node, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
+  await page.route('**/api/v2/execution-nodes/*', route => route.fulfill({ json: { item: { ...node, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
   await page.setViewportSize({ width: 1440, height: 1024 })
   await page.goto('/nodes')
   const refresh = page.getByRole('button', { name: '刷新执行节点', exact: true })
@@ -221,8 +219,8 @@ test('自动刷新保留抽屉会话的间隔，关闭和真正离开列表时�
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   let reads = 0
   await page.clock.install({ time: new Date('2026-10-10T03:00:00Z') })
-  await page.route('**/api/v1/execution-nodes', route => { reads++; return route.fulfill({ json: { items: [node] } }) })
-  await page.route('**/api/v1/execution-nodes/*', route => route.fulfill({ json: { item: { ...node, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
+  await page.route('**/api/v2/execution-nodes', route => { reads++; return route.fulfill({ json: { items: [node] } }) })
+  await page.route('**/api/v2/execution-nodes/*', route => route.fulfill({ json: { item: { ...node, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
   await page.goto('/nodes')
   await expect(page.getByRole('link', { name: node.displayName, exact: true })).toBeVisible()
   await expect(page.locator('.node-auto-refresh')).toHaveText('自动刷新60 秒')
@@ -257,9 +255,9 @@ test('三点菜单选择编辑和永久删除，取消不发送请求，运行�
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   let deleted = false; let attempts = 0
   const item = { ...node, executionQuota: { totalGiB: 20, usedGiB: 10, reservedGiB: 5 }, taskSummary: { scope: 'ALL', running: 1, waiting: 0, reconciling: 0 } }
-  await page.route('**/api/v1/execution-nodes', route => route.fulfill({ json: { items: deleted ? [] : [item] } }))
-  await page.route('**/api/v1/execution-nodes/*', route => route.fulfill({ json: { item: { ...item, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
-  await page.route('**/api/v1/execution-nodes/synthetic-online:delete', route => {
+  await page.route('**/api/v2/execution-nodes', route => route.fulfill({ json: { items: deleted ? [] : [item] } }))
+  await page.route('**/api/v2/execution-nodes/*', route => route.fulfill({ json: { item: { ...item, toolHome: 'E:\\synthetic-tools', javaPath: 'C:\\synthetic-java', allowedRoots: ['/E:/synthetic'], createdAt: observedAt } } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-online:delete', route => {
     attempts++
     expect(route.request().method()).toBe('POST')
     expect(route.request().headers()['if-match']).toBe('"rev-1"')
@@ -295,8 +293,8 @@ test('三点菜单选择编辑和永久删除，取消不发送请求，运行�
   await actions.click()
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await dialog.getByRole('button', { name: '永久删除', exact: true }).click()
-  await expect(page.getByText('尚无已登记执行节点')).toBeVisible()
+  await expect(page.getByText('暂无执行节点')).toBeVisible()
   await expect(page.getByText('最新刷新：', { exact: false })).toBeVisible()
-  await expect(page.getByText('已永久删除；Agent 身份和未使用注册码已撤销。', { exact: false })).toBeVisible()
+  await expect(page.getByText('已永久删除；Agent 身份和接入授权已撤销。', { exact: false })).toBeVisible()
   expect(attempts).toBe(2); expect(errors).toEqual([])
 })

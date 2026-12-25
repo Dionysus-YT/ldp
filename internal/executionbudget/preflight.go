@@ -2,7 +2,7 @@ package executionbudget
 
 import "math"
 
-// PreflightRequirement 是控制面按冻结堆配置和节点政策计算的静态资源要求。
+// PreflightRequirement 是服务端按冻结堆配置和节点政策计算的静态资源要求。
 // 它不代表资源预留或即时空闲量；执行领取仍使用实时事实和全部分配重新检查。
 type PreflightRequirement struct {
 	HeapBytes        uint64 `json:"heapBytes"`

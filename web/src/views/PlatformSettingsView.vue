@@ -20,8 +20,8 @@ function selectTab(key: string | number) {
 <template>
   <div class="orch-ui">
     <header class="orch-page-header"><div class="orch-page-title"><h1>平台设置</h1></div></header>
-    <section class="settings-main settings-workspace" aria-label="平台设置">
-      <ATabs :active-key="activeTab" :animated="false" :destroy-inactive-tab-pane="true" @change="selectTab">
+    <section class="orch-management settings-main settings-workspace" aria-label="平台设置">
+      <ATabs class="orch-sheet orch-sheet-padded" :active-key="activeTab" :animated="false" :destroy-inactive-tab-pane="true" @change="selectTab">
         <ATabPane v-for="tab in tabs" :key="tab.key" :tab="tab.label">
           <RouterView v-if="activeTab === tab.key" />
         </ATabPane>

@@ -1,6 +1,6 @@
 export interface ToolCatalogVersion {
   readonly metadataVersion: string
-  readonly usage: 'TASK_CONFIGURATION' | 'HISTORICAL_REPLAY'
+  readonly usage: 'TASK_CONFIGURATION'
 }
 export interface ToolModule {
   readonly taskType: 'OBDUMPER_EXPORT' | 'OBLOADER_NORMAL_IMPORT' | 'OBLOADER_DIRECT_LOAD'
@@ -35,14 +35,14 @@ function module(value: unknown, type: ToolModule['taskType']): ToolModule {
   const pattern = exported ? /^obdumper-4\.3\.5-slice-v[1-9]\d*(?:-[a-z0-9]+)*$/ : new RegExp(`^obloader-4\\.3\\.5-${type === 'OBLOADER_NORMAL_IMPORT' ? 'normal' : 'direct'}-v[1-9]\\d*$`)
   const catalogs: ToolCatalogVersion[] = row.catalogs.map(value => {
     const item = object(value, ['metadataVersion', 'usage'])
-    if (typeof item.metadataVersion !== 'string' || item.metadataVersion.length > 128 || !pattern.test(item.metadataVersion) || !['TASK_CONFIGURATION', 'HISTORICAL_REPLAY'].includes(String(item.usage)) || (!exported && item.usage !== 'TASK_CONFIGURATION')) invalid()
+    if (typeof item.metadataVersion !== 'string' || item.metadataVersion.length > 128 || !pattern.test(item.metadataVersion) || item.usage !== 'TASK_CONFIGURATION') invalid()
     return { metadataVersion: item.metadataVersion, usage: item.usage as ToolCatalogVersion['usage'] }
   })
   if (new Set(catalogs.map(item => item.metadataVersion)).size !== catalogs.length || !catalogs.some(item => item.usage === 'TASK_CONFIGURATION')) invalid()
   return { taskType: type, metadataSelection: exported ? 'TASK_CONFIGURATION' : 'FIXED', catalogs }
 }
 
-/** 工具、模块与历史目录分别校验；不接受节点安装结论、未知工具或猜测的全局活动版本。 */
+/** 工具、模块与现行目录分别校验；不接受节点安装结论、未知工具或猜测的全局活动版本。 */
 export function parseToolCompatibility(value: unknown): ToolCompatibility {
   const row = object(value, ['capturedAt', 'loadedAt', 'source', 'tools'])
   if (!timestamp(row.capturedAt) || !timestamp(row.loadedAt) || Date.parse(row.loadedAt) > Date.parse(row.capturedAt) || row.source !== 'BUILT_IN_CATALOGS' || !Array.isArray(row.tools) || row.tools.length !== 2) invalid()
@@ -57,7 +57,7 @@ export function parseToolCompatibility(value: unknown): ToolCompatibility {
 /** 仅访问固定只读端点，不提供工具安装、元数据激活或任意配置传输。 */
 export function createToolCompatibilityApi(transport: { read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>> }): ToolCompatibilityApi {
   return { async getToolCompatibility(signal) {
-    const response = await transport.read('/api/v1/settings/tools', signal)
+    const response = await transport.read('/api/v2/settings/tools', signal)
     if (!response || ![Object.prototype, null].includes(Object.getPrototypeOf(response)) || Object.keys(response).some(key => !['requestId', 'item'].includes(key)) || !Object.hasOwn(response, 'item')) invalid()
     return parseToolCompatibility(response.item)
   } }

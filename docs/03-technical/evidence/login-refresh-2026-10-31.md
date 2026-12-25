@@ -11,7 +11,7 @@
 - 按用户最后限定，原 `orchestration.jpg` 及配色逐字节保留，只用 CSS 透明渐变蒙版柔化斜切边缘。不使用前景提取稿、覆盖色层、调色滤镜或整页位图。SHA256 仍为 `22F819D31AE1CC3EFE9374C131D7D48D75C59F23FDB00F1BFBE12F0278BD9AD9`，浏览器脚本逐字节断言通过。
 - LDO / 导数平台、透明客户标识、400px 表单、40px 控件、最小 960×560 的左右画布及小窗口自然滚动继续保留；不恢复能力/工具文案，不修改 Shell、全局 Token、权限、真实工具或业务能力。
 
-权威入口：[登录页 P1](../../../design-system/pages/login.md)、[安全契约](../credential-access-security-contract.md#登录失败导航与一次性反馈)、[维护索引](../../../internal/deployment/loginpage/README.md)。新 `login_feedback.go` 只拥有固定反馈及导航，认证、来源校验、12 次/分钟限流、秘密校验和正式会话仍归 `browser.go`。
+权威入口：[登录页 P1](../../../design-system/pages/login.md)、[安全契约](../credential-access-security-contract.md#登录失败导航与一次性反馈)、[维护索引](../../../internal/server/deployment/loginpage/README.md)。新 `login_feedback.go` 只拥有固定反馈及导航，认证、来源校验、12 次/分钟限流、秘密校验和正式会话仍归 `browser.go`。
 
 ## 实现及证据版本
 

@@ -1,3 +1,4 @@
+import { requestUUID } from '@/platform/httpBrowser'
 import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import type { AccessControlApi, PermissionCapability, PermissionChangeResult, PermissionProfile, PermissionRole, PermissionScopeObject, PermissionScopeType, PermissionWrite } from '@/api/accessControl'
 import { permissionScopeKey } from '@/api/accessControl'
@@ -49,7 +50,7 @@ export function usePermissionEditor(api: AccessControlApi, options: { canManage:
     reasonError.value = permissionReasonError(form.reason); configError.value = permissionFormError(form, profile.value)
     if (reasonError.value || configError.value) return
     const fingerprint = formFingerprint(form)
-    try { if (!retry || retry.fingerprint !== fingerprint || retry.session !== session.value) retry = { fingerprint, key: (options.newKey ?? (() => crypto.randomUUID()))(), session: session.value } }
+    try { if (!retry || retry.fingerprint !== fingerprint || retry.session !== session.value) retry = { fingerprint, key: (options.newKey ?? (() => requestUUID()))(), session: session.value } }
     catch { failure.value = '无法建立安全的请求标识，请刷新页面。'; return }
     review.value = { session: session.value, fingerprint, subjectId: subjectId.value, revision: profile.value.revision, payload: { ...canonicalAssignment(form), reason: form.reason.trim(), confirmed: true }, key: retry.key }
   }

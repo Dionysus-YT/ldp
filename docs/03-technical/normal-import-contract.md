@@ -1,5 +1,7 @@
 # 普通导入技术契约
 
+> 2026-11-18 普通导入接受 ODP 和 OBServer 直连数据源。草稿、预览、复用和完整预检查都按已登记连接方式核验。直连使用原 SQL 端口和 `username@tenant`，沿用 `import-odp-local-v1` 作为持久化能力标识。文件发现仍只访问经授权的本地输入目录。
+
 > 2026-11-02 模板中心统一接入普通导入自身的候选与独立向导，使用抽屉只重选数据源和节点；列表 availableActions 只表示模板职责，不能替代引用资格和预检查。保存/创建按精确名称/绑定计算幂等摘要，现役页面保留原键并区分结果未知与已创建后的导航失败；本轮没有修改普通导入配置模型、机器信封、参数、load.ckpt 或真实执行门禁。实现与本地检查见[模板中心证据](evidence/template-center-2026-11-02.md)。
 
 > 2026-10-28 提交恢复：同一草稿修订只冻结一个新任务，换键/新预检查返回 `409 SUBMISSION_CONFLICT`。原键、原请求在当前授权复验后可返回原 taskId（HTTP 200、replayed=true），不要求已消费证明仍在有效期；未受理请求仍遵守完整预检查门禁。草稿与检查可选 submittedTaskId 仅用于恢复唯一已受理结果；响应未知时保留原提交意图，导航失败后只恢复导航。
@@ -20,7 +22,7 @@
 
 ## 草稿与浏览器 API
 
-`/api/v1/normal-import-drafts` 提供创建和所有者列表，`/{id}` 提供读取、If-Match 更新与删除；`:preview-command`、`:discover-files`、`:precheck` 和 `:submit` 使用已保存修订，`/normal-import-prechecks/{id}` 只读所有者检查。写入验证浏览器身份、CSRF、对象授权，POST 使用幂等，更新/删除使用乐观锁；所有者不匹配返回 404。配置变更使旧预检查和风险确认失效；保存响应不得覆盖新会话或保存期间的新输入。
+`/api/v2/task-drafts/normal-import` 提供创建和所有者列表，`/{id}` 提供读取、If-Match 更新与删除；`:preview`、`:discover-files`、`:precheck` 和 `:submit` 使用已保存修订，`/normal-import-prechecks/{id}` 只读所有者检查。写入验证浏览器身份、CSRF、对象授权，POST 使用幂等，更新/删除使用乐观锁；所有者不匹配返回 404。配置变更使旧预检查和风险确认失效；保存响应不得覆盖新会话或保存期间的新输入。
 
 现有 `export_drafts` 表以新增 `draft_kind` 区分平台草稿记录，历史物理表名保留以避免破坏外键与历史迁移。导出查询必须限定 `OBDUMPER_EXPORT`，普通导入查询限定 `OBLOADER_NORMAL_IMPORT`；两者不共享领域配置、资格或参数。现有预检查、任务、租约、日志和审计只复用平台生命周期。禁止以伪造导出配置承载导入。
 
@@ -40,7 +42,7 @@
 
 ### 固定只读数据库、写权限与映射检查
 
-普通导入使用独立 `agentjdbc.NormalImportProbe` 和固定 Java 8 主类 `com.obdataorch.jdbcprobe.NormalImportProbe`（v11 帧，替代 v10），共享的只有受限 JDBC 运行基础。v11 在逐表事实后增加类型排除枚举及非表对象 Kind/Name/Reference，不携带定义 SQL；Go 与内嵌 JAR 配套更新，v10 不静默解释为新帧。Agent 本机 `OB_DATA_ORCH_ENABLE_REAL_EXECUTION=true`、已验证固定 JDBC 运行时与完整普通导入租约同时满足时才装配；不开启该开关时保持 UNKNOWN，不能借此打开普通导入执行。文件发现用途不解析数据库槽位。
+普通导入使用独立 `agentjdbc.NormalImportProbe` 和固定 Java 8 主类 `com.obdataorch.jdbcprobe.NormalImportProbe`（v11 帧，替代 v10），共享的只有受限 JDBC 运行基础。v11 在逐表事实后增加类型排除枚举及非表对象 Kind/Name/Reference，不携带定义 SQL；Go 与内嵌 JAR 配套更新，v10 不静默解释为新帧。固定 JDBC 运行时可用时装配；仅完整普通导入租约可执行对应检查。文件发现用途不解析数据库槽位。
 
 完整检查在文件清单建立后，复核摘要并提取每个数据分片首条记录的列数/可选列名，随后只解析一次本租约业务数据库槽位。在私有临时工作区运行固定探针；连接、权限、映射只缓存同一冻结绑定的安全结果，秘密和工作区在成功、失败与取消路径清除。协议只携带标识符、权限位和结构，不接受文件 SQL、路径、任意 URL、主类或驱动。
 
@@ -80,13 +82,19 @@
 
 2026-10-20 真实失败整改：显式 `execution.strict` 使用固定工具支持的单令牌 `--strict=true` / `--strict=false`，由唯一生成器同时产生执行与展示形态；Agent 协议与启动前冻结复验仅接受此规范写法，拒绝旧的双令牌写法、非法值和重复参数。控制面与 Agent 须同步升级；历史快照不改写，派生任务仍重新生成与预检查。重跑草稿尝试改参时，仓储继续拒绝并保持原修订；HTTP 返回不可重试的 `422 / NORMAL_IMPORT_CONFIG_LOCKED`，不再误报 503。源码/合成验证和真实复验状态另按任务地图记录，不据修复声明全参数真实通过。
 
-**当前实现状态（2026-10-16 执行切片）**：用户明确授权启用普通导入，并指定非生产目标进行小型结构和数据验证。草稿、预检查、冻结提交与固定 OBLOADER 执行已接通；默认关闭的独立开关只有显式配置才开启，不能继承导出资格。真实安装及取证以[本轮执行证据](evidence/normal-import-execution-2026-10-16.md)为准。`load.ckpt` 资格与继续仍未实现。普通导入使用自身配置的派生和模板链已于 2026-10-19 接入，见末节；不展示导出的恢复操作。
+**当前实现状态（2026-10-16 执行切片）**：用户明确授权启用普通导入，并指定非生产目标进行小型结构和数据验证。草稿、预检查、冻结提交与固定 OBLOADER 执行已接通；普通导入不能继承导出资格。真实安装及取证以[本轮执行证据](evidence/normal-import-execution-2026-10-16.md)为准。`load.ckpt` 资格与继续仍未实现。普通导入使用自身配置的派生和模板链已于 2026-10-19 接入，见末节；不展示导出的恢复操作。
 
-控制面持久配置为 `normalImportExecutionEnabled`，同时要求 `realExecutionEnabled=true`。Agent 安装配置同名；非安装入口使用 `OB_DATA_ORCH_ENABLE_NORMAL_IMPORT_EXECUTION=true`，同时要求 `OB_DATA_ORCH_ENABLE_REAL_EXECUTION=true`。开发入口 `scripts/dev.ps1 -RealExecution -NormalImport`（Agent 加 `-Agent`）显式持久化并保留后续启动；关闭任一侧不能继续领取普通导入。当前执行装配仅 Windows AMD64，不扩大正式平台验证结论。
+开发版和安装版使用同一任务准入规则；普通导入 Worker 只领取显式标识为普通导入的任务。Linux 使用对应官方脚本参数与冒号类路径，不能将合成或交叉构建结果当作目标机真实工具验证，见[三平台记录](evidence/three-platform-execution-2026-11-04.md)。
 
-`/agent/v1/executions:claim-next` 新增显式 `OBLOADER_NORMAL_IMPORT_CLAIM_NEXT / capability=OBLOADER_NORMAL_IMPORT`；省略能力的历史调用仍只领取导出。响应包含 `taskType` 与 `normalImport:{config,manifest}`，固定工具/元数据/能力版本必须匹配。配置、完整输入清单与可选官方 `.MANIFEST.bin` / `.MANIFEST` 辅助摘要均进入租约摘要；辅助清单只做有界摘要，不反序列化 Kryo。确认、续租、槽位、取消、日志和事件复用平台生命周期，保留其历史协议标签，不据标签推断业务类型。旧的按任务 ID 合成领取入口仍只限导出；旧 Agent 拒绝新导入信封。
+`/agent/v2/executions:claim-next` 新增显式 `OBLOADER_NORMAL_IMPORT_CLAIM_NEXT / capability=OBLOADER_NORMAL_IMPORT`；省略能力的历史调用仍只领取导出。响应包含 `taskType` 与 `normalImport:{config,manifest}`，固定工具/元数据/能力版本必须匹配。配置、完整输入清单与可选官方 `.MANIFEST.bin` / `.MANIFEST` 辅助摘要均进入租约摘要；辅助清单只做有界摘要，不反序列化 Kryo。确认、续租、槽位、取消、日志和事件复用平台生命周期，保留其历史协议标签，不据标签推断业务类型。导出与两类导入都通过持久领取入口获取任务。旧 Agent 拒绝新导入信封。
 
-Agent 在解析秘密前及启动前重新扫描，输入变化、越界、链接、过期或参数与冻结配置不符均拒绝启动；普通导入路径原样传入，不套用导出结果目录语义。唯一生成器派生清理所需 `--yes`，实际提交仍要求当前指纹的风险确认，Agent 不自行追加业务参数。普通导入不接受 sys 或存储凭据槽位。
+Agent 在解析秘密前及启动前重新扫描，输入变化、越界、链接、过期或参数与冻结配置不符均拒绝启动。唯一生成器派生清理所需 `--yes`，实际提交仍要求当前指纹的风险确认，Agent 不自行追加业务参数。普通导入不接受 sys 或存储凭据槽位。
+
+Windows 普通导入在配置冻结前将 `--file-path`、`--log-path` 和活动的 `--ctl-path` 统一为 `E:\dir\name`。允许输入盘符正斜杠路径或从导出复制的 `/E:/dir/name`。只转换盘符前缀与分隔符，不展开相对段、不解析 URI、不改变允许目录。摘要、预检查、命令预览和执行使用同一配置。旧任务不改写，重新保存草稿并预检查后再提交。旁路导入复用上述本机路径规则。Linux 与导出路径规则不变。
+
+2026-12-23 Windows 隔离验证使用 OBLOADER 4.3.5 的 `ob-loader-dumper-4.3.5-RELEASE.jar`（SHA-256 `b43f88caafd2c62462cfdeff38a0fd7088b0195c5d064074f977bc0b363fec06`）。`AbstractCommandParser.getTmpPathAndStorageConfig` 在未指定远端存储时将文件路径交给 `StorageConfig.create`。直接调用该方法，`E:/dir` 复现 `Unsupported storage type: E`，`/E:/dir` 可定位临时标记文件但路径含空格时触发 URI 解析错误。反斜杠形式在普通目录和含空格目录均通过，解析结果经 Java File 及 Hadoop Path 转换后均指向原标记文件。此验证仅覆盖路径解析，不涉及数据库连接、样本布局、SQL 内容或实际导入。
+
+每轮扫描完整读取匹配文件并计算 SHA-256。多文件总量至少 32 MiB 时最多并行读取两个文件，文件间复用固定读取缓冲。检查打开的文件和路径仍对应枚举时的同一文件，并验证大小、修改时间与完整读取量。最终仍按相对路径排序并比较冻结清单摘要。
 
 直接 Java 启动固定为 `com.oceanbase.tools.loaddump.cmd.Obloader`，独立复刻本机 4.3.5 `bin/windows/obloader.bat` 的属性；共享的仅 JVM、安全材料、进程与平台基础，不混入导出属性或旁路能力。密码只通过 execution 私有加密配置，原始工具日志仍为短时私有材料。
 
@@ -112,5 +120,5 @@ G2 验证使用合成身份、假 Agent、临时 SQLite、隔离端口和人工�
 - 从头重跑进入第五步重新检查，参数不可修改；前端导航与保存方法均保护，仓储拒绝任何配置差异。引用不再可用时保持阻断；需要改参时从来源任务选择“基于原配置新建”。提交名称仍是独立元信息，不改变检查配置。
 - 模板只从可信成功快照创建。默认清除数据源、节点、任务名称，保留显式路径与活动参数；模板本身无执行资格。0032 增加不可变 task_type，旧记录为导出，不支持旁路类型。
 - 模板使用先选定对象，再按其类型读取源/节点候选；两份引用原子发布。普通导入复用现有独立资格规则和授权节点列表，不能借用导出候选。绑定变化、版本变化、授权失效与 A → B → A 撤销旧响应与导航；加载、无候选和未填写不先触发创建错误。
-- 服务端按当前源模式及节点平台校验模板配置，不得静默丢弃不适用对象、转换路径或跨类型解释。使用生成新草稿，所有预检查、风险与真实执行开关重新生效。旧导出模板 URL 对普通导入返回不存在语义。
+- 服务端按当前源模式及节点平台校验模板配置，不得静默丢弃不适用对象、转换路径或跨类型解释。使用生成新草稿，重新校验预检查、风险确认与执行资格。旧导出模板 URL 对普通导入返回不存在语义。
 - 本轮没有 load.ckpt 采集、--retry、新参数或真实工具能力变更；页签、复制、日志和取消继续复用原会话所有者。检查与运行状态见[收口证据](evidence/task-import-reuse-2026-10-19.md)。

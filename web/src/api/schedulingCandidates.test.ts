@@ -12,7 +12,7 @@ describe('候选策略 API', () => {
     const read = vi.fn(async () => ({ item: initial() })), write = vi.fn(async () => ({ item: { revision: 2, changed: true, replayed: false } })), controller = new AbortController()
     const api = createSchedulingCandidatesApi({ read, write }), payload = { order: 'ONLINE_FIRST' as const, reason: '合成原因', confirmed: true, extra: 'ignored' }
     await api.getSchedulingCandidates(controller.signal); await api.changeSchedulingCandidates(1, payload, 'synthetic-key', controller.signal)
-    expect(write).toHaveBeenCalledWith('/api/v1/settings/scheduling/candidates', { order: 'ONLINE_FIRST', reason: '合成原因', confirmed: true }, 1, 'synthetic-key', controller.signal)
+    expect(write).toHaveBeenCalledWith('/api/v2/settings/scheduling/candidates', { order: 'ONLINE_FIRST', reason: '合成原因', confirmed: true }, 1, 'synthetic-key', controller.signal)
     write.mockResolvedValueOnce({ item: { revision: 3, changed: true, replayed: false } })
     await expect(api.changeSchedulingCandidates(1, payload, 'synthetic-key')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
   })

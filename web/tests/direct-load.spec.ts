@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -15,23 +16,23 @@ async function mockDirect(page: Page, saved = false, enabled = false, derivation
   let config = initialConfig, revision = 1
   const writes: { path: string; method: string; body: Record<string, unknown> }[] = [], errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  const envelope = () => ({ id:'direct-draft',revision,configVersion:'direct-load-v1',config,configFingerprint:'a'.repeat(64),metadataVersion:metadata.metadataVersion,capabilityVersion:metadata.capabilityVersion,executionEnabled:enabled,rpcPortSource:'MANUAL',...(derivation?{sourceTaskId:'synthetic-parent',sourceDerivation:derivation,parametersLocked:derivation==='RERUN_FROM_SCRATCH'}:{}) })
-  await page.route('**/api/v1/**', async route => {
+  const envelope = () => ({ id:'direct-draft',revision,configVersion:'direct-load-v1',config,configFingerprint:'a'.repeat(64),metadataVersion:metadata.metadataVersion,capabilityVersion:metadata.capabilityVersion,rpcPortSource:'MANUAL',...(derivation?{sourceTaskId:'synthetic-parent',sourceDerivation:derivation,parametersLocked:derivation==='RERUN_FROM_SCRATCH'}:{}) })
+  await page.route('**/api/v2/**', async route => {
     const request=route.request(), path=new URL(request.url()).pathname, method=request.method()
     if (method !== 'GET') { expect(request.headers()['x-csrf-token']).toBeTruthy();expect(request.headers()['idempotency-key']).toBeTruthy();writes.push({path,method,body:request.postDataJSON()});if(path.includes('/direct-draft')) expect(request.headers()['if-match']).toBe(`"rev-${revision}"`) }
-    if(path==='/api/v1/data-sources')return route.fulfill({json:{items:[source,observerSource]}})
-    if(path==='/api/v1/execution-nodes')return route.fulfill({json:{items:[node]}})
-    if(path==='/api/v1/direct-load-parameter-metadata')return route.fulfill({json:metadata})
-    if(path==='/api/v1/direct-load-drafts' && method==='POST'){config=request.postDataJSON().config;saved=true;return route.fulfill({status:201,json:envelope()})}
-    if(path==='/api/v1/direct-load-drafts/direct-draft' && saved){if(method==='PATCH'){config=request.postDataJSON().config;revision++}return route.fulfill({json:envelope()})}
-    if(path.endsWith(':preview-command'))return route.fulfill({json:{redactedCommand:'obloader --direct --csv --table synthetic_table --rpc-port 2885 -p ******',configFingerprint:'a'.repeat(64),executionEnabled:enabled}})
+    if(path==='/api/v2/data-sources')return route.fulfill({json:{items:[source,observerSource]}})
+    if(path==='/api/v2/execution-nodes')return route.fulfill({json:{items:[node]}})
+    if(path==='/api/v2/direct-load-parameter-metadata')return route.fulfill({json:metadata})
+    if(path==='/api/v2/task-drafts/direct-load' && method==='POST'){config=request.postDataJSON().config;saved=true;return route.fulfill({status:201,json:envelope()})}
+    if(path==='/api/v2/task-drafts/direct-load/direct-draft' && saved){if(method==='PATCH'){config=request.postDataJSON().config;revision++}return route.fulfill({json:envelope()})}
+    if(path.endsWith(':preview'))return route.fulfill({json:{redactedCommand:'obloader --direct --csv --table synthetic_table --rpc-port 2885 -p ******',configFingerprint:'a'.repeat(64)}})
     if(path.endsWith(':precheck'))return route.fulfill({status:202,json:{id:'direct-check',checkKind:'DIRECT_LOAD_PREFLIGHT'}})
-    if (path === '/api/v1/direct-load-prechecks/direct-check') {
+    if (path === '/api/v2/direct-load-prechecks/direct-check') {
       const passed = enabled || checkMode === 'EXPIRED'
       return route.fulfill({ json: {
         id: 'direct-check', draftId: 'direct-draft', draftRevision: revision, configFingerprint: 'a'.repeat(64),
         checkKind: 'DIRECT_LOAD_PREFLIGHT', status: passed ? 'SUCCEEDED' : 'FAILED', integrityStatus: 'COMPLETE',
-        validUntil: checkMode === 'EXPIRED' ? '2000-01-01T00:00:00Z' : new Date(Date.now() + 60000).toISOString(), executionEnabled: enabled,
+        validUntil: checkMode === 'EXPIRED' ? '2000-01-01T00:00:00Z' : new Date(Date.now() + 60000).toISOString(),
         results: checks.map(check => ({ check, status: passed ? 'PASSED' : checkMode, evidenceCode: passed ? 'DIRECT_LOAD_VERIFIED' : checkMode === 'FAILED' ? 'DIRECT_LOAD_REJECTED' : 'DIRECT_LOAD_PROBE_NOT_CONFIGURED' })),
         ...(passed ? { directLoadConfigFingerprint: 'd'.repeat(64), inputManifest: { fileCount: 1, totalBytes: 1, digest: 'b'.repeat(64), files: [{ path: 'synthetic_table.csv', kind: 'DATA', object: 'synthetic_table', size: 1, modified: '1', sha256: 'c'.repeat(64) }] } } : {}),
       } })
@@ -63,11 +64,65 @@ for (const width of [1920, 1440, 1280]) test(`修复后替换意图可配置且�
   expect(errors).toEqual([])
 })
 
+test('D02 旁路未匹配 CSV 时六项显示文件阻断且不能提交', async ({ page }) => {
+  const { writes } = await mockDirect(page, true, true)
+  await page.route('**/api/v2/direct-load-prechecks/direct-check', route => route.fulfill({ json: {
+    id: 'direct-check', draftId: 'direct-draft', draftRevision: 1 + writes.filter(row => row.method === 'PATCH').length, configFingerprint: 'a'.repeat(64),
+    checkKind: 'DIRECT_LOAD_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
+    results: checks.map(check => {
+      if (check === 'INPUT_FILES') return { check, status: 'FAILED', evidenceCode: 'DIRECT_LOAD_NO_MATCHING_FILES' }
+      if (check === 'TOOL_ENVIRONMENT' || check === 'NODE_RESOURCE') return { check, status: 'PASSED', evidenceCode: 'DIRECT_LOAD_VERIFIED' }
+      return { check, status: 'UNKNOWN', evidenceCode: 'PRECHECK_BLOCKED_BY_INPUT_FILES' }
+    }),
+  } }))
+  await page.goto('/imports/direct/new?draft=direct-draft&step=5')
+  const rows = page.locator('.wizard-precheck-table tr')
+  await expect(rows.filter({ has: page.getByText('单表文件集合', { exact: true }) })).toContainText('未匹配到符合命名规则的 CSV 数据文件', { timeout: 30000 })
+  await expect(rows.filter({ hasText: '前置阻断，未执行' }).filter({ hasText: '未取得有效的单表文件集合' })).toHaveCount(6)
+  await expect(rows.filter({ hasText: /无法确认|PRECHECK_BLOCKED_BY_DATABASE/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '提交并启动旁路导入', exact: true })).toBeDisabled()
+  expect(writes.some(write => write.path.endsWith(':submit'))).toBe(false)
+})
+
+for (const missingProxy of [false, true]) test(missingProxy ? 'D03 仅 ODP 版本无法确认时仍阻断提交' : '旁路写入授权通过但版本与表事实未知时仍阻断提交', async ({ page }) => {
+  const { writes } = await mockDirect(page, true, true)
+  await page.route('**/api/v2/direct-load-prechecks/direct-check', route => route.fulfill({ json: {
+    id: 'direct-check', draftId: 'direct-draft', draftRevision: 1 + writes.filter(row => row.method === 'PATCH').length, configFingerprint: 'a'.repeat(64),
+    checkKind: 'DIRECT_LOAD_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
+    directLoadConfigFingerprint: 'd'.repeat(64),
+    results: checks.map(check => {
+      if (!missingProxy && check === 'DIRECT_LOAD_STRUCTURE') return { check, status: 'UNKNOWN', evidenceCode: 'DIRECT_LOAD_TABLE_FACT_UNAVAILABLE' }
+      if (check === 'DIRECT_LOAD_VERSION') return { check, status: 'UNKNOWN', evidenceCode: missingProxy ? 'DIRECT_LOAD_ODP_VERSION_UNAVAILABLE' : 'DIRECT_LOAD_UNAVAILABLE' }
+      return { check, status: 'PASSED', evidenceCode: 'DIRECT_LOAD_VERIFIED' }
+    }),
+    inputManifest: { fileCount: 1, totalBytes: 57, digest: 'b'.repeat(64), files: [{ path: 'synthetic_table.csv', kind: 'DATA', object: 'synthetic_table', size: 57, modified: '1', sha256: 'c'.repeat(64) }] },
+  } }))
+  await page.goto('/imports/direct/new?draft=direct-draft&step=5')
+  const rows = page.locator('.wizard-precheck-table tr')
+  const permission = rows.filter({ hasText: '写入授权与视图访问' })
+  await expect(permission).toContainText('未试写', { timeout: 30000 })
+  await expect(permission).toContainText('通过')
+  await expect(rows.filter({ hasText: '结构与替换条件' })).toContainText(missingProxy ? '通过' : '旁路导入不会建表')
+  await expect(rows.filter({ hasText: '旁路版本矩阵' })).toContainText(missingProxy ? '未取得可识别的 ODP 版本' : '组合尚未验证')
+  await expect(page.getByRole('button', { name: '提交并启动旁路导入', exact: true })).toBeDisabled()
+  expect(writes.some(row => row.path.endsWith(':submit'))).toBe(false)
+})
+
+test('旁路 Windows 路径在保存前转换成 OBLOADER 本机路径', async ({ page }) => {
+  const { writes } = await mockDirect(page, true)
+  await page.goto('/imports/direct/new?draft=direct-draft&step=3')
+  const input = page.getByRole('textbox', { name: '文件或目录路径', exact: true })
+  await expect(input).toHaveValue('E:\\synthetic-direct', { timeout: 30000 })
+  await input.fill('E:/synthetic direct')
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect.poll(() => writes.find(row => row.method === 'PATCH')?.body.config).toMatchObject({ filePath: 'E:\\synthetic direct' })
+})
+
 test('修复后结构拒绝显示具体原因和修正动作', async ({ page }, info) => {
   const { writes, errors } = await mockDirect(page, true, true)
-  await page.route('**/api/v1/direct-load-prechecks/direct-check', route => route.fulfill({ json: {
+  await page.route('**/api/v2/direct-load-prechecks/direct-check', route => route.fulfill({ json: {
     id: 'direct-check', draftId: 'direct-draft', draftRevision: 1 + writes.filter(row => row.method === 'PATCH').length, configFingerprint: 'a'.repeat(64),
-    checkKind: 'DIRECT_LOAD_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(), executionEnabled: true,
+    checkKind: 'DIRECT_LOAD_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
     directLoadConfigFingerprint: 'd'.repeat(64),
     results: checks.map(check => ({ check, status: check === 'DIRECT_LOAD_STRUCTURE' ? 'FAILED' : 'PASSED', evidenceCode: check === 'DIRECT_LOAD_STRUCTURE' ? 'DIRECT_LOAD_REPLACE_LOB_BLOCKED' : 'DIRECT_LOAD_VERIFIED' })),
     inputManifest: { fileCount: 1, totalBytes: 1, digest: 'b'.repeat(64), files: [{ path: 'synthetic_table.csv', kind: 'DATA', object: 'synthetic_table', size: 1, modified: '1', sha256: 'c'.repeat(64) }] },
@@ -83,9 +138,14 @@ test('修复后结构拒绝显示具体原因和修正动作', async ({ page }, 
 })
 
 test('修复后页面断网重试保持同一请求且名称冻结', async ({ page }) => {
+  const receiptKeys: string[] = []
+  page.on('request', request => {
+    const key = request.headers()['idempotency-key']
+    if (key && request.method() === 'GET' && request.url().includes('prechecks/')) receiptKeys.push(key)
+  })
   await mockDirect(page, true, true)
   const keys: string[] = [], bodies: unknown[] = []
-  await page.route('**/api/v1/direct-load-drafts/direct-draft:submit', route => {
+  await page.route('**/api/v2/task-drafts/direct-load/direct-draft:submit', route => {
     keys.push(route.request().headers()['idempotency-key']!); bodies.push(route.request().postDataJSON())
     return keys.length === 1 ? route.abort('connectionreset') : route.fulfill({ status: 201, json: { id: 'synthetic-original-task' } })
   })
@@ -99,6 +159,7 @@ test('修复后页面断网重试保持同一请求且名称冻结', async ({ pa
   await dialog.getByRole('button', { name: '确认整体提交并启动', exact: true }).click()
   await expect(page).toHaveURL(/synthetic-original-task/)
   expect(keys).toHaveLength(2); expect(keys[0]).toBe(keys[1]); expect(bodies[0]).toEqual(bodies[1])
+  expect(receiptKeys).toEqual([keys[0]])
 })
 
 test('本地部署只提供两种连接场景，目录过滤部署外入口和说明', async ({ page }, info) => {
@@ -322,10 +383,10 @@ test('本地格式仅开放CSV，历史未支持格式不静默转换且不能�
 })
 
 test('旁路无权或读取失败不展示旧草稿，也不开放保存',async({page})=>{
-  const writes:string[]=[];await page.route('**/api/v1/**',route=>{if(route.request().method()!=='GET')writes.push(route.request().url());return route.fulfill({status:403,json:{}})});await page.goto('/imports/direct/new?draft=unreadable&step=4');await expect(page.getByText('无法读取旁路导入草稿，请检查权限后重试。',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'保存草稿',exact:true})).toBeDisabled();await expect(page.getByRole('textbox',{name:'唯一目标表',exact:true})).toHaveCount(0);expect(writes).toEqual([])
+  const writes:string[]=[];await page.route('**/api/v2/**',route=>{if(route.request().method()!=='GET')writes.push(route.request().url());return route.fulfill({status:403,json:{}})});await page.goto('/imports/direct/new?draft=unreadable&step=4');await expect(page.getByText('无法读取旁路导入草稿，请检查权限后重试。',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'保存草稿',exact:true})).toBeDisabled();await expect(page.getByRole('textbox',{name:'唯一目标表',exact:true})).toHaveCount(0);expect(writes).toEqual([])
 })
 
-test('合成独立执行开关开放后仍须任务名称和最终风险确认', async ({ page }, info) => {
+test('预检查通过后仍须任务名称和最终风险确认', async ({ page }, info) => {
   const { writes, errors } = await mockDirect(page, true, true)
   await page.goto('/imports/direct/new?draft=direct-draft&step=6')
   const submit = page.getByRole('button', { name: '提交并启动旁路导入', exact: true })
@@ -360,7 +421,7 @@ test('旁路从头执行只读复验，基于原配置新建可改参', async ({
   await expect(page.getByRole('combobox')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '检查配置', exact: true })).toHaveCount(0)
   for (const write of locked.writes.filter(item => item.method === 'PATCH')) expect(write.body.config).toEqual(completeConfig())
-  await page.unroute('**/api/v1/**')
+  await page.unroute('**/api/v2/**')
   const editable = await mockDirect(page, true, false, 'REBUILD_FROM_CONFIG')
   await page.goto('/imports/direct/new?draft=direct-draft&step=2')
   await page.getByRole('textbox', { name: '唯一目标表', exact: true }).fill('synthetic_new_table')
@@ -374,7 +435,7 @@ test('旁路原生 200% 缩放下五步、摘要与门禁操作可达', async ({
   expect(browserName).toBe('chromium')
   const extension = fileURLToPath(new URL('./fixtures/zoom-extension', import.meta.url))
   const context = await chromium.launchPersistentContext('', {
-    channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, baseURL: 'http://127.0.0.1:15174',
+    channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, baseURL: platformTestOrigin(),
     args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   })
   try {
@@ -385,12 +446,12 @@ test('旁路原生 200% 缩放下五步、摘要与门禁操作可达', async ({
     await page.goto('/imports/direct/new?draft=direct-draft&step=1')
     await expect(page.getByRole('spinbutton', { name: 'RPC 端口', exact: true })).toHaveValue('2885')
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(options: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const target = (await api.tabs.query({})).find(tab => tab.url.includes('127.0.0.1:15174'))
+      const target = (await api.tabs.query({})).find(tab => tab.url?.startsWith(origin + '/'))
       if (!target) throw new Error('隔离测试标签不存在')
       await api.tabs.setZoom(target.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await next(page, '导入目标')

@@ -11,7 +11,7 @@ const detail = {
   agentFacts: { os: 'WINDOWS', arch: 'AMD64', agentVersion: 'synthetic', bootId: 'synthetic-boot', observedAt: time, capacityTotal: 1, capacityUsed: 0 },
 }
 const diagnostics = {
-  agentId: 'synthetic-agent', protocolVersion: 'agent-v1', factsRevision: 3, startedAt: '2026-10-11T23:00:00Z',
+  agentId: 'synthetic-agent', protocolVersion: 'agent-v2', factsRevision: 3, startedAt: '2026-10-11T23:00:00Z',
   expectedRuntimeConfigurationDigest: 'a'.repeat(64), runtimeConfigurationDigest: 'a'.repeat(64),
   runtimeVersions: { java: { version: '1.8.0_491', source: 'JAVA_RELEASE' } },
   logQueue: { pendingBatches: 0, pendingGaps: 0, pendingBytes: 0, lastUploadResult: 'UNKNOWN' },
@@ -66,14 +66,14 @@ describe('执行节点详情诊断边界', () => {
   })
 
   it.each([
-    ['EXECUTION_NODE_QUERY_UNAVAILABLE', '控制面服务与本地数据库状态'],
+    ['EXECUTION_NODE_QUERY_UNAVAILABLE', '服务端服务与本地数据库状态'],
     ['EXECUTION_NODE_UPDATE_UNAVAILABLE', '刷新并核对节点配置'],
     ['EXECUTION_NODE_DELETE_UNAVAILABLE', '刷新节点列表核对'],
     ['ENVIRONMENT_CHECK_REQUEST_UNAVAILABLE', '是否已进入检查中'],
     ['NODE_ENABLE_PRECONDITION_FAILED', '确认 Agent 在线'],
-    ['AGENT_ENROLLMENT_UNAVAILABLE', '关闭弹层并刷新节点'],
-    ['RESPONSE_INVALID', '核对网页、控制面和 Agent 版本'],
-    ['__proto__', '检查控制面服务'],
+    ['ADMISSION_CHANGED', '申请已处理或机器已离线'],
+    ['RESPONSE_INVALID', '核对网页、服务端和 Agent 版本'],
+    ['__proto__', '检查服务端服务'],
   ])('节点错误 %s 使用固定原因与处理建议，不回显服务端原始消息', (code, suggestion) => {
     const message = executionNodeErrorMessage({ status: 503, code, message: 'synthetic-private-value' }, '节点操作未完成。')
     expect(message).toContain(suggestion)

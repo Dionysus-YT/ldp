@@ -39,13 +39,13 @@
 
 | 覆盖面 | 现有夹具/测试入口 | 保护的回归事实 |
 |---|---|---|
-| 导出草稿归一化、范围/内容/格式和失败关闭 | `internal/exportdomain/selection_test.go`、`internal/exportdomain/command_test.go`、`internal/controlplane/server_test.go` 中 `TestExportDraft*`；`web/src/views/exportDraftInput.test.ts`、`exportDataSourceEligibility.test.ts` | v5/v6/v7 兼容、格式互斥、对象范围、输出边界和数据源资格不被放宽 |
-| 命令生成与脱敏展示 | `internal/commandgen/generator_test.go`、`internal/exportdomain/command_test.go` | 执行 argv 与脱敏预览由同一生成路径产生，秘密不进入 argv/展示；`--query-sql` 作为普通参数经规范化进入统一生成器 |
-| query-sql 普通授权回归 | `internal/controlplane/server_test.go`、`internal/store/store_test.go`、`web/src/api/browser.test.ts` | 普通任务授权足够，旧确认字段仅兼容解码且不决定提交结果；直接文本、file:// 和互斥组合均有回归覆盖 |
-| 结果事实、存储输出门禁和秘密生命周期 | `internal/agentexecution/worker_result_test.go`、`internal/agentexec/*_test.go` | 文件摘要、检查点、对象存储 URI 边界和秘密清理保持失败关闭 |
-| 结果证据与权限投影 | `internal/store/store_test.go`、`internal/controlplane/server_test.go`、`web/src/api/browser.test.ts`、`contracts/openapi_test.go` | 退出码、时间派生耗时、固定错误码、创建者/授权读者输出位置裁剪和 planned/actual 摘要不一致失败关闭；不写入原始 argv 或错误 |
-| Export 取消与结果证据 | `internal/store/store_test.go`、`internal/agentexecution/worker_test.go`、`web/src/api/browser.test.ts` | 排队/运行中取消、期限、幂等、固定错误码和浏览器投影失败关闭；真实工具树终止仍需 EX-V1 |
-| API/OpenAPI 与预检查契约 | `contracts/openapi_test.go`、`internal/precheckcontract/*_test.go`、`internal/agentwire/precheck_test.go` | 浏览器/Agent 契约和预检查绑定不漂移 |
+| 导出草稿归一化、范围/内容/格式和失败关闭 | `internal/server/exportdomain/selection_test.go`、`internal/server/exportdomain/command_test.go`、`internal/server/httpapi/server_test.go` 中 `TestExportDraft*`；`web/src/views/exportDraftInput.test.ts`、`exportDataSourceEligibility.test.ts` | v5/v6/v7 兼容、格式互斥、对象范围、输出边界和数据源资格不被放宽 |
+| 命令生成与脱敏展示 | `internal/commandgen/generator_test.go`、`internal/server/exportdomain/command_test.go` | 执行 argv 与脱敏预览由同一生成路径产生，秘密不进入 argv/展示；`--query-sql` 作为普通参数经规范化进入统一生成器 |
+| query-sql 普通授权回归 | `internal/server/httpapi/server_test.go`、`internal/server/store/store_test.go`、`web/src/api/browser.test.ts` | 普通任务授权足够，旧确认字段仅兼容解码且不决定提交结果；直接文本、file:// 和互斥组合均有回归覆盖 |
+| 结果事实、存储输出门禁和秘密生命周期 | `internal/agent/agentexecution/worker_result_test.go`、`internal/agent/agentexec/*_test.go` | 文件摘要、检查点、对象存储 URI 边界和秘密清理保持失败关闭 |
+| 结果证据与权限投影 | `internal/server/store/store_test.go`、`internal/server/httpapi/server_test.go`、`web/src/api/browser.test.ts`、`contracts/openapi_test.go` | 退出码、时间派生耗时、固定错误码、创建者/授权读者输出位置裁剪和 planned/actual 摘要不一致失败关闭；不写入原始 argv 或错误 |
+| Export 取消与结果证据 | `internal/server/store/store_test.go`、`internal/agent/agentexecution/worker_test.go`、`web/src/api/browser.test.ts` | 排队/运行中取消、期限、幂等、固定错误码和浏览器投影失败关闭；真实工具树终止仍需 EX-V1 |
+| API/OpenAPI 与预检查契约 | `contracts/openapi_test.go`、`internal/precheckcontract/*_test.go`、`internal/agent/agentwire/precheck_test.go` | 浏览器/Agent 契约和预检查绑定不漂移 |
 | 前端预检查与摘要投影 | `web/src/views/exportPrecheckPresentation.test.ts` | 预检查结果、风险摘要和提交前展示保持稳定 |
 | query-sql 向导呈现 | `web/src/views/exportDraftInput.test.ts`、`ExportWizardView.vue` | 步骤 2 普通高级输入及结果集专用输入可编辑，冲突项即时禁用；结果集默认 1000 条，提交不依赖敏感确认 |
 

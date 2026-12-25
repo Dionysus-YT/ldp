@@ -2,10 +2,11 @@ package importdomain
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/commandgen"
+	"ldp/internal/commandgen"
 )
 
 func configured() Config {
@@ -32,10 +33,31 @@ func Test配置严格解码与原样路径(t *testing.T) {
 	if _, err := Decode(string(raw) + " {}"); err == nil {
 		t.Fatal("尾随对象未拒绝")
 	}
-	for _, path := range []string{"relative.csv", "s3://synthetic/input", "/E:/synthetic", `\\synthetic\share`} {
+	for _, path := range []string{"relative.csv", "s3://synthetic/input", "/E:relative", "//E:/synthetic", "file:///E:/synthetic", `\\synthetic\share`} {
 		c.FilePath = path
 		if _, issues := Normalize(c, "MYSQL", "WINDOWS_AMD64", true); len(issues) == 0 {
 			t.Fatal("越界路径被接受")
+		}
+	}
+}
+
+func Test普通导入Windows本机路径统一且不修改原配置(t *testing.T) {
+	for _, path := range []string{`E:\合成 输入\a`, "E:/合成 输入/a", "/E:/合成 输入/a"} {
+		c := configured()
+		c.FilePath, c.LogPath = path, "E:/logs"
+		c.Mapping = &Mapping{Kind: "CONTROL", CtlPath: "/E:/ctl"}
+		for _, complete := range []bool{false, true} {
+			n, issues := Normalize(c, "MYSQL", "WINDOWS_AMD64", complete)
+			if len(issues) != 0 || n.FilePath != `E:\合成 输入\a` || n.LogPath != `E:\logs` || n.Mapping.CtlPath != `E:\ctl` || c.Mapping.CtlPath != "/E:/ctl" {
+				t.Fatal("草稿与完整配置路径不一致", issues)
+			}
+		}
+	}
+	c := configured()
+	c.FilePath = "/E:/literal"
+	for _, platform := range []string{"LINUX_AMD64", "LINUX_ARM64"} {
+		if n, issues := Normalize(c, "MYSQL", platform, true); len(issues) != 0 || n.FilePath != c.FilePath {
+			t.Fatal("Linux 路径被错误转换")
 		}
 	}
 }
@@ -115,6 +137,24 @@ func Test独立生成器与无秘密确定性(t *testing.T) {
 	}
 	if !strings.HasPrefix(first.RedactedCommand, "obloader") || len(first.SecretSlots) != 1 {
 		t.Fatal("工具或槽位边界错误")
+	}
+	forward := strings.ReplaceAll(n.FilePath, `\`, "/")
+	for _, path := range []string{forward, "/" + forward} {
+		alternate := request
+		alternate.Fields = append([]commandgen.FieldInput(nil), request.Fields...)
+		for i := range alternate.Fields {
+			if alternate.Fields[i].Name == "--file-path" {
+				alternate.Fields[i].Value.String = path
+			}
+		}
+		result, err := g.Generate(alternate)
+		if err != nil || result.ConfigFingerprint != first.ConfigFingerprint || result.RedactedCommand != first.RedactedCommand || !strings.Contains(result.RedactedCommand, n.FilePath) {
+			t.Fatal("等价路径未生成一致的预览和指纹")
+		}
+		i := slices.Index(result.ArgvTemplate, "--file-path")
+		if i < 0 || i+1 >= len(result.ArgvTemplate) || result.ArgvTemplate[i+1] != n.FilePath {
+			t.Fatal("执行参数未使用独立的 Windows 本机路径令牌")
+		}
 	}
 	for _, value := range first.ArgvTemplate {
 		if strings.Contains(value, "password") || value == "******" {

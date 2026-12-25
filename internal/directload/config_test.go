@@ -3,10 +3,11 @@ package directload
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
-	"ob-data-orch/internal/commandgen"
+	"ldp/internal/commandgen"
 )
 
 func configured() Config {
@@ -30,8 +31,36 @@ func Test严格解码拒绝秘密事实重复和尾随(t *testing.T) {
 	}
 }
 
-func Test本地路径原样保留及平台边界(t *testing.T) {
-	for _, item := range []struct{ platform, path string }{{"WINDOWS_AMD64", `E:\synthetic path\表.csv`}, {"WINDOWS_AMD64", "E:/synthetic path/table.csv"}, {"LINUX_AMD64", "/synthetic/table.csv"}, {"LINUX_ARM64", "/synthetic/table.csv"}} {
+func Test旁路Windows路径与命令预览执行参数一致(t *testing.T) {
+	g, err := commandgen.NewDirectLoad()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const native = `E:\synthetic path\表.csv`
+	var fingerprint string
+	for _, path := range []string{native, "E:/synthetic path/表.csv", "/E:/synthetic path/表.csv"} {
+		c := configured()
+		c.FilePath = path
+		for _, complete := range []bool{false, true} {
+			n, issues := Normalize(c, "MYSQL", "WINDOWS_AMD64", complete)
+			if len(issues) != 0 || n.FilePath != native {
+				t.Fatal("旁路草稿与预检查路径不一致", issues)
+			}
+		}
+		result, err := g.Generate(generatorRequest(c))
+		i := slices.Index(result.ArgvTemplate, "--file-path")
+		if err != nil || i < 0 || i+1 >= len(result.ArgvTemplate) || result.ArgvTemplate[i+1] != native || !strings.Contains(result.RedactedCommand, native) || !slices.Contains(result.ArgvTemplate, "--direct") {
+			t.Fatal("旁路命令未使用本机路径")
+		}
+		if result.ConfigFingerprint == "" || fingerprint != "" && result.ConfigFingerprint != fingerprint {
+			t.Fatal("等价输入的旁路命令指纹不一致")
+		}
+		fingerprint = result.ConfigFingerprint
+	}
+}
+
+func Test本地路径平台边界(t *testing.T) {
+	for _, item := range []struct{ platform, path string }{{"WINDOWS_AMD64", `E:\synthetic path\表.csv`}, {"LINUX_AMD64", "/E:/synthetic/table.csv"}, {"LINUX_ARM64", "/synthetic/table.csv"}} {
 		c := configured()
 		c.FilePath = item.path
 		n, issues := Normalize(c, "MYSQL", item.platform, true)

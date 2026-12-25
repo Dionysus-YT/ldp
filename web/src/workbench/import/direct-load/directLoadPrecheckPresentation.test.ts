@@ -6,7 +6,7 @@ function report(): DirectLoadCheck {
   return {
     id: 'synthetic-check', draftId: 'synthetic-draft', draftRevision: 1, configFingerprint: 'a'.repeat(64),
     checkKind: 'DIRECT_LOAD_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE',
-    validUntil: '2099-01-01T00:00:00Z', executionEnabled: false,
+    validUntil: '2099-01-01T00:00:00Z',
     results: directLoadCheckItems.map(item => ({ check: item.check, status: 'PASSED', evidenceCode: 'DIRECT_LOAD_VERIFIED' })),
   }
 }
@@ -61,7 +61,6 @@ describe('旁路预检查总览与步骤进度', () => {
   })
   it('全部证据通过只表示预检成功，不要求或授予独立执行许可', () => {
     const check = report()
-    expect(check.executionEnabled).toBe(false)
     expect(directLoadPrecheckOverview(check, false, false)).toEqual({ type: 'success', message: '当前预检查通过' })
     expect(directLoadPrecheckProgress(check, false)).toBe(100)
   })

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 func Test官方单表删除建表前缀可提取列与权限事实(t *testing.T) {

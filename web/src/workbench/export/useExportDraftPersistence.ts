@@ -1,3 +1,4 @@
+import { useDraftSession } from '../task-builder/sessions'
 import { computed, isRef, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { exportDraftErrorMessage, type ExportDraft, type ExportDraftInput } from '@/api/browser'
 import type { ExportForm } from './exportForm'
@@ -10,14 +11,15 @@ export function useExportDraftPersistence(deps: Pick<ExportForm, 'fields' | 'sel
   busy: Readonly<Ref<boolean>>; hydrateDraft(draft: ExportDraft): void; resetReview(): void
 }) {
   const currentDraft = ref<ExportDraft | null>(null), createdDraftID = ref('')
-  const creatingDraft = ref(false), loadingDraft = ref(false), bindingDraftRoute = ref(false)
-  const draftFailure = ref(''), draftLoadFailure = ref(''), draftNotice = ref(''), operationNotice = ref('')
+  const session = useDraftSession()
+  const { loadingDraft, savingDraft: creatingDraft, bindingDraftRoute, draftFailure, draftLoadFailure, operationNotice } = session
+  const draftNotice = ref('')
   const formVersion = ref(0), savedVersion = ref(0)
   const signature = () => JSON.stringify(Object.fromEntries(Object.entries(deps.fields).map(([key, value]) => [key, isRef(value) ? value.value : value])))
   const initialSignature = signature()
   const hasInputs = computed(() => !!currentDraft.value || signature() !== initialSignature)
   const draftDirty = computed(() => hasInputs.value && formVersion.value !== savedVersion.value)
-  let disposed = false, session = 0, readEpoch = 0, bindingVersion = 0
+  let bindingVersion = 0
   let lastRecovery: { id: string; routeBound: boolean } | undefined
 
   function invalidateDraftState() {
@@ -38,66 +40,66 @@ export function useExportDraftPersistence(deps: Pick<ExportForm, 'fields' | 'sel
   }, { flush: 'sync' })
 
   function clearDraftState() {
-    session++; readEpoch++; lastRecovery = undefined
+    session.reset(); lastRecovery = undefined
     currentDraft.value = null; createdDraftID.value = ''; creatingDraft.value = loadingDraft.value = bindingDraftRoute.value = false
     draftFailure.value = draftLoadFailure.value = draftNotice.value = operationNotice.value = ''
     deps.resetReview()
   }
 
   async function loadDerivedDraft(id: string, routeBound = true) {
-    if (disposed) return
+    if (session.disposed) return
     clearDraftState(); lastRecovery = { id, routeBound }
-    const request = session, read = ++readEpoch, version = formVersion.value
+    const request = session.beginRead(), version = formVersion.value
     loadingDraft.value = true
     try {
       const draft = await deps.api.getExportDraft(id)
-      if (disposed || request !== session || read !== readEpoch) return
+      if (!session.current(request)) return
       if (formVersion.value !== version) { draftLoadFailure.value = '读取草稿期间配置已有变化，请重新打开草稿。'; return }
       if (draft.id !== id || routeBound && deps.route.query.draft !== id) throw new Error('草稿读取绑定无效')
       deps.hydratingDerivedDraft.value = true
       try { deps.hydrateDraft(draft); await nextTick() }
-      finally { if (!disposed && request === session) deps.hydratingDerivedDraft.value = false }
-      if (disposed || request !== session || read !== readEpoch) return
+      finally { if (session.current(request)) deps.hydratingDerivedDraft.value = false }
+      if (!session.current(request)) return
       currentDraft.value = draft; createdDraftID.value = draft.id; savedVersion.value = formVersion.value
       draftNotice.value = draft.draftState === 'EDITING' ? '已恢复未完成草稿；补齐配置后才能预检查。' : draft.sourceTaskId ? '已加载来源任务派生的草稿；来源绑定及从头重执行限制仍由服务端复验。' : '已从服务端恢复最近保存的导出草稿；预检查需要重新执行。'
     } catch (error) {
-      if (!disposed && request === session && read === readEpoch) draftLoadFailure.value = exportDraftErrorMessage(error, '无法读取导出草稿。')
-    } finally { if (!disposed && request === session && read === readEpoch) loadingDraft.value = false }
+      if (session.current(request)) draftLoadFailure.value = exportDraftErrorMessage(error, '无法读取导出草稿。')
+    } finally { if (session.current(request)) loadingDraft.value = false }
   }
 
   async function bindRoute(id: string, request: number) {
     if (deps.route.query.draft === id) return
     bindingDraftRoute.value = true
     try { await deps.router.replace({ query: { ...deps.route.query, draft: id } }) }
-    finally { if (!disposed && request === session) bindingDraftRoute.value = false }
+    finally { if (session.current(request)) bindingDraftRoute.value = false }
   }
 
   async function createDraft(advance = true) {
-    if (disposed || creatingDraft.value || loadingDraft.value || deps.busy.value) return
+    if (session.disposed || creatingDraft.value || loadingDraft.value || deps.busy.value) return
     const input = advance ? deps.draftInput.value : deps.saveDraftInput?.value ?? deps.draftInput.value
     if (!input) { draftFailure.value = '当前配置包含无法保存的数值或未开放格式，请修正后重试。'; return }
     const frozen: ExportDraftInput = JSON.parse(JSON.stringify(input))
-    const previous = currentDraft.value, request = session, version = formVersion.value, binding = bindingVersion
+    const previous = currentDraft.value, request = session.generation, version = formVersion.value, binding = bindingVersion
     creatingDraft.value = true; draftFailure.value = draftNotice.value = operationNotice.value = ''; deps.resetReview()
     try {
       const createdID = previous ? undefined : await deps.api.createExportDraft(frozen)
-      if (disposed || request !== session) return
+      if (!session.current(request)) return
       const draft = previous
         ? await deps.api.updateExportDraft({ ...previous, dataSourceId: frozen.dataSourceId, nodeId: frozen.nodeId, config: frozen.config, draftState: frozen.draftState ?? 'READY' })
         : await deps.api.getExportDraft(createdID!)
-      if (disposed || request !== session) return
+      if (!session.current(request)) return
       if (previous && currentDraft.value?.id !== previous.id) return
       if ((!previous && draft.id !== createdID) || draft.dataSourceId !== frozen.dataSourceId || draft.nodeId !== frozen.nodeId || previous && (draft.id !== previous.id || draft.revision <= previous.revision) || (draft.draftState === 'EDITING') !== (frozen.draftState === 'EDITING') || configSignature(draft.config) !== configSignature(frozen.config)) throw new Error('草稿写入绑定无效')
       if (!previous && binding !== bindingVersion) { draftNotice.value = '保存期间更换了数据源或执行节点，请重新保存当前配置。'; return }
       currentDraft.value = draft; createdDraftID.value = draft.id; savedVersion.value = version
       if (binding !== bindingVersion || version !== formVersion.value) { draftNotice.value = '保存期间配置又有变化；请再次保存当前配置。'; return }
       await bindRoute(draft.id, request)
-      if (disposed || request !== session || binding !== bindingVersion || version !== formVersion.value) return
+      if (!session.current(request) || binding !== bindingVersion || version !== formVersion.value) return
       operationNotice.value = '草稿已保存。'
       if (advance) deps.moveToStep(5)
     } catch (error) {
-      if (!disposed && request === session && binding === bindingVersion) draftFailure.value = exportDraftErrorMessage(error, '草稿保存失败或修订已变化，请重新读取后重试。')
-    } finally { if (!disposed && request === session) creatingDraft.value = false }
+      if (session.current(request) && binding === bindingVersion) draftFailure.value = exportDraftErrorMessage(error, '草稿保存失败或修订已变化，请重新读取后重试。')
+    } finally { if (session.current(request)) creatingDraft.value = false }
   }
 
   async function loadCreatedDraft(id = createdDraftID.value) {
@@ -105,7 +107,7 @@ export function useExportDraftPersistence(deps: Pick<ExportForm, 'fields' | 'sel
     else if (lastRecovery) await loadDerivedDraft(lastRecovery.id, lastRecovery.routeBound)
   }
 
-  onScopeDispose(() => { disposed = true; clearDraftState() })
+  onScopeDispose(() => { clearDraftState() })
   return { currentDraft, createdDraftID, creatingDraft, loadingDraft, bindingDraftRoute, draftFailure, draftLoadFailure, draftNotice, operationNotice, formVersion, hasInputs, draftDirty, createDraft, loadDerivedDraft, loadCreatedDraft, clearDraftState, invalidateDraftState }
 }
 

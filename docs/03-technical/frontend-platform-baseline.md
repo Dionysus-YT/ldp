@@ -63,11 +63,11 @@ Ant selector 例外：4.2.6 未提供对应 token 的 Table 36/42px 行高与分
 
 ## 前端业务模块架构
 
-2026-10-09 治理第一阶段将原有工程边界推广为全前端开发约束，该阶段实际重构涉及任务详情和任务辅助文件归属。[任务维护索引](../../web/src/workbench/tasks/README.md)与[阶段记录](evidence/frontend-business-phase1-2026-10-09.md)提供状态所有者、审计问题、改动和实际验证；其余模块随后按用户确认的阶段开展。
+2026-10-09 治理第一阶段将原有工程边界推广为全前端开发约束，该阶段实际重构涉及任务详情和任务辅助文件归属。[任务维护索引](../../web/src/workbench/tasks/README.md)与[阶段记录](evidence/engineering-history.md#archived-review-1)提供状态所有者、审计问题、改动和实际验证；其余模块随后按用户确认的阶段开展。
 
-第二阶段经用户确认后治理执行节点列表、登记/编辑与详情，维护入口为[节点维护索引](../../web/src/workbench/nodes/README.md)，实际改动与验收见[第二阶段记录](evidence/frontend-business-phase2-2026-10-09.md)。节点会话绑定 ID 和表单模式；版本写入使先前事实读取失效，环境检查最多一个延迟复读，注册材料拥有独立弹层生命周期。没有新增注册协议、权限推断或公共 UI Wrapper。
+第二阶段经用户确认后治理执行节点列表、登记/编辑与详情，维护入口为[节点维护索引](../../web/src/workbench/nodes/README.md)，实际改动与验收见[第二阶段记录](evidence/engineering-history.md#archived-review-2)。节点会话绑定 ID 和表单模式；版本写入使先前事实读取失效，环境检查最多一个延迟复读，注册材料拥有独立弹层生命周期。没有新增注册协议、权限推断或公共 UI Wrapper。
 
-第三、四阶段随后按用户授权完成：[凭据索引](../../web/src/workbench/credentials/README.md)、[模板索引](../../web/src/workbench/templates/README.md)、[数据源索引](../../web/src/workbench/sources/README.md)说明实际职责；[第三阶段证据](evidence/frontend-business-phase3-2026-10-09.md)、[第四阶段证据](evidence/frontend-business-phase4-2026-10-09.md)记录治理及验证。sources 对 views 的反向依赖已消除，专属组件移回 feature；简单页面与未开发的导入等模块保持原范围，API 模块只审计。下述门禁已实施，不再处于规划状态。
+第三、四阶段随后按用户授权完成：[凭据索引](../../web/src/workbench/credentials/README.md)、[模板索引](../../web/src/workbench/templates/README.md)、[数据源索引](../../web/src/workbench/sources/README.md)说明实际职责；[第三阶段证据](evidence/engineering-history.md#archived-review-3)、[第四阶段证据](evidence/engineering-history.md#archived-review-4)记录治理及验证。sources 对 views 的反向依赖已消除，专属组件移回 feature；简单页面与未开发的导入等模块保持原范围，API 模块只审计。下述门禁已实施，不再处于规划状态。
 
 ### 强制约束
 
@@ -141,12 +141,12 @@ Ant selector 例外：4.2.6 未提供对应 token 的 Table 36/42px 行高与分
 | ESLint | 原有 Vue/TS 规则；views/workbench/composables/platform 禁止直接使用全局 fetch、XMLHttpRequest、EventSource、WebSocket；其他跨层及全局属性由全业务检查补充 |
 | `npm run audit:business` | 全前端依赖、请求边界与正反测试；归属、动态依赖、职责及规模只打印 REVIEW |
 | `npm run audit:wizards` | 运行检查器负例，再检查业务反向依赖页面、步骤 API 值导入与 feature 值依赖循环；规模信号仅打印，不阻断 |
-| `npm run typecheck`、`npm run build` | 端口、模型与模板类型，以及生产编译 |
+| `npm run build` | 先运行 `npm run typecheck` 校验端口、模型与模板类型，再生产编译 |
 | Vitest | 参数转换、互斥与条件清值、绑定失效、保存/预检/提交防重、请求竞态和卸载负例 |
 | Playwright | 真实页面装配、步骤卸载后数据保持、数据源/数据库/租户切换、显隐、保存与刷新、预检失效、确认、防重及视觉/响应式回归；使用隔离端口和合成 API |
 | `tokens:check`、`audit:platform` | 继续按原平台规范检查；Token 内容检查只忽略 LF/CRLF 编码差异，不忽略值变化 |
 
-架构检查已接入 `scripts/verify.ps1` / `verify.sh`。静态检查不能判断全部状态副本、参数语义、动态调用或服务端事实；通过检查仍须人工复核和行为测试。不得添加 max-lines 硬门禁，不因测试通过而提升真实数据库/工具能力状态。
+`web/package.json` 的 `verify` 定义本地总门禁和 CI 共用的前端检查，命令见[开发验证](../../DEVELOPMENT.md#开发验证)。静态检查不能判断全部状态副本、参数语义、动态调用或服务端事实，仍须针对改动做人工复核和行为测试。不得添加 max-lines 硬门禁，不因测试通过而提升真实数据库/工具能力状态。
 
 未来开发普通导入、旁路导入时，先按任务地图和各自契约确认范围；在对应 feature 建立表单唯一所有者、规则及实际需要的异步端口，按真实步骤接入现有入口，补齐同类失效/恢复/重复负例。先独立实现已获准能力，再验证可共享部分；不得复制导出参数规则、绑定资格、预检结果或恢复策略来冒充导入支持。
 
@@ -192,7 +192,7 @@ Ant selector 例外：4.2.6 未提供对应 token 的 Table 36/42px 行高与分
 - **Documentation Inconsistency DS-01**：P0 §7 仍描述可用 Composite Save & Test，Data Sources P1 §6.3 不允许该动作。本次按用户指令及 P1 保留独立 Save/Test，不新增 Composite Action；冻结规范不据实现自行改写。
 - 任务地图已有后端删除契约/运行二进制不一致记录；本次保留服务端资格复验和版本请求，隔离 UI 测试不证明真实删除规则已上线。
 - Overview 当前只提供未接入快照的真实空态。迁移不编造数据、不增加未授权 API；测试夹具只能证明组件显示与交互，不能提升业务能力发布态。
-- Export 的 CONS-05 尚属任务地图下一工作项。基础设施迁移保留当前业务步骤与参数语义，不借 UI 框架迁移实施未收口的运行时契约变更。
+- 2026-09-16 平台迁移保留了当时的导出步骤和参数语义。后续五步向导、参数目录与验证状态见[开发任务地图](development-task-map.md#当前状态)。
 
 ## 验证证据
 
@@ -204,7 +204,7 @@ Ant selector 例外：4.2.6 未提供对应 token 的 Table 36/42px 行高与分
 
 收尾修复与失败证据：首开菜单在 display:none 阶段聚焦无效，改为实际布局后聚焦；Ant MenuItem 缺少方向键移动，由产品行菜单补齐并验证重复打开、Up/Down/Home/End/ESC。原生缩放用例的冷启动/多页/截图总预算调整为 180 秒；新增菜单夹具补齐必需的生命周期字段。中间一次 Chromium `ERR_NO_BUFFER_SPACE` 导致任务页空白，已保留失败 trace 并在修正隔离 WebSocket 配置后完整复验通过，不将该失败记为通过。最终验收无需重试。
 
-迁移后的隔离浏览器入口是 `http://127.0.0.1:15174`，配置为 `web/vite.platform.config.ts`，不代理开发控制面。测试使用合成响应、合成秘密和 DEV fixture。Browser Skill 不可用，使用仓库 Playwright；普通回归使用系统 Chrome，原生 200% 缩放使用带固定测试扩展的独立 Chromium。
+隔离浏览器入口由 Playwright 的全局夹具绑定 `127.0.0.1:0` 后生成。测试页面和 Vite HMR 共用该地址，退出时关闭监听与连接。夹具加载 `web/vite.platform.config.ts`，使用合成响应、合成秘密和 DEV fixture。普通回归使用系统 Chrome，原生 200% 缩放使用带固定测试扩展的独立 Chromium。
 
 可复现检查：`npm run typecheck`、`npm run lint`、`npm test`、`npm run tokens:check`、`npm run audit:platform`、`npm run build`、`npm run test:browser`、`npm audit`，以及根目录 `scripts/check-secrets.ps1` 和 `git diff --check`。
 

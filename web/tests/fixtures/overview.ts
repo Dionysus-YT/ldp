@@ -16,7 +16,7 @@ export function overviewFixture(at = new Date(), range: OverviewRange = '24h'): 
     const step = range === '24h' ? 3600000 : 86400000
     const end = Math.min(Math.floor(cursor / step) * step + step, at.getTime())
     const failed = buckets.length % 5 === 0 ? 1 : 0, succeeded = buckets.length % 4
-    buckets.push({ from: new Date(cursor).toISOString(), to: new Date(end).toISOString(), total: failed + succeeded + 1, succeeded, failed })
+    buckets.push({ from: new Date(cursor).toISOString(), to: new Date(end).toISOString(), total: failed + succeeded + 1, succeeded, failed, timedOut: 0 })
     cursor = end
   }
   const task = (id: string, type: 'OBDUMPER_EXPORT' | 'OBLOADER_NORMAL_IMPORT' | 'OBLOADER_DIRECT_LOAD', state: 'RUNNING' | 'FAILED' | 'WAITING_SCHEDULE', percent?: number) => ({

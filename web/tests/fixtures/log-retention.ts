@@ -5,7 +5,7 @@ export const retentionPolicy = (): LogRetentionPolicy => ({ retentionDays: 30, r
 export async function logRetentionFixture(page: Page, initial: RetentionMode = 'ready') {
   let mode = initial, policy = retentionPolicy()
   const writes: { body: LogRetentionWrite; headers: Record<string, string> }[] = []
-  await page.route('**/api/v1/settings/log-retention', async route => {
+  await page.route('**/api/v2/settings/log-retention', async route => {
     const request = route.request()
     const fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: 'synthetic-only', retryable: status >= 500 } })
     if (mode === 'denied') return fail(404, 'NOT_FOUND')

@@ -2,23 +2,48 @@ import { expect, test, type Page } from '@playwright/test'
 import { DATA_SOURCE_UI_FIXTURES } from '../src/workbench/sources/dataSourceUiFixture'
 import type { ExportDraftInput } from '../src/api/browser'
 
+test('导出和普通导入都可以选择已验证的 OBServer 直连源', async ({ page }) => {
+  const directSource = { ...DATA_SOURCE_UI_FIXTURES[0]!, displayName: '合成 Oracle 直连', compatibilityMode: 'ORACLE',
+    connectionKind: 'OBSERVER_DIRECT', port: 2881, clusterName: '', defaultDatabase: '',
+  }
+  await page.route('**/api/v2/**', route => {
+    const pathname = new URL(route.request().url()).pathname
+    return route.fulfill({ json: { items: pathname === '/api/v2/data-sources' ? [directSource] : [] } })
+  })
+  for (const [url, title, nextStep] of [
+    ['/exports/new', '新建导出任务', '下一步：导出内容与对象'],
+    ['/imports/normal/new', '新建普通导入任务', '下一步：导入文件与格式'],
+  ] as const) {
+    await page.goto(url)
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible({ timeout: 30000 })
+    const option = page.getByRole('radio', { name: /合成 Oracle 直连.*直连 OBServer/ })
+    await expect(option).toBeVisible()
+    await option.check()
+    await expect(option).toBeChecked()
+    if (url === '/imports/normal/new') {
+      await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveCount(0)
+    }
+    await expect(page.getByRole('button', { name: nextStep, exact: true })).toBeEnabled()
+  }
+})
+
 async function mockExport(page: Page, singleNode = false) {
   let draft: ExportDraftInput | undefined, revision = 1, nodeName = '合成执行节点'
   const requests: string[] = []
   const envelope = () => ({ item: { ...draft, id: 'synthetic-draft', revision, configFingerprint: 'a'.repeat(64), capabilityVersion: draft?.draftState === 'EDITING' ? 'export-draft-edit-v1' : 'export-odp-single-table-csv-v1', config: { draftState: draft?.draftState, config: draft?.config } } })
-  await page.route('**/api/v1/**', async route => {
+  await page.route('**/api/v2/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname
     requests.push(request.method() + ' ' + path)
-    if (path === '/api/v1/data-sources') return route.fulfill({ json: { items: DATA_SOURCE_UI_FIXTURES } })
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [{ id: 'synthetic-node', displayName: nodeName, platform: 'WINDOWS_AMD64' }, ...(singleNode ? [] : [{ id: 'synthetic-node-2', displayName: '合成备用节点', platform: 'WINDOWS_AMD64' }])] } })
-    if (path === '/api/v1/export-drafts' && request.method() === 'POST') { draft = request.postDataJSON(); return route.fulfill({ status: 201, json: { id: 'synthetic-draft' } }) }
-    if (path === '/api/v1/export-drafts/synthetic-draft') {
+    if (path === '/api/v2/data-sources') return route.fulfill({ json: { items: DATA_SOURCE_UI_FIXTURES } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [{ id: 'synthetic-node', displayName: nodeName, platform: 'WINDOWS_AMD64' }, ...(singleNode ? [] : [{ id: 'synthetic-node-2', displayName: '合成备用节点', platform: 'WINDOWS_AMD64' }])] } })
+    if (path === '/api/v2/task-drafts/export' && request.method() === 'POST') { draft = request.postDataJSON(); return route.fulfill({ status: 201, json: { id: 'synthetic-draft' } }) }
+    if (path === '/api/v2/task-drafts/export/synthetic-draft') {
       if (request.method() === 'PATCH') { draft = request.postDataJSON(); revision++ }
       return route.fulfill({ json: envelope() })
     }
-    if (path.endsWith(':preview-command')) return route.fulfill({ json: { command: 'obdumper --csv -p ******', configFingerprint: 'a'.repeat(64) } })
+    if (path.endsWith(':preview')) return route.fulfill({ json: { command: 'obdumper --csv -p ******', configFingerprint: 'a'.repeat(64) } })
     if (path.endsWith(':precheck')) return route.fulfill({ status: 202, json: { id: 'synthetic-check' } })
-    if (path === '/api/v1/prechecks/synthetic-check') return route.fulfill({ json: { item: { id: 'synthetic-check', draftId: 'synthetic-draft', draftRevision: revision, nodeId: draft?.nodeId, configFingerprint: 'a'.repeat(64), status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', results: [] } } })
+    if (path === '/api/v2/prechecks/synthetic-check') return route.fulfill({ json: { item: { id: 'synthetic-check', draftId: 'synthetic-draft', draftRevision: revision, nodeId: draft?.nodeId, configFingerprint: 'a'.repeat(64), status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', results: [] } } })
     return route.fulfill({ json: { items: [] } })
   })
   return { requests, draft: () => draft, rename: () => { nodeName = '合成节点（已更名）' } }
@@ -140,7 +165,7 @@ test('导出内容不默认选择，空选择可保存恢复，选择后的草�
   await expect(summary.getByText('文件组织与限制', { exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(summary).not.toBeVisible()
-  expect(api.requests.some(request => /:(preview-command|precheck)$/.test(request))).toBe(false)
+  expect(api.requests.some(request => /:(preview|precheck)$/.test(request))).toBe(false)
   await page.screenshot({ path: info.outputPath('export-content-unselected.png'), fullPage: false })
   await content.getByText('仅导出数据', { exact: true }).click()
   await page.getByRole('radio', { name: '整库导出', exact: true }).check()
@@ -172,7 +197,7 @@ test('未完成草稿在任意步骤保存、刷新恢复，补齐后更新同�
   await page.reload()
   await expect(page.getByRole('textbox', { name: 'Bucket', exact: true })).toHaveValue('synthetic-bucket')
   await expect(page.locator('.export-node-select')).toContainText('请选择执行节点')
-  expect(api.requests.some(request => /:(preview-command|precheck)$/.test(request))).toBe(false)
+  expect(api.requests.some(request => /:(preview|precheck)$/.test(request))).toBe(false)
   await page.getByRole('radiogroup', { name: '输出类型' }).getByText('本地路径', { exact: true }).click()
   await node(page)
   await page.getByRole('textbox', { name: '导出路径', exact: true }).fill('/E:/synthetic-output')
@@ -186,7 +211,7 @@ test('未完成草稿在任意步骤保存、刷新恢复，补齐后更新同�
   await page.getByRole('button', { name: '保存草稿', exact: true }).click()
   await expect(page.getByText('草稿已保存', { exact: true })).toBeVisible()
   expect(api.draft()?.draftState).toBe('READY')
-  expect(api.requests.filter(request => request === 'POST /api/v1/export-drafts')).toHaveLength(1)
+  expect(api.requests.filter(request => request === 'POST /api/v2/task-drafts/export')).toHaveLength(1)
   await step(page, 4)
   await page.getByRole('button', { name: '查看预检查与命令', exact: true }).click()
   await expect(page.getByRole('heading', { name: '预检查与提交确认' })).toBeVisible()

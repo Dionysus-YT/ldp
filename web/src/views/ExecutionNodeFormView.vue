@@ -19,17 +19,9 @@ const errorSummary = ref<HTMLElement>()
 const advancedPanels = ref<string[]>([])
 const confirmClose = ref(false)
 const nodeID = computed(() => typeof route.params.id === 'string' ? route.params.id : '')
-const isNew = computed(() => route.name === 'node-new')
-let navigatingCreated = false
 let resolveNavigation: ((leave: boolean) => void) | undefined
 const { session, node, loading, busy, restricted, dirty, failure, notice, formErrors, form, operatingSystem, cpuArchitecture, operatingSystemOptions, cpuArchitectureOptions, errorEntries, loadNode, save, clearError, validateField, revokeAccess } = useNodeForm(
-  nodeID, isNew,
-  async id => {
-    // 仅已创建事务的后续导航可越过保存锁；其他关闭与路由操作仍受未保存确认约束。
-    navigatingCreated = true
-    try { await router.replace({ name: 'node-detail', params: { id }, query: { registration: 'created' } }) }
-    finally { navigatingCreated = false }
-  },
+  nodeID,
   async active => {
     if (formErrors.budgetPolicy) advancedPanels.value = ['budget']
     await nextTick()
@@ -44,14 +36,13 @@ const platformHelp = computed(() => nodePlatformHelp(form.platform))
 
 watch(busy, value => emit('saving', value), { flush: 'sync' })
 watch(() => props.listRestricted, denied => { if (denied) revokeAccess() }, { immediate: true, flush: 'sync' })
-watch([nodeID, isNew], () => { advancedPanels.value = [] }, { flush: 'sync' })
+watch(nodeID, () => { advancedPanels.value = [] }, { flush: 'sync' })
 watch(node, value => {
   if (value?.budgetPolicy?.systemReservedBytes || value?.budgetPolicy?.taskOverheadBytes) advancedPanels.value = ['budget']
 })
 
 function close() { if (!busy.value) void router.replace({ name: 'nodes' }) }
 function guardNavigation() {
-  if (navigatingCreated) return true
   if (busy.value) return false
   if (!dirty.value) return true
   // 新导航替代旧意图，取消旧等待，不能让多个待决导航共享一次确认。
@@ -89,14 +80,14 @@ async function focusField(field: NodeFormField, id: string) {
 <template>
   <MessageContext />
   <ADrawer :open="true" :width="'min(' + product.source.editorWidth + 'px, 100vw)'" :closable="!busy" :keyboard="!busy" :mask-closable="false" :push="false" root-class-name="orch-inspector" class="orch-ui node-editor" @close="close" @after-open-change="afterOpenChange">
-    <template #title><h2 :id="titleID" ref="drawerHeading" class="ant-drawer-title" tabindex="-1">{{ isNew ? '注册执行节点' : '编辑执行节点' }}</h2></template>
+    <template #title><h2 :id="titleID" ref="drawerHeading" class="ant-drawer-title" tabindex="-1">编辑执行节点</h2></template>
     <ASkeleton v-if="loading" active :paragraph="{ rows: 8 }" role="status" aria-label="正在加载执行节点配置" />
     <template v-else>
       <AAlert v-if="failure" class="orch-feedback" type="error" :message="restricted ? '节点已不可访问' : '操作未完成'" :description="failure" show-icon>
-        <template #action><AButton v-if="!isNew && !node && !listRestricted" @click="loadNode">重新读取</AButton></template>
+        <template #action><AButton v-if="!node && !listRestricted" @click="loadNode">重新读取</AButton></template>
       </AAlert>
-      <AForm v-if="!restricted && (isNew || node)" id="node-configuration" :model="form" :disabled="busy" layout="vertical" aria-label="执行节点配置" novalidate @submit.prevent="saveForm">
-        <p class="node-editor-intro">{{ isNew ? '填写目标机器上的配置，保存后继续 Agent 关联。' : '修改后由 Agent 在空闲时同步配置，无需重新注册。' }}</p>
+      <AForm v-if="!restricted && node" id="node-configuration" :model="form" :disabled="busy" layout="vertical" aria-label="执行节点配置" novalidate @submit.prevent="saveForm">
+        <p class="node-editor-intro">{{ node.toolHome ? '保存后，Agent 会在空闲时同步配置。' : '已接入，节点暂未启用。请填写执行机器上的三个路径并保存，等待 Agent 在线和环境检查通过后再启用。' }}</p>
         <div v-if="errorEntries.length" ref="errorSummary" class="node-error-summary" tabindex="-1">
           <AAlert type="error" message="请检查以下字段" show-icon role="alert">
             <template #description><ul><li v-for="entry in errorEntries" :key="entry.field"><a :href="'#' + entry.id" @click.prevent="focusField(entry.field, entry.id)">{{ entry.label }}：{{ entry.message }}</a></li></ul></template>
@@ -111,15 +102,15 @@ async function focusField(field: NodeFormField, id: string) {
                 <template v-if="formErrors.displayName" #help><span id="node-name-error">{{ formErrors.displayName }}</span></template>
               </AFormItem>
               <AFormItem label="操作系统" name="platform" html-for="node-platform" required :validate-status="formErrors.platform ? 'error' : undefined">
-                <ASelect id="node-platform" v-model:value="operatingSystem" :aria-invalid="Boolean(formErrors.platform)" :aria-describedby="formErrors.platform ? 'node-platform-error' : undefined">
+                <ASelect id="node-platform" :value="operatingSystem" disabled :aria-invalid="Boolean(formErrors.platform)" :aria-describedby="formErrors.platform ? 'node-platform-error' : undefined">
                   <ASelectOption v-for="option in operatingSystemOptions" :key="option.value" :value="option.value">{{ option.label }}</ASelectOption>
                 </ASelect>
                 <template v-if="formErrors.platform" #help><span id="node-platform-error">{{ formErrors.platform }}</span></template>
               </AFormItem>
               <!-- Select 不把描述属性传给内部输入框，用字段分组关联选择控件与架构帮助。 -->
               <AFormItem label="CPU 架构" html-for="node-cpu-architecture" role="group" aria-label="CPU 架构" :aria-describedby="formErrors.platform ? 'node-platform-error node-architecture-hint' : 'node-architecture-hint'" required :validate-status="formErrors.platform ? 'error' : undefined">
-                <ASelect id="node-cpu-architecture" v-model:value="cpuArchitecture" :aria-invalid="Boolean(formErrors.platform)">
-                  <ASelectOption v-for="option in cpuArchitectureOptions" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</ASelectOption>
+                <ASelect id="node-cpu-architecture" :value="cpuArchitecture" disabled :aria-invalid="Boolean(formErrors.platform)">
+                  <ASelectOption v-for="option in cpuArchitectureOptions" :key="option.value" :value="option.value">{{ option.label }}</ASelectOption>
                 </ASelect>
                 <template #extra><span id="node-architecture-hint">{{ platformHelp.architectureHint }}</span></template>
               </AFormItem>
@@ -163,13 +154,13 @@ async function focusField(field: NodeFormField, id: string) {
             </ACollapsePanel>
           </ACollapse>
         </fieldset>
-        <p class="node-editor-boundary" role="note">{{ isNew ? '新节点保存为已禁用、待关联；完成 Agent 关联与环境检查后才能启用。' : '保存保留当前管理状态；配置变更需要 Agent 同步并复验环境。' }}</p>
+        <p class="node-editor-boundary" role="note">保存保留当前管理状态；配置变更需要 Agent 同步并复验环境。</p>
       </AForm>
     </template>
     <template #footer>
       <div class="node-editor-actions">
         <AButton :disabled="busy" @click="close">取消</AButton>
-        <AButton type="primary" html-type="submit" form="node-configuration" :loading="busy" :disabled="loading || restricted || listRestricted || (!isNew && !node)">{{ isNew ? '保存并继续 Agent 关联' : '保存修改' }}</AButton>
+        <AButton type="primary" html-type="submit" form="node-configuration" :loading="busy" :disabled="loading || restricted || listRestricted || (!node)">保存修改</AButton>
       </div>
     </template>
   </ADrawer>

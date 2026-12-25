@@ -1,4 +1,4 @@
-// Package logstream 提供 Agent 与控制面共享的日志记录、脱敏和批次纯核心。
+// Package logstream 提供 Agent 与服务端共享的日志记录、脱敏和批次纯核心。
 // 本包不自行读取工具日志、不启动进程，也不接受未完成脱敏的内容持久化。
 package logstream
 
@@ -7,12 +7,12 @@ import (
 	"errors"
 	"time"
 
-	"ob-data-orch/internal/toolprogress"
+	"ldp/internal/toolprogress"
 )
 
 const (
 	Mask = "******"
-	// MaxRecordBytes 限制单条脱敏正文，超限内容不能写入控制面。
+	// MaxRecordBytes 限制单条脱敏正文，超限内容不能写入服务端。
 	MaxRecordBytes = 256 * 1024
 	// MaxBatchRecords 与 MaxBatchBytes 同时限制单次上传，避免段读取无法受控地放大。
 	MaxBatchRecords = 500
@@ -64,7 +64,7 @@ type Record struct {
 }
 
 // GapNotice 表示无法补传的连续来源序号范围。
-// 来源、策略和解析器身份必须显式携带，控制面不得根据缺口内容猜测来源。
+// 来源、策略和解析器身份必须显式携带，服务端不得根据缺口内容猜测来源。
 type GapNotice struct {
 	StreamID      string
 	SourceKind    SourceKind
@@ -100,6 +100,12 @@ type PageCursor struct {
 	Snapshot     BatchPosition
 	Position     BatchPosition
 	RecordOffset int
+}
+
+// PositionedRecord 将已校验的日志与它自己的续读位置绑定，供单条 SSE 事件发送。
+type PositionedRecord struct {
+	Record Record
+	Cursor PageCursor
 }
 
 // IndexedBatch 是 SQLite 索引定位 JSONL 批次所需的非正文元数据。
@@ -144,9 +150,11 @@ type IndexedSegment struct {
 // AppendPlan 是文件追加前从 SQLite 取得的活动段和序号事实。
 // 先 fsync 文件再登记 Batch，调用方若登记失败必须截断到 SegmentByteLength。
 type AppendPlan struct {
-	Decision          BatchDecision
-	ExpectedSequence  int64
-	LastDigest        string
+	Decision         BatchDecision
+	ExpectedSequence int64
+	LastDigest       string
+	// TaskID 来自索引中的执行归属，只用于通知对应任务的订阅者。
+	TaskID            string
 	SegmentID         string
 	SegmentOrdinal    int64
 	SegmentByteLength int64

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { waitForDevelopmentHealth } from '../dev-readiness.mjs'
+import { waitForDevelopmentHealth } from '../dev/dev-readiness.mjs'
 
 function fixture(overrides = {}) {
   let elapsed = 0

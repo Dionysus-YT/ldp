@@ -52,7 +52,7 @@ export function useNodeListActions(list: ReturnType<typeof useNodeList>) {
       const result = await session.api.deleteExecutionNode(target.id, target.revision)
       if (!active()) return
       notice.value = result.agentAccessRevoked
-        ? `节点“${target.displayName}”已永久删除；Agent 身份和未使用注册码已撤销。`
+        ? `节点“${target.displayName}”已永久删除；Agent 身份和接入授权已撤销。`
         : `节点“${target.displayName}”已永久删除。`
     } catch (error) {
       if (active()) actionFailure.value = executionNodeErrorMessage(error, '执行节点永久删除失败。')

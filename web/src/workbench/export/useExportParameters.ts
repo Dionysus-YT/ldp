@@ -127,7 +127,7 @@ export function useExportParameters(deps: ExportForm & Pick<ExportReferences, 's
     if (dataOptionsActive.value && (scopeKind.value === 'QUERY_RESULT' || querySql.value.trim()) && (snapshot.value || flashbackScn.value.trim() || flashbackTimestamp.value.trim())) return '结果集导出不能组合快照或闪回参数。'
     if (dataOptionsActive.value && snapshot.value && (flashbackScn.value.trim() || flashbackTimestamp.value.trim())) return '一致性快照与闪回参数互斥，只能选择其一。'
     if (dataOptionsActive.value && flashbackScn.value.trim() && !/^[1-9][0-9]*$/.test(flashbackScn.value)) return '闪回 SCN 必须是正整数。'
-    if (dataOptionsActive.value && formatKind.value === 'CSV' && (Array.from(columnSeparator.value).length > 1 || Array.from(columnQuote.value).length > 1)) return 'CSV 字段分隔符和文本识别符在 OBDUMPER 4.3.5 中仅支持单字符。'
+    if (dataOptionsActive.value && formatKind.value === 'CSV' && (Array.from(columnSeparator.value).length > 1 || Array.from(columnQuote.value).length > 1)) return 'CSV 字段分隔符和文本识别符仅支持单字符。'
     if (dataOptionsActive.value && formatKind.value === 'CUT' && columnSplitter.value.length > 256) return 'CUT 字段分隔字符串不能超过 256 个字符。'
     if (dataOptionsActive.value && (formatKind.value === 'CSV' || formatKind.value === 'CUT') && !isValidEscapeCharacter(escapeCharacter.value)) return '转义字符当前仅支持单个 ASCII 字符，且不能使用换行或 NUL。'
     if (dataOptionsActive.value && lineSeparator.value.length > 256) return '换行符号不能超过 256 个字符。'

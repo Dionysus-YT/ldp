@@ -34,7 +34,7 @@ export function nodePlatformHelp(platform: ExecutionNodePlatform) {
   const { cpuArchitecture } = nodePlatformClassification(platform)
   if (platform === 'WINDOWS_AMD64') return {
     architectureHint: '使用 x86_64 架构；Agent、Java 与工具本地组件均需匹配目标机器。',
-    toolHomePlaceholder: 'E:\\tools\\ob-loader-dumper-4.3.5-RELEASE',
+    toolHomePlaceholder: 'E:\\tools\\ob-loader-dumper',
     toolHomeHint: '填写包含 bin、lib、conf 的完整安装根目录。启动文件位于 bin\\windows\\obdumper.bat 和 bin\\windows\\obloader.bat。',
     javaPathPlaceholder: 'C:\\Program Files\\Java\\jdk8\\bin\\java.exe',
     javaPathHint: '填写目标机器上 Java 8 的 bin\\java.exe 绝对路径；包含空格也直接填写，无需加引号。',
@@ -44,11 +44,11 @@ export function nodePlatformHelp(platform: ExecutionNodePlatform) {
   }
   return {
     architectureHint: '按目标机器实际架构选择；可用 lscpu 核对 x86_64 或 aarch64，Agent 与 Java 须匹配。',
-    toolHomePlaceholder: '/opt/ob-loader-dumper-4.3.5-RELEASE',
+    toolHomePlaceholder: '/opt/ob-loader-dumper',
     toolHomeHint: '填写包含 bin、lib、conf 的完整安装根目录。启动文件位于 bin/obdumper 和 bin/obloader，须有执行权限。',
     javaPathPlaceholder: '/usr/lib/jvm/java-8/bin/java',
     javaPathHint: `选择与 ${cpuArchitecture} 架构一致的 Java 8，填写以 / 开头的 bin/java 完整路径；Agent 运行账号须有执行权限。`,
-    rootPlaceholder: '/var/lib/ob-data-orch/exports',
+    rootPlaceholder: '/var/lib/ldp/exports',
     rootHint: '每行一个以 / 开头的绝对目录，路径区分大小写；导出输出与普通导入输入均须位于允许目录内；Agent 账户须分别具备所需的写入或读取权限。',
     agentInstallHint: `解压与 ${cpuArchitecture} 架构匹配的 Agent 包，在解压目录用 root 或 sudo 权限运行 start.sh，菜单选择「1 启动」。`,
   }
@@ -65,13 +65,5 @@ export function nodeAgentPlatformLabel(operatingSystem: string, architecture: st
 // nodeAgentPackageURL 与注册分类共用映射，下载名称不暴露 Go 的构建架构别名。
 export function nodeAgentPackageURL(platform: ExecutionNodePlatform): string {
   const classification = nodePlatformClassification(platform)
-  return `/ob-data-orch-agent-${classification.operatingSystem.toLowerCase()}-${classification.cpuArchitecture}.zip`
-}
-
-// nodePlatformFromSelection 仅接受原有三个组合；未支持的组合不能生成注册目标。
-export function nodePlatformFromSelection(operatingSystem: NodeOperatingSystem, cpuArchitecture: NodeCPUArchitecture): ExecutionNodePlatform | undefined {
-  return (Object.keys(platforms) as ExecutionNodePlatform[]).find(platform => {
-    const classification = platforms[platform]
-    return classification.operatingSystem === operatingSystem && classification.cpuArchitecture === cpuArchitecture
-  })
+  return `/ldp_agent-${classification.operatingSystem.toLowerCase()}-${classification.cpuArchitecture}.zip`
 }

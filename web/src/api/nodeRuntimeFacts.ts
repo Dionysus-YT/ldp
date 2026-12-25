@@ -116,7 +116,7 @@ export function parseNodeRuntimeInspection(value: unknown): NodeRuntimeInspectio
       if (version && (!versionProbeAllowed || !['JAVA_RUNTIME', 'OBDUMPER_RUNTIME', 'OBLOADER_RUNTIME'].includes(kind) || !/^[0-9][0-9A-Za-z._+-]{0,63}$/.test(version))) invalid('版本信息与查询许可或检查项不一致，或版本格式不正确。')
       const facts = { exists: item.exists === undefined ? undefined : bool(item, 'exists'), readable: item.readable === undefined ? undefined : bool(item, 'readable'), writable: item.writable === undefined ? undefined : bool(item, 'writable'), executable: item.executable === undefined ? undefined : bool(item, 'executable') }
       if (status === 'PASSED' && (code !== 'READY' || Object.values(facts).includes(false) || (['JAVA_RUNTIME', 'OBDUMPER_RUNTIME', 'OBLOADER_RUNTIME'].includes(kind) && !version))) invalid('检查标记为通过，但结果码、访问事实或版本信息不能支持该结论。')
-      if (status === 'PASSED' && version && (kind === 'JAVA_RUNTIME' ? !/^1\.8\.0_[0-9]+(?:[-+][0-9A-Za-z._+-]+)?$/.test(version) : !['4.3.5', '4.3.5-RELEASE'].includes(version))) invalid('检查标记为通过，但上报版本不符合 Java 8 或工具 4.3.5 基线。')
+      if (status === 'PASSED' && version && (kind === 'JAVA_RUNTIME' ? !/^1\.8\.0_[0-9]+(?:[-+][0-9A-Za-z._+-]+)?$/.test(version) : !['4.3.5', '4.3.5-RELEASE'].includes(version))) invalid('检查标记为通过，但上报的 Java 或工具版本不符合环境要求。')
       return { kind, status, code, required, path, version, ...facts }
     })
     if (seen.size !== nodeInspectionKinds.length) invalid('十项固定检查未全部返回，不能确认完整检查结果。')

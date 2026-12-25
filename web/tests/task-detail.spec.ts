@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test'
 import { mockFacts } from './fixtures/facts'
 import { monitorNativeWindowErrors } from './fixtures/native-window-errors'
@@ -25,7 +26,7 @@ const log = (message: string) => ({ sourceSeq: 1, receivedAt: time, kind: 'STDOU
 
 async function mockTask(page: Page, getState: (id: string) => string = () => 'RUNNING') {
   await mockFacts(page)
-  await page.route('**/api/v1/tasks/**', async route => {
+  await page.route('**/api/v2/tasks/**', async route => {
     const path = new URL(route.request().url()).pathname
     const id = path.split('/')[4]!
     let json: object = { item: overview(id, getState(id)) }
@@ -70,11 +71,51 @@ async function navigateTask(page: Page, id: string) {
   await expect(page).toHaveURL(`/tasks/${id}`)
 }
 
+test('日志流连通后状态仍定期刷新，日志在断开时恢复补读', async ({ page }, info) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await fakeStreams(page)
+  await mockTask(page)
+  let executionReads = 0
+  const logAfter: Array<string | null> = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v2/tasks/A/execution') executionReads++
+    if (url.pathname === '/api/v2/tasks/A/logs') logAfter.push(url.searchParams.get('after'))
+  })
+  await page.goto('/tasks/A?tab=logs')
+  await expect(page).toHaveURL('/tasks/A?tab=logs')
+  await expect(page).toHaveTitle(/LDP/)
+  const logs = page.locator('.task-log-list')
+  await expect(logs).toContainText('persisted-A')
+  await expect.poll(() => streamFacts(page)).toHaveLength(1)
+  await page.evaluate(() => {
+    const { taskStreams } = window as unknown as { taskStreams: EventTarget[] }
+    taskStreams[0]!.dispatchEvent(new Event('open'))
+  })
+  const initialExecutionReads = executionReads
+  const initialLogReads = logAfter.length
+  await expect.poll(() => executionReads, { timeout: 10_000 }).toBeGreaterThanOrEqual(initialExecutionReads + 2)
+  expect(logAfter).toHaveLength(initialLogReads)
+
+  await emit(page, 0, 'live-before-disconnect')
+  await expect(logs).toContainText('live-before-disconnect')
+  await page.evaluate(() => {
+    const { taskStreams } = window as unknown as { taskStreams: Array<{ onerror: () => void }> }
+    taskStreams[0]!.onerror()
+  })
+  await expect.poll(() => logAfter.at(-1)).toBe('cursor-live-before-disconnect')
+  await expect.poll(() => streamFacts(page)).toHaveLength(2)
+  await expect(page.locator('vite-error-overlay')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await captureTaskPage(page, info, 'task-log-stream-recovery.png')
+})
+
 test('远端结果的 null 文件事实保持未知，本地 null 结果失败关闭', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await mockTask(page, () => 'SUCCEEDED')
-  await page.route('**/api/v1/tasks/*/execution', route => {
+  await page.route('**/api/v2/tasks/*/execution', route => {
     const remote = new URL(route.request().url()).pathname.includes('/A/')
     return route.fulfill({ json: { item: { ...execution('SUCCEEDED'), outputLocation: { kind: remote ? 'S3' : 'LOCAL', redaction: 'KIND_ONLY' }, resultSummary: { result: 'VERIFIED', fileCount: null, totalBytes: null, files: null, checkpointPresent: false, observedAt: time } } } })
   })
@@ -91,12 +132,12 @@ test('远端结果的 null 文件事实保持未知，本地 null 结果失败�
 
 test('两类导入无输出位置仍保留完成结论且不显示导出文件证据', async ({ page }) => {
   await mockTask(page, () => 'SUCCEEDED')
-  await page.route('**/api/v1/tasks/*', route => {
+  await page.route('**/api/v2/tasks/*', route => {
     const id = new URL(route.request().url()).pathname.split('/')[4]!, type = id === 'A' ? 'OBLOADER_NORMAL_IMPORT' : 'OBLOADER_DIRECT_LOAD'
     const task = overview(id, 'SUCCEEDED')
     return route.fulfill({ json: { item: { ...task, type, presentation: { ...task.presentation, type } } } })
   })
-  await page.route('**/api/v1/tasks/*/execution', route => route.fulfill({ json: { item: { ...execution('SUCCEEDED'), outputLocation: undefined, resultSummary: { result: 'VERIFIED', fileCount: 0, totalBytes: 0, files: [], checkpointPresent: false, observedAt: time } } } }))
+  await page.route('**/api/v2/tasks/*/execution', route => route.fulfill({ json: { item: { ...execution('SUCCEEDED'), outputLocation: undefined, resultSummary: { result: 'VERIFIED', fileCount: 0, totalBytes: 0, files: [], checkpointPresent: false, observedAt: time } } } }))
   for (const id of ['A', 'B']) {
     await page.goto(`/tasks/${id}`)
     await expect(page.getByText('导入完成证据已核验', { exact: true })).toBeVisible()
@@ -124,7 +165,7 @@ test('任务详情同实例切换隔离迟到读取和日志，刷新不叠加�
   async function release() {
     await Promise.all(held.map(route => route.fulfill({ json: { item: execution('FAILED') } }).catch(() => {})))
   }
-  await page.route('**/api/v1/tasks/*/execution', async route => {
+  await page.route('**/api/v2/tasks/*/execution', async route => {
     const id = new URL(route.request().url()).pathname.split('/')[4] as 'A' | 'B'
     counts[id]++
     if (id === 'A' && delayA) {
@@ -152,31 +193,34 @@ test('任务详情同实例切换隔离迟到读取和日志，刷新不叠加�
   await expect(page.locator('.task-log-list')).not.toContainText('persisted-A')
   await expect(page.locator('.task-log-list')).not.toContainText('late-A')
   await page.getByRole('tab', { name: '命令', exact: true }).click()
+  expect((await streamFacts(page))[1]!.closed).toBe(true)
   await expect(page.getByText('synthetic-command-B', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: '运行概览' }).click()
   await expect(page.getByText('synthetic.B', { exact: true })).toBeVisible()
   await expect(page.getByText('运行中', { exact: true }).first()).toBeVisible()
   await page.getByRole('tab', { name: '执行日志' }).click()
+  await expect.poll(async () => (await streamFacts(page)).length).toBe(3)
+  expect((await streamFacts(page))[2]!.url).toBe('/api/v2/tasks/B/logs/stream?after=cursor-B')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   // 先等手动读取结束，再注入断线；在途读取的正常重连不能与断线断言争用。
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeEnabled()
-  expect((await streamFacts(page)).length).toBe(2)
+  expect((await streamFacts(page)).length).toBe(3)
   await page.evaluate(() => {
     const streams = (window as unknown as { taskStreams: Array<{ onerror?: () => void }> }).taskStreams
-    streams[1]!.onerror?.()
+    streams[2]!.onerror?.()
   })
   await expect(page.getByText(/实时连接中断/)).toBeVisible()
   await page.getByRole('button', { name: '刷新', exact: true }).click()
-  await expect.poll(async () => (await streamFacts(page)).length).toBe(3)
-  await emit(page, 1, 'late-disconnected-B')
-  await emit(page, 2, 'live-B')
+  await expect.poll(async () => (await streamFacts(page)).length).toBe(4)
+  await emit(page, 2, 'late-disconnected-B')
+  await emit(page, 3, 'live-B')
   await expect(page.locator('.task-log-list')).toContainText('live-B')
   await expect(page.locator('.task-log-list')).not.toContainText('late-disconnected-B')
   state = 'SUCCEEDED'
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(page.getByRole('button', { name: '保存为模板', exact: true })).toBeVisible()
-  expect((await streamFacts(page))[2]!.closed).toBe(true)
+  expect((await streamFacts(page))[3]!.closed).toBe(true)
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: info.outputPath('task-B-desktop.png'), fullPage: false })
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -214,7 +258,7 @@ test('A 初始概览迟到和卸载中的读取不覆盖 B 或重新建立后台
     await Promise.all(held.map(route => route.fulfill({ json: { item: overview('A') } }).catch(() => {})))
   }
   let requested = false
-  await page.route('**/api/v1/tasks/A', async route => {
+  await page.route('**/api/v2/tasks/A', async route => {
     requested = true
     held.push(route)
   })
@@ -224,9 +268,13 @@ test('A 初始概览迟到和卸载中的读取不覆盖 B 或重新建立后台
   await expect(page.getByRole('heading', { name: 'B', exact: true })).toBeVisible()
   await release()
   await expect(page.getByRole('heading', { name: 'A', exact: true })).toHaveCount(0)
-  expect((await streamFacts(page)).map(s => s.url)).toEqual(['/api/v1/tasks/B/logs/stream?after=cursor-B'])
+  expect(await streamFacts(page)).toEqual([])
+  await page.getByRole('tab', { name: '执行日志' }).click()
+  await expect.poll(async () => (await streamFacts(page)).length).toBe(1)
+  expect((await streamFacts(page)).map(s => s.url)).toEqual(['/api/v2/tasks/B/logs/stream?after=cursor-B'])
   await page.getByRole('link', { name: '返回任务中心' }).click()
-  expect((await streamFacts(page))[0]!.closed).toBe(true)
+  await expect(page).toHaveURL(/\/tasks$/)
+  await expect.poll(async () => (await streamFacts(page))[0]?.closed).toBe(true)
 })
 
 for (const [label, suffix, step] of [
@@ -237,9 +285,9 @@ for (const [label, suffix, step] of [
   test(`任务派生 ${label} 保留来源、CSRF、幂等与原导航`, async ({ page }) => {
     await mockTask(page, () => 'FAILED')
     let writes = 0
-    await page.route(`**/api/v1/tasks/A:${suffix}`, async route => {
+    await page.route(`**/api/v2/tasks/A:${suffix}`, async route => {
       writes++
-      expect(route.request().headers()['x-csrf-token']).toBe('local-mvp-csrf-v1')
+      expect(route.request().headers()['x-csrf-token']).toBe('ldp-csrf-v1')
       expect(route.request().headers()['idempotency-key']).toBeTruthy()
       const json = suffix === 'rebuild-draft'
         ? { draftId: 'synthetic-derived', sourceTaskId: 'A', derivation: step === '1' ? 'REBUILD_FROM_CONFIG' : 'RERUN_FROM_SCRATCH' }
@@ -260,7 +308,7 @@ for (const [label, suffix, step] of [
 test('成功任务保存模板，切换任务后旧派生写响应不得强制导航', async ({ page }, info) => {
   await mockTask(page, () => 'SUCCEEDED')
   let writes = 0
-  await page.route('**/api/v1/tasks/A:save-template', async route => {
+  await page.route('**/api/v2/tasks/A:save-template', async route => {
     writes++
     expect(route.request().postDataJSON()).toEqual({ displayName: '合成模板' })
     await route.fulfill({ json: { id: 'synthetic-template', sourceTaskId: 'A' } })
@@ -283,7 +331,7 @@ test('成功任务保存模板，切换任务后旧派生写响应不得强制�
     await Promise.all(held.map(route => route.fulfill({ json: { draftId: 'late-derived', sourceTaskId: 'B', derivation: 'REBUILD_FROM_CONFIG' } }).catch(() => {})))
   }
   let requested = false
-  await page.route('**/api/v1/tasks/B:rebuild-draft', async route => {
+  await page.route('**/api/v2/tasks/B:rebuild-draft', async route => {
     requested = true
     held.push(route)
   })
@@ -299,13 +347,81 @@ test('成功任务保存模板，切换任务后旧派生写响应不得强制�
   await expect(page.getByRole('alert').filter({ hasText: /发起失败/ })).toHaveCount(0)
 })
 
+for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 1024 }, { width: 1280, height: 720 }]) {
+  test(`大日志首批可见并按页渲染 ${viewport.width}×${viewport.height}`, async ({ page }, info) => {
+    await page.setViewportSize(viewport)
+    await mockTask(page, () => 'FAILED')
+    const count = viewport.width === 1440 ? 10_000 : 600
+    const longMessage = '合成日志 7 · 第一行\n合成第二行 ' + 'synthetic-id-'.repeat(50)
+    const requests: number[] = []
+    let releaseSecondPage: (() => Promise<void>) | undefined
+    await page.route('**/api/v2/tasks/A/logs*', async route => {
+      const offset = Number(new URL(route.request().url()).searchParams.get('cursor') || 0)
+      const end = Math.min(offset + 200, count)
+      requests.push(offset)
+      const items = Array.from({ length: end - offset }, (_, index) => {
+        const sourceSeq = offset + index + 1
+        const message = sourceSeq === 350 ? '[ERROR] 合成后页错误' : sourceSeq === 7 ? longMessage : `合成日志 ${sourceSeq} · 阶段记录`
+        return { ...log(message), sourceSeq, kind: sourceSeq === 350 ? 'STDERR' : 'STDOUT' }
+      })
+      const respond = () => route.fulfill({ json: { items, nextCursor: end < count ? String(end) : undefined, lastReliableCursor: `after-${end}`, integrity: 'COMPLETE' } })
+      if (offset === 200 && !releaseSecondPage) releaseSecondPage = respond
+      else await respond()
+    })
+
+    await page.goto('/tasks/A')
+    await expect(page.getByRole('tab', { name: '运行概览', exact: true })).toBeVisible()
+    expect(requests).toEqual([])
+    await page.getByRole('button', { name: '查看错误日志' }).click()
+    const surface = page.locator('.task-log-list')
+    const rows = surface.locator('.task-log-record')
+    await expect(surface).toBeFocused()
+    await expect(rows).toHaveCount(100)
+    await expect(rows.first()).toContainText('合成日志 1 ·')
+    await expect(page.getByText('已加载 200 条 · 正在补读…', { exact: true })).toBeVisible()
+    await expect.poll(() => requests).toEqual([0, 200])
+    await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeEnabled()
+
+    await releaseSecondPage!()
+    const error = rows.filter({ hasText: '[ERROR] 合成后页错误' })
+    await expect(error).toBeFocused()
+    const firstWindow = Math.min(count, 1_000)
+    const windowLabel = page.getByText(count > firstWindow ? '已加载 1000 条 · 还有未读取的日志' : `已加载 ${count} 条`, { exact: true })
+    await expect(windowLabel).toBeVisible({ timeout: 30000 })
+    await expect(rows).toHaveCount(100)
+    await page.getByRole('button', { name: '跳到最新' }).click()
+    await expect(rows.last()).toContainText(`合成日志 ${firstWindow} ·`)
+    await expect(page.getByRole('button', { name: '恢复自动滚动' })).toHaveAttribute('aria-pressed', 'true')
+    await captureTaskPage(page, info, `task-log-large-${viewport.width}.png`)
+
+    const pagination = page.getByRole('navigation', { name: '执行日志分页' })
+    await pagination.locator('.ant-pagination-prev button').focus()
+    await page.keyboard.press('Enter')
+    await expect(rows.last()).toContainText(`合成日志 ${firstWindow - 100} ·`)
+    await page.getByRole('textbox', { name: '日志关键字' }).fill('合成日志 7 ·')
+    await expect(rows).toHaveCount(1)
+    expect(await rows.first().locator('code').textContent()).toBe(longMessage)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(requests).toHaveLength(firstWindow / 200)
+    if (count > firstWindow) {
+      await page.getByRole('button', { name: '继续读取日志' }).click()
+      await expect(page.getByText(/较早记录可从头读取/)).toBeVisible()
+      await expect(rows).toHaveCount(0)
+      await expect.poll(() => [...requests]).toEqual([0, 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800])
+      await page.getByRole('button', { name: '从头读取日志' }).click()
+      await expect(windowLabel).toBeVisible()
+    }
+    await expect(page.locator('vite-error-overlay')).toHaveCount(0)
+  })
+}
+
 test('五个 Tab 使用同一事实，日志过滤错误定位、过期、操作记录分页与远端结果不冒充文件核验', async ({ page }, info) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   await mockTask(page, () => 'SUCCEEDED')
   let logReads = 0, operationReads = 0
-  await page.route('**/api/v1/tasks/A/execution', route => route.fulfill({ json: { item: { ...execution('SUCCEEDED'), plannedActualMatch: 'MATCHED', outputLocation: { kind: 'S3', redaction: 'KIND_ONLY' }, resultSummary: { ...execution('SUCCEEDED').resultSummary, fileCount: null, totalBytes: null, files: null } } } }))
-  await page.route('**/api/v1/tasks/A/logs*', route => { logReads++; return route.fulfill({ json: logReads > 1 ? { items: [], integrity: 'EXPIRED' } : { items: [log('normal'), { ...log('[ERROR] synthetic error'), sourceSeq: 2, kind: 'STDERR' }], integrity: 'COMPLETE' } }) })
-  await page.route('**/api/v1/tasks/A/operations*', route => { operationReads++; const cursor = new URL(route.request().url()).searchParams.get('cursor'); return route.fulfill({ json: { items: [{ id: cursor ? 'operation-2' : 'operation-1', actorType: 'SUBJECT', actorName: '合成用户', action: cursor ? 'TASK_TEMPLATE_SAVED' : 'TASK_SUBMITTED', result: 'SUCCEEDED', occurredAt: time }], nextCursor: cursor ? null : 'operation-cursor' } }) })
+  await page.route('**/api/v2/tasks/A/execution', route => route.fulfill({ json: { item: { ...execution('SUCCEEDED'), plannedActualMatch: 'MATCHED', outputLocation: { kind: 'S3', redaction: 'KIND_ONLY' }, resultSummary: { ...execution('SUCCEEDED').resultSummary, fileCount: null, totalBytes: null, files: null } } } }))
+  await page.route('**/api/v2/tasks/A/logs*', route => { logReads++; return route.fulfill({ json: logReads > 1 ? { items: [], integrity: 'EXPIRED' } : { items: [log('normal'), { ...log('[ERROR] synthetic error'), sourceSeq: 2, kind: 'STDERR' }], integrity: 'COMPLETE' } }) })
+  await page.route('**/api/v2/tasks/A/operations*', route => { operationReads++; const cursor = new URL(route.request().url()).searchParams.get('cursor'); return route.fulfill({ json: { items: [{ id: cursor ? 'operation-2' : 'operation-1', actorType: 'SUBJECT', actorName: '合成用户', action: cursor ? 'TASK_TEMPLATE_SAVED' : 'TASK_SUBMITTED', result: 'SUCCEEDED', occurredAt: time }], nextCursor: cursor ? null : 'operation-cursor' } }) })
   await page.goto('/tasks/A')
   await expect(page.getByRole('tab')).toHaveCount(5)
   await expect(page.getByText('远端对象未逐项核验', { exact: true })).toBeVisible()
@@ -317,10 +433,11 @@ test('五个 Tab 使用同一事实，日志过滤错误定位、过期、操作
   await page.getByRole('tab', { name: '命令', exact: true }).click(); await expect(page.getByText('完整实际启动命令与启动目录未保存', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: '执行日志' }).click()
   await page.getByRole('textbox', { name: '日志关键字' }).fill('error'); await expect(page.locator('.task-log-record')).toHaveCount(1)
-	const centerLink = new URL((await page.getByRole('link', { name: '在日志中心查询与下载', exact: true }).getAttribute('href'))!, 'http://127.0.0.1:15174')
+	const centerLink = new URL((await page.getByRole('link', { name: '在日志中心查询与下载', exact: true }).getAttribute('href'))!, platformTestOrigin())
 	expect(centerLink.pathname).toBe('/logs'); expect(centerLink.searchParams.get('taskId')).toBe('A'); expect(centerLink.searchParams.get('from')).toBe('2025-12-31T23:59:00.000Z')
   await page.getByRole('button', { name: '跳转首条错误' }).click(); await expect(page.locator('[data-log-error="true"]')).toBeFocused()
-  await page.getByRole('button', { name: '暂停自动滚动' }).click(); await expect(page.getByRole('button', { name: '恢复自动滚动' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '恢复自动滚动' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '恢复自动滚动' }).click(); await expect(page.getByRole('button', { name: '暂停自动滚动' })).toHaveAttribute('aria-pressed', 'false')
   await page.getByRole('button', { name: '刷新日志' }).click(); await expect(page.getByText('日志已过保留期', { exact: true })).toBeVisible(); await expect(page.locator('.task-log-record')).toHaveCount(0)
   await page.getByRole('tab', { name: '操作记录' }).click(); await expect(page.getByText('提交任务', { exact: true })).toBeVisible(); await page.getByRole('button', { name: '加载更多' }).click(); await expect(page.getByText('保存模板', { exact: true })).toBeVisible(); expect(operationReads).toBe(2)
   await page.getByRole('tab', { name: '运行概览' }).click(); await expect(page.getByText('远端对象未逐项核验', { exact: true })).toBeVisible()
@@ -339,14 +456,14 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
     const exported = { ...overview('A', 'SUCCEEDED').presentation, displayName: '合成导出任务' }
     const imported = { ...overview('B', 'SUCCEEDED').presentation, displayName: '合成普通导入任务', type: 'OBLOADER_NORMAL_IMPORT' }
     const items = [exported, imported]
-    await page.route('**/api/v1/tasks/*', route => {
+    await page.route('**/api/v2/tasks/*', route => {
       const id = new URL(route.request().url()).pathname.split('/')[4]!
       const presentation = items.find(item => item.id === id)!
       return route.fulfill({ json: { item: { id, type: presentation.type, dataSourceId: presentation.dataSourceId, nodeId: presentation.nodeId, precheckId: 'synthetic-precheck', submittedAt: time, presentation } } })
     })
-    await page.route('**/api/v1/tasks/filter-options', route => route.fulfill({ json: { dataSources: [], nodes: [], creators: [], environments: [], creatorFilterAvailable: false } }))
-    await page.route('**/api/v1/tasks?*', route => route.fulfill({ json: { items, totalPages: 1 } }))
-    await page.route('**/api/v1/tasks/B/snapshot', route => route.fulfill({ json: { item: {
+    await page.route('**/api/v2/tasks/filter-options', route => route.fulfill({ json: { dataSources: [], nodes: [], creators: [], environments: [], creatorFilterAvailable: false } }))
+    await page.route('**/api/v2/tasks?*', route => route.fulfill({ json: { items, totalPages: 1 } }))
+    await page.route('**/api/v2/tasks/B/snapshot', route => route.fulfill({ json: { item: {
       type: 'OBLOADER_NORMAL_IMPORT', snapshotVersion: 'normal-import-v1', dataSourceId: imported.dataSourceId, nodeId: imported.nodeId,
       precheckId: 'synthetic-precheck', objectSummary: 'synthetic.orders', format: 'CSV', configFingerprint: 'synthetic-import', toolVersion: '4.3.5', metadataVersion: 'synthetic', capabilityVersion: 'synthetic',
       groups: [
@@ -399,6 +516,8 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
       await captureTaskPage(page, info, `task-detail-${item.type}-${viewport.width}.png`)
       await page.getByRole('tab', { name: '配置快照', exact: true }).click()
       await expect(surface.getByText(item.type === 'OBLOADER_NORMAL_IMPORT' ? '2 · 导入文件与格式' : '2 · 导出对象与内容', { exact: true })).toBeVisible()
+      await expect(surface.getByText('冻结证据', { exact: true })).toBeVisible()
+      await expect(surface).not.toContainText(/工具版本|4\.3\.5/)
       await captureTaskPage(page, info, `task-snapshot-${item.type}-${viewport.width}.png`)
       await page.getByRole('tab', { name: '执行日志', exact: true }).click()
       await page.getByRole('textbox', { name: '日志关键字' }).fill('persisted')

@@ -60,14 +60,8 @@ export function useExportRecovery(deps: Pick<ExportForm, 'selectedDataSourceID' 
 
   // 只保存会话指纹，不把 CSRF 原值写入浏览器历史；换登录会话后拒绝回填旧选择。
   async function currentSessionFingerprint(): Promise<string> {
-    const token = document.querySelector('meta[name="ob-data-orch-csrf-token"]')?.getAttribute('content')?.trim()
-    if (!token || !globalThis.crypto?.subtle) return ''
-    try {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-      return [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, '0')).join('')
-    } catch {
-      return ''
-    }
+    const fingerprint = document.querySelector('meta[name="ldp-session-fingerprint"]')?.getAttribute('content') ?? ''
+    return /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : ''
   }
 
   function recoveryHistoryState(): Record<string, unknown> {
@@ -148,5 +142,3 @@ export function useExportRecovery(deps: Pick<ExportForm, 'selectedDataSourceID' 
 
   return { restoreAfterReferences, currentSessionFingerprint, persistStep2Recovery }
 }
-
-export type ExportRecovery = ReturnType<typeof useExportRecovery>

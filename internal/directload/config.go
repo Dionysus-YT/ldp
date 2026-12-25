@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ob-data-orch/internal/inputpath"
+	"ldp/internal/inputpath"
 )
 
 const (
@@ -162,6 +162,7 @@ func Normalize(input Config, mode, platform string, complete bool) (Config, []Is
 			add(f.name, "SINGLE_IDENTIFIER_REQUIRED")
 		}
 	}
+	c.FilePath = inputpath.LoaderPath(platform, c.FilePath)
 	if c.FilePath != "" && (platform != "" || complete) && !inputpath.Valid(platform, c.FilePath) {
 		add("filePath", "ABSOLUTE_PATH_REQUIRED")
 	}

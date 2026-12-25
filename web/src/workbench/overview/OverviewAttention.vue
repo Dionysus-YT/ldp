@@ -25,16 +25,16 @@ function nodeReason(item: OverviewAttentionItem): string {
       <template v-if="section.status === 'READY'">
         <ul v-if="section.data.items.length" class="overview-attention-list">
           <li v-for="item in section.data.items" :key="`${item.kind}:${item.objectId}`">
-            <span class="overview-attention-kind"><ABadge :status="item.kind === 'TASK_FAILED' ? 'error' : 'warning'" :text="item.kind === 'TASK_FAILED' ? '任务失败' : '节点不可接收任务'" /></span>
+            <span class="overview-attention-kind"><ABadge :status="item.kind === 'TASK_FAILED' ? 'error' : 'warning'" :text="item.kind === 'TASK_FAILED' ? '任务失败' : item.kind === 'TASK_TIMED_OUT' ? '任务已超时' : '节点不可接收任务'" /></span>
             <div class="overview-attention-object">
               <AButton type="link" class="overview-object-link" :title="item.displayName" @click="router.push(overviewAttentionLink(item))">{{ item.displayName }}</AButton><ATag v-if="item.reconciliationRequired" color="warning">需要核对</ATag>
               <p v-if="nodeReason(item)" class="overview-meta">{{ nodeReason(item) }}</p>
             </div>
-            <span class="overview-meta overview-attention-time">{{ item.kind === 'TASK_FAILED' ? '终态时间' : '本次核对时间' }} {{ overviewTime(item.occurredAt) }} UTC</span>
+            <span class="overview-meta overview-attention-time">{{ item.kind !== 'NODE_UNAVAILABLE' ? '终态时间' : '本次核对时间' }} {{ overviewTime(item.occurredAt) }} UTC</span>
           </li>
         </ul>
-        <div v-else class="overview-empty"><AEmpty :image="AEmpty.PRESENTED_IMAGE_SIMPLE" description="当前可见事实中未发现最近任务失败或节点接收异常" /></div>
-        <p class="overview-meta overview-coverage">最近 24 小时任务失败 · 节点当前接收状态<template v-if="section.data.coverage === 'TASK_FACTS_ONLY'">（节点不在当前可见范围）</template></p>
+        <div v-else class="overview-empty"><AEmpty :image="AEmpty.PRESENTED_IMAGE_SIMPLE" description="当前可见事实中未发现最近任务失败、超时或节点接收异常" /></div>
+        <p class="overview-meta overview-coverage">最近 24 小时失败和超时任务 · 节点当前接收状态<template v-if="section.data.coverage === 'TASK_FACTS_ONLY'">（节点不在当前可见范围）</template></p>
       </template>
       <div v-else-if="section.status === 'RESTRICTED'" class="overview-empty"><AEmpty :image="AEmpty.PRESENTED_IMAGE_SIMPLE" description="当前没有可查看的异常事实，请核对任务授权范围。" /></div>
       <AAlert v-else type="warning" show-icon message="最近异常事实暂不可用，不能据此认定没有异常。"><template #action><AButton :disabled="busy" @click="emit('retry')">重试异常事实</AButton></template></AAlert>

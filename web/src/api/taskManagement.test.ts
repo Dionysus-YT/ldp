@@ -13,7 +13,7 @@ describe('任务管理响应与写请求边界', () => {
     const api = createBrowserApi({ csrfToken: () => 'synthetic-csrf', idempotencyKey: () => 'synthetic-idempotency', fetcher: async (path, init) => { calls.push({ path: String(path), init }); return Response.json(init?.method === 'DELETE' ? { deleted: true } : { items: [draft], totalPages: 1 }) } })
     const page = await api.listExportDrafts(10, 'orders', 'synthetic-cursor'); expect(page.items[0]).not.toHaveProperty('config'); expect(page.items[0]).not.toHaveProperty('path')
     await api.deleteExportDraft(draft.id, draft.revision)
-    expect(calls[0]?.path).toBe('/api/v1/export-drafts?limit=10&keyword=orders&cursor=synthetic-cursor')
+    expect(calls[0]?.path).toBe('/api/v2/task-drafts/export?limit=10&keyword=orders&cursor=synthetic-cursor')
     expect(calls[1]?.init?.headers).toMatchObject({ 'X-CSRF-Token': 'synthetic-csrf', 'If-Match': '"rev-2"', 'Idempotency-Key': 'synthetic-idempotency' })
   })
 })

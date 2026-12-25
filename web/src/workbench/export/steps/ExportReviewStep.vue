@@ -2,12 +2,13 @@
 import { computed, toRefs } from 'vue'
 import type { ExportReviewStepModel } from '../exportStepModels'
 import { Alert as AAlert, Spin as ASpin, Button as AButton, Table as ATable, Badge as ABadge, type TableColumnsType } from 'ant-design-vue'
-import { precheckCheckLabel, precheckFixAction, precheckResultDetail, precheckResultLabel, precheckResultBlocksSubmission, precheckResultBlocked, type PrecheckRow } from '../exportPrecheckPresentation'
+import { connectionOnlyExport, hasParameterChecks, precheckCheckLabel, precheckFixAction, precheckResultDetail, precheckResultLabel, precheckResultBlocksSubmission, precheckResultBlocked, type PrecheckRow } from '../exportPrecheckPresentation'
 
 const props = defineProps<{ model: ExportReviewStepModel }>()
 const { fieldPrefix, activePrecheck, draftDirty, draftLoadFailure, loadCreatedDraft, currentDraft, displayedDraftConfig, storageOutput, precheckWaitingForResults, precheckGroups, precheckOverview, precheckExpired, commandPreview, copyCommand, previewingCommand, commandPreviewFailure, loadCommandPreview, copyFailure, submissionFailure, moveToStep } = toRefs(props.model)
 type PrecheckTableRow = PrecheckRow & { groupTitle: string; label: string; fixAction: ReturnType<typeof precheckFixAction> }
-const parameterChecks = computed(() => Boolean(displayedDraftConfig.value?.filterConfig?.weakRead || displayedDraftConfig.value?.filterConfig?.enableHiddenPk || displayedDraftConfig.value?.ddlBehavior?.addExtraMessage))
+const parameterChecks = computed(() => hasParameterChecks(displayedDraftConfig.value))
+const connectionOnly = computed(() => connectionOnlyExport(displayedDraftConfig.value))
 // 表格只展开现有展示分组，不复制报告状态或推断检查依赖。
 const tableRows = computed<PrecheckTableRow[]>(() => precheckGroups.value.flatMap(group => group.rows.map(row => ({ ...row, groupTitle: group.title, label: precheckCheckLabel(row.check, storageOutput.value, displayedDraftConfig.value?.objectScope.scopeKind, parameterChecks.value), fixAction: precheckFixAction(row) }))))
 const hasTemporalFormats = computed(() => Object.values(displayedDraftConfig.value?.dataFormat?.timestampFormats ?? {}).some(value => typeof value === 'string' && value.length > 0))
@@ -39,6 +40,7 @@ const columns: TableColumnsType<PrecheckTableRow> = [
             <strong>{{ row.label }}</strong>
             <small class="wizard-precheck-category">{{ row.groupTitle }}</small>
           </div>
+          <ABadge v-else-if="column.key === 'status' && connectionOnly && row.check === 'OBJECT_ACCESS' && row.result?.status === 'PASSED' && !resultsStale && !precheckWaitingForResults" status="warning" text="仅验证连接" />
           <ABadge v-else-if="column.key === 'status'" :status="resultsStale ? 'warning' : precheckWaitingForResults ? 'processing' : !row.result ? 'default' : row.result.status === 'PASSED' ? 'success' : row.result.status === 'FAILED' ? 'error' : 'warning'" :text="resultsStale ? '已失效' : !row.result && activePrecheck?.status === 'FAILED' ? '未返回结果' : precheckResultLabel(row.result, precheckWaitingForResults)" />
           <div v-else-if="column.key === 'result'" class="wizard-precheck-result">
             <span>{{ precheckResultDetail(row.result, storageOutput, displayedDraftConfig?.objectScope.scopeKind) || '—' }}</span>

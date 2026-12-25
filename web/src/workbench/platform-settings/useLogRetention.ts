@@ -1,3 +1,4 @@
+import { requestUUID } from '@/platform/httpBrowser'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { LogRetentionApi, LogRetentionPolicy, LogRetentionWrite } from '@/api/logRetention'
 
@@ -48,7 +49,7 @@ export function useLogRetention(api: LogRetentionApi, options: { onSaved: (text:
     if (daysError.value || reasonError.value) return
     const payload: LogRetentionWrite = { retentionDays: days.value!, reason: text, confirmed: days.value! < policy.value.retentionDays }
     const fingerprint = JSON.stringify([policy.value.revision, payload])
-    if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: options.newKey?.() ?? crypto.randomUUID() }
+    if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: options.newKey?.() ?? requestUUID() }
     confirmed.value = false
     review.value = { session, revision: policy.value.revision, beforeDays: policy.value.retentionDays, payload, key: retry.key }
   }

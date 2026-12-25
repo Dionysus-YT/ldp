@@ -6,9 +6,9 @@ export function taskStateLabel(task: Pick<TaskListItem, 'state'>): string {
   return taskStateText(task.state)
 }
 
-// 未知状态或服务端明确要求核对时，只附加核对标识，不把最后可信状态改写成失败。
+// 服务端明确要求核对时，只附加核对标识，不把最后可信状态改写成失败。
 export function taskNeedsReconciliation(task: Pick<TaskListItem, 'state' | 'reconciliationRequired'>): boolean {
-  return task.reconciliationRequired || !isKnownTaskState(task.state)
+  return task.reconciliationRequired
 }
 
 export function taskStateBadgeStatus(task: Pick<TaskListItem, 'state' | 'reconciliationRequired'>) {
@@ -50,6 +50,11 @@ export const taskActionLabels: Readonly<Record<TaskListAction, string>> = {
 }
 
 /** More 菜单只渲染服务端返回的资格，顺序固定，危险操作置底。 */
-export function taskMoreActions(task: Pick<TaskListItem, 'availableActions'>): readonly TaskListAction[] {
-  return moreMenuOrder.filter(action => task.availableActions.includes(action))
+export function taskMoreActions(task: Pick<TaskListItem, 'state' | 'availableActions'>): readonly TaskListAction[] {
+  return moreMenuOrder.filter(action => {
+    if (!task.availableActions.includes(action)) return false
+    if (action === 'VIEW_LOGS' || action === 'COPY_COMMAND') return true
+    if (task.state === 'TIMED_OUT') return action === 'REBUILD_FROM_CONFIG'
+    return isKnownTaskState(task.state)
+  })
 }

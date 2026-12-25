@@ -1,8 +1,8 @@
 package commandgen
 
 import (
+	"ldp/internal/parammeta"
 	"math"
-	"ob-data-orch/internal/parammeta"
 	"strconv"
 	"strings"
 )

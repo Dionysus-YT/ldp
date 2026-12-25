@@ -1,3 +1,4 @@
+import { requestUUID } from '@/platform/httpBrowser'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { SchedulingPolicyApi, SchedulingPolicy, SchedulingPolicyWrite } from '@/api/schedulingPolicy'
 
@@ -48,7 +49,7 @@ export function useSchedulingPolicy(api: SchedulingPolicyApi, options: { onSaved
     if (maximumError.value || reasonError.value) return
     const payload: SchedulingPolicyWrite = { maxConcurrentExecutions: maximum.value!, reason: text, confirmed: policy.value.maxConcurrentExecutions === null || maximum.value! < policy.value.maxConcurrentExecutions }
     const fingerprint = JSON.stringify([policy.value.revision, payload])
-    if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: options.newKey?.() ?? crypto.randomUUID() }
+    if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: options.newKey?.() ?? requestUUID() }
     confirmed.value = false
     review.value = { session, revision: policy.value.revision, beforeMaximum: policy.value.maxConcurrentExecutions, payload, key: retry.key }
   }

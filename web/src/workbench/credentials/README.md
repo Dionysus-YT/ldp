@@ -19,4 +19,4 @@
 
 页面的 `formModel` 只组合编辑器已有的 ref，Ant 字段名与领域字段一致，自动校验立即读取同一输入；不在渲染时复制秘密值或新建第二份表单。字段纠正后必须撤下旧必填错误，服务端失败仍在当前抽屉保留输入供重试。
 
-测试：`credentialLifecycle.test.ts`、原规则测试；浏览器 `business-lifecycle.spec.ts` 与原 `remaining-pages.spec.ts`。`storage-credentials.spec.ts` 覆盖三档视口和原生 200% 的抽屉键盘、失败重试、清引用与焦点恢复；编辑失败在当前抽屉显示，不被遮罩挡住。历史验收见[第三阶段记录](../../../../docs/03-technical/evidence/frontend-business-phase3-2026-10-09.md)，本轮见[体验整改记录](../../../../docs/03-technical/evidence/product-experience-fixes-2026-10-27.md)。
+测试：`credentialLifecycle.test.ts`、原规则测试；浏览器 `business-lifecycle.spec.ts` 与原 `remaining-pages.spec.ts`。`storage-credentials.spec.ts` 覆盖三档视口和原生 200% 的抽屉键盘、失败重试、清引用与焦点恢复；编辑失败在当前抽屉显示，不被遮罩挡住。历史验收见[第三阶段记录](../../../../docs/03-technical/evidence/engineering-history.md#archived-review-3)，本轮见[体验整改记录](../../../../docs/03-technical/evidence/product-experience-fixes-2026-10-27.md)。

@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { writeFile } from 'node:fs/promises'
@@ -10,30 +11,30 @@ async function mockImport(page: Page) {
   const requests: string[] = []
   let draft: NormalImportDraft | undefined
   const envelope = () => ({ ...draft, metadataVersion: 'obloader-4.3.5-normal-v1', capabilityVersion: 'import-odp-local-v1' })
-  await page.route('**/api/v1/**', async route => {
+  await page.route('**/api/v2/**', async route => {
     const url = new URL(route.request().url())
     requests.push(`${route.request().method()} ${url.pathname}${url.search}`)
-    if (url.pathname === '/api/v1/normal-import-drafts' && route.request().method() === 'POST') {
-      draft = { id: 'synthetic-draft', revision: 1, configVersion: 'normal-import-v1', config: route.request().postDataJSON().config, configFingerprint: 'a'.repeat(64), executionEnabled: false }
+    if (url.pathname === '/api/v2/task-drafts/normal-import' && route.request().method() === 'POST') {
+      draft = { id: 'synthetic-draft', revision: 1, configVersion: 'normal-import-v1', config: route.request().postDataJSON().config, configFingerprint: 'a'.repeat(64) }
       return route.fulfill({ status: 201, json: envelope() })
     }
-    if (url.pathname === '/api/v1/normal-import-drafts/synthetic-draft' && draft) {
+    if (url.pathname === '/api/v2/task-drafts/normal-import/synthetic-draft' && draft) {
       if (route.request().method() === 'PATCH') draft = { ...draft, revision: draft.revision + 1, config: route.request().postDataJSON().config }
       return route.fulfill({ json: envelope() })
     }
-    if (url.pathname.endsWith(':preview-command') && draft) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys -p ******', configFingerprint: draft.configFingerprint, executionEnabled: false } })
+    if (url.pathname.endsWith(':preview') && draft) return route.fulfill({ json: { redactedCommand: 'obloader --no-sys -p ******', configFingerprint: draft.configFingerprint } })
     if (url.pathname.endsWith(':precheck')) return route.fulfill({ status: 202, json: { id: 'synthetic-check' } })
-    if (url.pathname === '/api/v1/normal-import-prechecks/synthetic-check' && draft) return route.fulfill({ json: { id: 'synthetic-check', draftId: draft.id, draftRevision: draft.revision, configFingerprint: draft.configFingerprint, checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(), executionEnabled: false, inputManifest: null, results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => ({ check, status: 'UNKNOWN', evidenceCode: check === 'DATABASE_CONNECTIVITY' ? 'DATABASE_CONNECTION_UNAVAILABLE' : check === 'TOOL_ENVIRONMENT' ? 'TOOL_RUNTIME_UNAVAILABLE' : check === 'NODE_RESOURCE' ? 'NODE_RESOURCE_UNAVAILABLE' : 'IMPORT_UNAVAILABLE' })) } })
+    if (url.pathname === '/api/v2/normal-import-prechecks/synthetic-check' && draft) return route.fulfill({ json: { id: 'synthetic-check', draftId: draft.id, draftRevision: draft.revision, configFingerprint: draft.configFingerprint, checkKind: 'NORMAL_IMPORT_PREFLIGHT', status: 'FAILED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(), inputManifest: null, results: ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(check => ({ check, status: 'UNKNOWN', evidenceCode: check === 'DATABASE_CONNECTIVITY' ? 'DATABASE_CONNECTION_UNAVAILABLE' : check === 'TOOL_ENVIRONMENT' ? 'TOOL_RUNTIME_UNAVAILABLE' : check === 'NODE_RESOURCE' ? 'NODE_RESOURCE_UNAVAILABLE' : 'IMPORT_UNAVAILABLE' })) } })
     if (route.request().method() !== 'GET') return route.fulfill({ status: 403, json: {} })
-    if (url.pathname === '/api/v1/data-sources' && !url.search) return route.fulfill({ json: { items: normalImportSources } })
-    if (url.pathname === '/api/v1/execution-nodes' && url.search === '?candidateOrder=platform') return route.fulfill({ json: { items: [normalImportNode] } })
+    if (url.pathname === '/api/v2/data-sources' && !url.search) return route.fulfill({ json: { items: normalImportSources } })
+    if (url.pathname === '/api/v2/execution-nodes' && url.search === '?candidateOrder=platform') return route.fulfill({ json: { items: [normalImportNode] } })
     return route.fulfill({ status: 404, json: {} })
   })
   return requests
 }
 
 function onlyNormalImportRequests(requests: string[]) {
-  return requests.every(request => /^(GET \/api\/v1\/(data-sources|execution-nodes\?candidateOrder=platform|normal-import-drafts\/synthetic-draft|normal-import-prechecks\/synthetic-check)|POST \/api\/v1\/normal-import-drafts(?:\/synthetic-draft:(?:preview-command|precheck))?|PATCH \/api\/v1\/normal-import-drafts\/synthetic-draft)$/.test(request))
+  return requests.every(request => /^(GET \/api\/v2\/(data-sources|execution-nodes\?candidateOrder=platform|task-drafts\/normal-import\/synthetic-draft|normal-import-prechecks\/synthetic-check)|POST \/api\/v2\/task-drafts\/normal-import(?:\/synthetic-draft:(?:preview|precheck))?|PATCH \/api\/v2\/task-drafts\/normal-import\/synthetic-draft)$/.test(request))
 }
 
 async function selectOption(page: Page, label: string, option: string) {
@@ -47,7 +48,7 @@ async function selectOption(page: Page, label: string, option: string) {
 async function reachInput(page: Page) {
   await page.goto('/imports/normal/new')
   await page.getByRole('radio', { name: /合成 MySQL 导入目标/ }).check()
-  await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveValue('synthetic_database')
+  await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '下一步：导入文件与格式', exact: true }).click()
   await selectOption(page, '执行节点', '合成导入节点 · Windows · x86_64')
   await page.getByRole('textbox', { name: '文件或目录路径', exact: true }).fill('E:\\synthetic-import')
@@ -57,6 +58,48 @@ async function chooseData(page: Page, format = 'CSV') {
   await page.getByRole('radiogroup', { name: '导入内容', exact: true }).getByText('仅导入数据', { exact: true }).click()
   await selectOption(page, '数据格式', format)
 }
+
+test('普通导入 Windows 盘符路径保存和恢复使用本机表示', async ({ page }) => {
+  await mockImport(page)
+  await reachInput(page)
+  await chooseData(page, 'SQL')
+  const input = page.getByRole('textbox', { name: '文件或目录路径', exact: true })
+  await input.fill('/E:/synthetic input')
+  await page.getByRole('textbox', { name: '日志目录（可选）', exact: true }).fill('E:/synthetic-logs')
+  await page.getByRole('button', { name: '下一步：对象与映射', exact: true }).click()
+  await expect(page.getByRole('radio', { name: '全部对象', exact: true })).toBeVisible()
+  const saved = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v2/task-drafts/normal-import')
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  expect((await saved).postDataJSON().config).toMatchObject({ filePath: 'E:\\synthetic input', logPath: 'E:\\synthetic-logs' })
+  await expect(page).toHaveURL(/draft=synthetic-draft/)
+  await page.reload()
+  await page.getByRole('button', { name: '上一步', exact: true }).click()
+  await expect(input).toHaveValue('E:\\synthetic input')
+})
+
+test('普通导入没有默认数据库时在对象与映射步骤校验并保留手填值', async ({ page }) => {
+  await mockImport(page)
+  await page.route('**/api/v2/data-sources', route => route.fulfill({ json: {
+    items: normalImportSources.map(source => ({ ...source, defaultDatabase: '' })),
+  } }))
+  await reachInput(page)
+  const database = page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })
+  await expect(database).toHaveCount(0)
+  await chooseData(page)
+  const objects = page.getByRole('button', { name: '下一步：对象与映射', exact: true })
+  await objects.click()
+  await expect(database).toHaveValue('')
+  await page.getByRole('radio', { name: '全部对象', exact: true }).check()
+  const execution = page.getByRole('button', { name: '下一步：执行参数', exact: true })
+  await execution.click()
+  await expect(page.getByText('请填写有效的目标数据库 / Schema。', { exact: true }).first()).toBeVisible()
+  await database.fill('synthetic_override')
+  await page.getByRole('button', { name: '上一步', exact: true }).click()
+  await objects.click()
+  await expect(database).toHaveValue('synthetic_override')
+  await execution.click()
+  await expect(page.locator('.ant-steps-item-active')).toContainText('执行参数')
+})
 
 test('普通导入沿用导出的横向工作面，文件格式只提供 CSV、CUT、SQL', async ({ page }, info) => {
   await mockImport(page)
@@ -79,7 +122,7 @@ test('普通导入沿用导出的横向工作面，文件格式只提供 CSV、C
   await expect(selectedNode).toContainText('合成导入节点 · Windows · x86_64')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(selectedNode).toContainText('合成导入节点 · Windows · x86_64')
-  await page.route('**/api/v1/execution-nodes?candidateOrder=platform', route => route.fulfill({ json: { items: [{ ...normalImportNode, displayName: '合成导入节点（已更名）' }] } }))
+  await page.route('**/api/v2/execution-nodes?candidateOrder=platform', route => route.fulfill({ json: { items: [{ ...normalImportNode, displayName: '合成导入节点（已更名）' }] } }))
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(selectedNode).toContainText('合成导入节点（已更名） · Windows · x86_64')
   await expect(selectedNode).not.toContainText(normalImportNode.id)
@@ -335,7 +378,7 @@ test('普通导入五步路由与参数定位独立于旁路向导', async ({ pa
   const rail = page.locator('.wizard-ant-step-rail')
   await expect(rail.locator('.ant-steps-item')).toHaveCount(5)
   await expect(rail.locator('[aria-current="step"]')).toContainText('选择数据源')
-  for (const [parameter, title] of [['file-path', '导入文件与格式'], ['column-quote', '导入文件与格式'], ['ctl-path', '对象与映射'], ['thread', '执行参数'], ['yes', '预检查与命令']]) {
+  for (const [parameter, title] of [['file-path', '导入文件与格式'], ['column-quote', '导入文件与格式'], ['database', '对象与映射'], ['ctl-path', '对象与映射'], ['thread', '执行参数'], ['yes', '预检查与命令']]) {
     await page.getByRole('button', { name: '全部参数', exact: true }).click()
     const catalog = page.getByRole('dialog', { name: '普通导入全部参数', exact: true })
     await catalog.getByRole('textbox', { name: '搜索参数、名称或适用条件', exact: true }).fill(parameter!)
@@ -345,7 +388,7 @@ test('普通导入五步路由与参数定位独立于旁路向导', async ({ pa
   await page.getByRole('button', { name: /^导入文件与格式：请填写与执行节点平台匹配/ }).click()
   await expect(rail.locator('[aria-current="step"]')).toContainText('导入文件与格式')
   await expect(page.getByRole('radiogroup', { name: '导入内容', exact: true })).toBeVisible()
-  expect(requests.every(request => ['GET /api/v1/data-sources', 'GET /api/v1/execution-nodes?candidateOrder=platform', 'GET /api/v1/direct-load-parameter-metadata'].includes(request))).toBe(true)
+  expect(requests.every(request => ['GET /api/v2/data-sources', 'GET /api/v2/execution-nodes?candidateOrder=platform', 'GET /api/v2/direct-load-parameter-metadata'].includes(request))).toBe(true)
 })
 
 test('普通导入清值确认、全部参数定位、离开保护与刷新不伪造恢复', async ({ page }) => {
@@ -353,6 +396,7 @@ test('普通导入清值确认、全部参数定位、离开保护与刷新不�
   await reachInput(page)
   await chooseData(page, 'CSV')
   await page.getByRole('button', { name: '下一步：对象与映射', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveValue('synthetic_database')
   await page.getByRole('radio', { name: '控制文件', exact: true }).check()
   await page.getByRole('radio', { name: '指定对象', exact: true }).check()
   await page.getByRole('textbox', { name: '表表达式', exact: true }).fill('synthetic_table')
@@ -371,7 +415,7 @@ test('普通导入清值确认、全部参数定位、离开保护与刷新不�
     await catalog.getByRole('textbox', { name: '搜索参数、名称或适用条件', exact: true }).fill(name)
     await expect(catalog.getByText('没有匹配参数，请调整搜索条件。', { exact: true })).toBeVisible()
   }
-  await catalog.getByRole('textbox', { name: '搜索参数、名称或适用条件', exact: true }).fill('database')
+  await catalog.getByRole('textbox', { name: '搜索参数、名称或适用条件', exact: true }).fill('host')
   await catalog.getByRole('button', { name: '选择数据源', exact: true }).first().click()
   await page.getByRole('radio', { name: /合成 Oracle 导入目标/ }).click()
   const sourceConfirm = page.getByRole('dialog', { name: '更换目标数据源？', exact: true })
@@ -385,11 +429,17 @@ test('普通导入清值确认、全部参数定位、离开保护与刷新不�
   await expect(page).toHaveURL(/imports\/normal\/new/)
   await page.getByRole('radio', { name: /合成 Oracle 导入目标/ }).click()
   await sourceConfirm.getByRole('button', { name: '更换并清除关联配置', exact: true }).click()
+  await page.getByRole('button', { name: '下一步：导入文件与格式', exact: true }).click()
+  await page.getByRole('button', { name: '下一步：对象与映射', exact: true }).click()
   await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveValue('SYNTHETIC_SCHEMA')
+  await page.getByRole('button', { name: '上一步', exact: true }).click()
+  await expect(page.getByRole('button', { name: '下一步：对象与映射', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '上一步', exact: true }).click()
+  await expect(page.getByRole('radio', { name: /合成 Oracle 导入目标/ })).toBeChecked()
   page.once('dialog', dialog => dialog.accept())
   await page.reload()
   await expect(page.getByRole('radio', { name: /合成 Oracle 导入目标/ })).not.toBeChecked()
-  await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveValue('')
+  await expect(page.getByRole('textbox', { name: '目标数据库 / Schema', exact: true })).toHaveCount(0)
 })
 
 for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 1024 }, { width: 1280, height: 720 }]) {
@@ -416,10 +466,10 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
 
 test('读取无权与空列表失败关闭，重试只重新读取授权列表', async ({ page }) => {
   let allowed = false
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v2/**', route => {
     const url = new URL(route.request().url())
-    if (url.pathname === '/api/v1/data-sources' && allowed) return route.fulfill({ json: { items: normalImportSources } })
-    if (url.pathname === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [] } })
+    if (url.pathname === '/api/v2/data-sources' && allowed) return route.fulfill({ json: { items: normalImportSources } })
+    if (url.pathname === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [] } })
     return route.fulfill({ status: 403, json: {} })
   })
   await page.goto('/imports/normal/new')
@@ -435,7 +485,7 @@ test('普通导入原生 200% 缩放下步骤、摘要与操作可达', async ({
   expect(browserName).toBe('chromium')
   const extension = fileURLToPath(new URL('./fixtures/zoom-extension', import.meta.url))
   const context = await chromium.launchPersistentContext('', {
-    channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, baseURL: 'http://127.0.0.1:15174',
+    channel: 'chromium', headless: true, viewport: null, deviceScaleFactor: undefined, baseURL: platformTestOrigin(),
     args: ['--window-size=1440,1024', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   })
   try {
@@ -444,12 +494,12 @@ test('普通导入原生 200% 缩放下步骤、摘要与操作可达', async ({
     await mockImport(page)
     await reachInput(page)
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
-    await worker.evaluate(async () => {
+    await worker.evaluate(async (origin) => {
       const api = (globalThis as unknown as { chrome: { tabs: { query(options: object): Promise<{ id: number; url: string }[]>; setZoom(id: number, factor: number): Promise<void> } } }).chrome
-      const target = (await api.tabs.query({})).find(tab => tab.url.includes('127.0.0.1:15174'))
+      const target = (await api.tabs.query({})).find(tab => tab.url?.startsWith(origin + '/'))
       if (!target) throw new Error('隔离测试标签不存在')
       await api.tabs.setZoom(target.id, 2)
-    })
+    }, platformTestOrigin())
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(before.ratio * 2)
     await chooseData(page)
     await page.getByRole('heading', { name: '数据文件设置', exact: true }).scrollIntoViewIfNeeded()

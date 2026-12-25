@@ -40,12 +40,8 @@ func Test旁路草稿来源锁定与独立门禁响应(t *testing.T) {
 		t.Fatal("旁路派生来源与参数锁定字段不完整")
 	}
 	for _, name := range []string{"Draft", "Check"} {
-		flag := object(t, object(t, object(t, defs, name), "properties"), "executionEnabled")
-		if flag["type"] != "boolean" || flag["default"] != false {
-			t.Fatal("执行策略必须为默认关闭的独立布尔值", name)
-		}
-		if _, exists := flag["const"]; exists {
-			t.Fatal("执行响应不能仍冻结为常量", name)
+		if _, exists := object(t, object(t, defs, name), "properties")["executionEnabled"]; exists {
+			t.Fatal("不应返回执行开关", name)
 		}
 	}
 	submit := object(t, defs, "Submit")
@@ -55,7 +51,7 @@ func Test旁路草稿来源锁定与独立门禁响应(t *testing.T) {
 	}
 	root := loadOpenAPI(t)
 	paths := object(t, root, "paths")
-	operation := object(t, object(t, paths, "/api/v1/direct-load-drafts/{draftId}:submit"), "post")
+	operation := object(t, object(t, paths, "/api/v2/task-drafts/direct-load/{draftId}:submit"), "post")
 	responses := object(t, operation, "responses")
 	if responses["201"] == nil || responses["422"] == nil || strings.Contains(operation["description"].(string), "始终返回") {
 		t.Fatal("提交契约没有区分默认门禁与显式开启后的安全提交")
@@ -75,7 +71,7 @@ func Test旁路九项检查与完整参数目录不借用普通导入(t *testing
 	checks := object(t, object(t, results, "items"), "properties")
 	assertExactStringEnum(t, object(t, checks, "check"), []string{"TOOL_ENVIRONMENT", "NODE_RESOURCE", "INPUT_FILES", "DATABASE_CONNECTIVITY", "RPC_CONNECTIVITY", "DIRECT_LOAD_VERSION", "WRITE_ACCESS", "DIRECT_LOAD_STRUCTURE", "DIRECT_LOAD_CONFIG"})
 	assertExactStringEnum(t, object(t, checks, "status"), []string{"PASSED", "FAILED", "UNKNOWN"})
-	assertExactStringEnum(t, object(t, checks, "evidenceCode"), []string{"DIRECT_LOAD_VERIFIED", "DIRECT_LOAD_REJECTED", "DIRECT_LOAD_UNAVAILABLE", "DIRECT_LOAD_PROBE_NOT_CONFIGURED", "PRECHECK_BLOCKED_BY_TOOL", "PRECHECK_BLOCKED_BY_DATABASE", "DIRECT_LOAD_TABLE_NOT_FOUND", "DIRECT_LOAD_BIT_BLOCKED", "DIRECT_LOAD_BINARY_BLOCKED", "DIRECT_LOAD_VIRTUAL_BLOCKED", "DIRECT_LOAD_REPLACE_INDEX_BLOCKED", "DIRECT_LOAD_REPLACE_LOB_BLOCKED", "DIRECT_LOAD_TABLE_FACT_UNAVAILABLE"})
+	assertExactStringEnum(t, object(t, checks, "evidenceCode"), []string{"DIRECT_LOAD_VERIFIED", "DIRECT_LOAD_REJECTED", "DIRECT_LOAD_NO_MATCHING_FILES", "DIRECT_LOAD_VERSION_UNSUPPORTED", "PRECHECK_BLOCKED_BY_INPUT_FILES", "DIRECT_LOAD_TOOL_VERSION_UNAVAILABLE", "DIRECT_LOAD_OBSERVER_VERSION_UNAVAILABLE", "DIRECT_LOAD_ODP_VERSION_UNAVAILABLE", "DIRECT_LOAD_VERSION_UNVERIFIED", "DIRECT_LOAD_UNAVAILABLE", "DIRECT_LOAD_PROBE_NOT_CONFIGURED", "PRECHECK_BLOCKED_BY_TOOL", "PRECHECK_BLOCKED_BY_DATABASE", "DIRECT_LOAD_TABLE_NOT_FOUND", "DIRECT_LOAD_BIT_BLOCKED", "DIRECT_LOAD_BINARY_BLOCKED", "DIRECT_LOAD_VIRTUAL_BLOCKED", "DIRECT_LOAD_REPLACE_INDEX_BLOCKED", "DIRECT_LOAD_REPLACE_LOB_BLOCKED", "DIRECT_LOAD_TABLE_FACT_UNAVAILABLE"})
 	checkProperties := object(t, object(t, defs, "Check"), "properties")
 	if object(t, checkProperties, "directLoadConfigFingerprint")["$ref"] != "#/$defs/Digest" {
 		t.Fatal("旁路节点三键安全投影没有独立摘要约束")

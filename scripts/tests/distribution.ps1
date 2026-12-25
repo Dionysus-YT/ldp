@@ -5,7 +5,7 @@ $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
 # 仅载入校验和文件更新函数，不运行管理员检查或系统服务操作。
-foreach ($name in @('Test-ServiceExecutable','Resolve-ServiceAccountSID','Test-ServiceAccount','Initialize-Agent','Update-Launchers','Invoke-InitialAuditAccess')) {
+foreach ($name in @('Test-ServiceExecutable','Resolve-ServiceAccountSID','Test-ServiceAccount','Initialize-Agent','Update-Launchers','Assert-ListenerReleased','Invoke-InitialAuditAccess')) {
     $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     if (-not $definition) { throw "找不到测试所需函数 $name。" }
     . ([scriptblock]::Create($definition.Extent.Text))
@@ -116,18 +116,14 @@ exit /b 0
     try { . ([scriptblock]::Create($auditBranch.Extent.Text)) } catch { $rejected = $true }
     if (-not $rejected) { throw '未安装的控制面仍进入首次授予。' }
     Remove-Item -Path Function:\Read-Host
-    # 用假程序核验前台初始化，不读取真实注册码或启动系统服务。
+    # 用假程序核验前台初始化，不读取真实身份或启动系统服务。
     $initializationCalls = Join-Path $testRoot 'initialization-calls.txt'
     $initializationProgram = Join-Path $testRoot 'initialize-fixture.cmd'
     Set-Content -LiteralPath $initializationProgram -Encoding ASCII -Value @"
 @echo off
-if "%~1"=="-register" (
-  if not "%~2"=="-initialize" exit /b 99
-  echo registered>>"$initializationCalls"
-) else (
-  if not "%~1"=="-initialize" exit /b 99
-  echo initialized>>"$initializationCalls"
-)
+if not "%~1"=="-initialize" exit /b 99
+if not "%~2"=="" exit /b 99
+echo initialized>>"$initializationCalls"
 exit /b 0
 "@
     Initialize-Agent $initializationProgram ''
@@ -137,7 +133,7 @@ exit /b 0
     Initialize-Agent $initializationProgram 'StopPending'
     if (@(Get-Content -LiteralPath $initializationCalls).Count -ne 2) { throw '首次或停止的 Agent 应初始化，活动服务不得重新初始化。' }
     # 执行真实装配分支，确认已安装但停止的 Agent 不会再被跳过。
-    $initialization = $ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -eq '$isAgent' -and $node.Extent.Text.Contains('Initialize-Agent') }, $true)
+    $initialization = $ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -eq '$isAgent -and -not $upgradeStarted' -and $node.Extent.Text.Contains('Initialize-Agent') }, $true)
     if (-not $initialization) { throw '找不到 Agent 前台初始化分支。' }
     $initializationBlock = [scriptblock]::Create($initialization.Extent.Text)
     $service = $true
@@ -151,39 +147,7 @@ exit /b 0
     $isAgent = $false
     . $initializationBlock
     if (@(Get-Content -LiteralPath $initializationCalls).Count -ne 3) { throw '控制面错误进入了 Agent 初始化。' }
-    # 重新注册必须先停止服务，只有显式操作才传入替换身份参数。
-    $registration = $ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -eq '$Action -eq ''Register''' }, $true)
-    $registrationGuard = $ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -eq '$Action -eq ''Register'' -and -not $isAgent' }, $true)
-    if (-not $registration -or -not $registrationGuard) { throw '找不到重新注册流程或组件限制。' }
-    $registrationBlock = [scriptblock]::Create($registration.Extent.Text)
-    $registrationGuardBlock = [scriptblock]::Create($registrationGuard.Extent.Text)
-    $Action = 'Register'
-    $isAgent = $true
-    $script:registrationStatus = 'Running'
-    $script:registrationStopCalled = $false
-    function Get-Service { return [pscustomobject]@{ Status=$script:registrationStatus } }
-    function Stop-App { $script:registrationStopCalled = $true; $script:registrationStatus = 'Stopped' }
-    . $registrationBlock
-    . $initializationBlock
-    if (-not $script:registrationStopCalled -or (Get-Content -LiteralPath $initializationCalls | Select-Object -Last 1) -ne 'registered') { throw '重新注册未先停服并调用显式替换入口。' }
-    foreach ($status in @('Running','StartPending','StopPending')) {
-        $rejected = $false
-        try { Initialize-Agent $initializationProgram $status -Register } catch { $rejected = $true }
-        if (-not $rejected) { throw '活动服务不应替换身份。' }
-    }
-    if (@(Get-Content -LiteralPath $initializationCalls).Count -ne 4) { throw '服务未停止时执行了注册。' }
-    function Stop-App { throw '合成停服失败。' }
-    $rejected = $false
-    try { . $registrationBlock; . $initializationBlock } catch { $rejected = $true }
-    if (-not $rejected -or @(Get-Content -LiteralPath $initializationCalls).Count -ne 4) { throw '停服失败仍替换了身份。' }
-    $service = $null
-    $rejected = $false
-    try { . $registrationBlock } catch { $rejected = $true }
-    if (-not $rejected) { throw '尚未安装的 Agent 不应进入重新注册。' }
-    $isAgent = $false
-    $rejected = $false
-    try { . $registrationGuardBlock } catch { $rejected = $true }
-    if (-not $rejected) { throw '控制面不应进入重新注册。' }
+    if ($ast.Extent.Text.Contains('-register ')) { throw '启动入口不应替换已有身份。' }
     $service = $true
     Set-Content -LiteralPath $initializationProgram -Encoding ASCII -Value "@echo off`r`nexit /b 1"
     $isAgent = $true
@@ -195,7 +159,7 @@ exit /b 0
     $initializationRejected = $false
     try { . $initializationBlock } catch { $initializationRejected = $true }
     if (-not $initializationRejected) { throw '普通启动未阻断关联失败。' }
-    foreach ($name in @('启动.cmd','manage.ps1','agent-config.json','control-plane-ca.pem')) {
+    foreach ($name in @('启动.cmd','manage.ps1','agent-config.json')) {
         Set-Content -LiteralPath (Join-Path $source $name) -Value 'new-synthetic'
         Set-Content -LiteralPath (Join-Path $target $name) -Value 'original-synthetic'
     }
@@ -203,8 +167,8 @@ exit /b 0
     foreach ($name in @('启动.cmd','manage.ps1')) {
         if ((Get-Content -LiteralPath (Join-Path $target $name)) -ne 'new-synthetic') { throw '入口未更新。' }
     }
-    foreach ($name in @('agent-config.json','control-plane-ca.pem')) {
-        if ((Get-Content -LiteralPath (Join-Path $target $name)) -ne 'original-synthetic') { throw '配置或信任被覆盖。' }
+    foreach ($name in @('agent-config.json')) {
+        if ((Get-Content -LiteralPath (Join-Path $target $name)) -ne 'original-synthetic') { throw '配置被覆盖。' }
     }
     # 执行实际升级分支，用假程序和假停服函数验证停服前校验及完整文件替换。
     $upgrade = $ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -eq '$Action -eq ''Upgrade''' }, $true)
@@ -218,6 +182,10 @@ exit /b 0
     $Action = 'Upgrade'
     function Read-Host { return $source }
     function Stop-App { $script:stopCalled = $true }
+    function Start-AppService($serviceName, $path, $agent) {
+        if ($script:rejectUpgradeHealth -and (Get-FileHash -LiteralPath $path).Hash -eq (Get-FileHash -LiteralPath (Join-Path $source $binary)).Hash) { throw '合成健康检查失败' }
+    }
+    $script:rejectUpgradeHealth = $false
     Set-Content -LiteralPath (Join-Path $source $binary) -Value "@echo off`r`nexit /b 0"
     Set-Content -LiteralPath $executable -Value 'old-binary'
     Remove-Item -LiteralPath (Join-Path $source 'manage.ps1')
@@ -231,24 +199,32 @@ exit /b 0
     if ((Get-Content -LiteralPath (Join-Path $target 'agent-config.json')) -ne 'original-synthetic') { throw '升级覆盖了身份配置。' }
     # 控制面升级必须先核对三种新命名资源；缺少任一目标时不能停止原服务。
     $isAgent = $false
-    $required = @('web/index.html','agents/windows-x86_64/agent.exe','agents/linux-x86_64/agent','agents/linux-aarch64/agent')
+    $required = @('web/index.html','agents/windows-x86_64/ldp_agent.exe','agents/linux-x86_64/ldp_agent','agents/linux-aarch64/ldp_agent')
     foreach ($name in $required) {
         $file = Join-Path $source $name
         New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
         Set-Content -LiteralPath $file -Value 'synthetic-platform-resource'
     }
-    Remove-Item -LiteralPath (Join-Path $source 'agents/linux-aarch64/agent')
+    Remove-Item -LiteralPath (Join-Path $source 'agents/linux-aarch64/ldp_agent')
     $script:stopCalled = $false
     $rejected = $false
     try { . $upgradeBlock } catch { $rejected = $true }
     if (-not $rejected -or $script:stopCalled) { throw '缺少新命名平台资源时不应停止旧服务。' }
-    Set-Content -LiteralPath (Join-Path $source 'agents/linux-aarch64/agent') -Value 'synthetic-platform-resource'
+    Set-Content -LiteralPath (Join-Path $source 'agents/linux-aarch64/ldp_agent') -Value 'synthetic-platform-resource'
     . $upgradeBlock
     if (-not $script:stopCalled) { throw '完整新命名资源未进入受控升级。' }
     foreach ($name in $required) {
         if ((Get-FileHash -LiteralPath (Join-Path $source $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root $name)).Hash) { throw '新命名平台资源未完整部署。' }
     }
-    Write-Output 'PASS: 10 service path cases; 13 account SID cases; 9 initial audit access cases; Agent initialization and re-registration lifecycle; launcher update; Agent and control-plane upgrade; missing launcher/platform rejection; configuration preserved'
+    Set-Content -LiteralPath $executable -Value 'original-synthetic-binary'
+    Set-Content -LiteralPath (Join-Path $root 'web/index.html') -Value 'original-synthetic-page'
+    $script:rejectUpgradeHealth = $true
+    $service = [pscustomobject]@{ Status = 'Running' }
+    $rejected = $false
+    try { . $upgradeBlock } catch { $rejected = $_.Exception.Message -match '合成健康检查失败' }
+    if (-not $rejected -or (Get-Content -LiteralPath $executable) -ne 'original-synthetic-binary' -or
+        (Get-Content -LiteralPath (Join-Path $root 'web/index.html')) -ne 'original-synthetic-page') { throw '健康失败后未恢复旧程序和网页资源。' }
+    Write-Output 'PASS: 10 service path cases; 13 account SID cases; 9 initial audit access cases; Agent initialization lifecycle; launcher update; Agent and control-plane upgrade; missing launcher/platform rejection; configuration preserved'
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar

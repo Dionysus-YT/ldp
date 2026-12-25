@@ -5,7 +5,7 @@ import { useSecurityPolicy } from './useSecurityPolicy'
 
 const scopes: ReturnType<typeof effectScope>[] = []
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()) })
-function policy(id = 'synthetic-key-v1'): SecurityPolicy { return { capturedAt: '2026-10-24T01:00:00Z', loadedAt: '2026-10-24T00:00:00Z', source: 'STARTUP_CONFIGURATION', builtInRedaction: true, credentialFormat: 'credential-aes-gcm-v1', credentialKeyId: id, rootKeyStatus: 'LOADED', rootKeySource: 'LOCAL_PROTECTED_FILE', sensitiveCommandView: 'NOT_AVAILABLE', productionConfirmation: 'TASK_SUBMISSION_RULES', auditRetentionDays: null, auditAutomaticCleanup: false, realExecutionEnabled: false, normalImportExecutionEnabled: false, directLoadProbeEnabled: false, directLoadExecutionEnabled: false } }
+function policy(id = 'synthetic-key-v1'): SecurityPolicy { return { capturedAt: '2026-10-24T01:00:00Z', loadedAt: '2026-10-24T00:00:00Z', source: 'STARTUP_CONFIGURATION', builtInRedaction: true, credentialFormat: 'credential-aes-gcm-v1', credentialKeyId: id, rootKeyStatus: 'LOADED', rootKeySource: 'LOCAL_PROTECTED_FILE', sensitiveCommandView: 'NOT_AVAILABLE', productionConfirmation: 'TASK_SUBMISSION_RULES', auditRetentionDays: null, auditAutomaticCleanup: false } }
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function setup() { const scope = effectScope(); scopes.push(scope); const api = { getSecurityPolicy: vi.fn<SecurityPolicyApi['getSecurityPolicy']>().mockResolvedValue(policy()) }; const state = scope.run(() => useSecurityPolicy(api))!; return { scope, api, state } }
 

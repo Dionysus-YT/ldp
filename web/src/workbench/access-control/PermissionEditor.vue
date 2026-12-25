@@ -47,7 +47,7 @@ const changes = computed(() => {
           <AAlert v-else-if="!active" type="warning" show-icon message="账号未启用或状态未知，只能撤销已有授权。" />
           <AAlert v-if="m.stale.value" type="warning" show-icon message="当前资料需要重新读取。已保留草稿，刷新后重新比较，不会覆盖其他修改。" />
           <AForm layout="vertical" @submit.prevent>
-            <ATabs default-active-key="roles">
+            <ATabs class="orch-sheet orch-sheet-inline" default-active-key="roles">
               <ATabPane key="roles" tab="固定角色">
                 <p class="permission-description">角色决定职责，对象范围决定作用对象。只配置角色、未指定范围时，不会取得对应对象访问权。</p>
                 <div class="permission-role-list"><div v-for="role in permissionRoles" :key="role" class="permission-role"><ACheckbox :checked="m.form.roles.includes(role)" :disabled="blocked || !active && !m.profile.value.assignment.roles.includes(role)" @change="event => toggleRole(role, event.target.checked)">{{ roleLabels[role] }}</ACheckbox><p>{{ roleDescriptions[role] }}</p></div></div>

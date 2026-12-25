@@ -1,45 +1,25 @@
-import assert from 'node:assert/strict'
 import test from 'node:test'
-import { developmentSettings, shouldReload } from '../dev-settings.mjs'
+import assert from 'node:assert/strict'
+import { developmentSettings } from '../dev/dev-settings.mjs'
+import { readFile } from 'node:fs/promises'
 
-test('显式开启真实能力，并在后续无参数启动时保持开启及原身份配置', () => {
-  for (const mode of ['control-plane', 'agent']) {
-    const original = {
-      publicUrl: 'https://127.0.0.1:18443', controlPlaneUrl: 'https://127.0.0.1:18443',
-      stateDirectory: 'data/agent-security', realExecutionEnabled: false,
-      controlPlaneCaFile: 'control-plane-ca.pem', retainedField: 'synthetic-value',
-    }
-    const enabled = developmentSettings(original, mode, true)
-    assert.deepEqual(enabled, { ...original, realExecutionEnabled: true })
-    assert.deepEqual(developmentSettings(enabled, mode, false), enabled)
-    assert.deepEqual(developmentSettings(original, mode, false), original)
-    assert.equal(original.realExecutionEnabled, false)
+const address = 'http://127.0.0.1:18443'
+test('开发控制面只校验回环地址，不改写配置', () => {
+  const settings = Object.freeze({ publicUrl: address })
+  developmentSettings(settings, 'server')
+  assert.throws(() => developmentSettings({ publicUrl: 'https://127.0.0.1:18443' }, 'server'))
+})
+
+test('开发 Agent 校验固定地址和身份目录', () => {
+  const config = Object.freeze({ controlPlaneUrl: address, stateDirectory: 'data/agent-security' })
+  developmentSettings(config, 'agent')
+  for (const change of [{ controlPlaneUrl: 'http://example.test' }, { stateDirectory: '../existing-identity' }]) {
+    assert.throws(() => developmentSettings({ ...config, ...change }, 'agent'))
   }
 })
 
-test('无效开关、外部地址及其他身份目录仍拒绝', () => {
-  const config = { controlPlaneUrl: 'https://127.0.0.1:18443', stateDirectory: 'data/agent-security', realExecutionEnabled: true }
-  for (const change of [{ realExecutionEnabled: 'true' }, { controlPlaneUrl: 'https://example.test' }, { stateDirectory: '../existing-identity' }]) {
-    assert.throws(() => developmentSettings({ ...config, ...change }, 'agent', true))
-  }
-})
-
-test('普通导入必须显式开启且保留独立开关', () => {
-  const original = { publicUrl: 'https://127.0.0.1:18443', realExecutionEnabled: false }
-  assert.equal(developmentSettings(original, 'control-plane', true).normalImportExecutionEnabled, undefined)
-  assert.throws(() => developmentSettings(original, 'control-plane', false, true))
-  const enabled = developmentSettings(original, 'control-plane', true, true)
-  assert.equal(enabled.normalImportExecutionEnabled, true)
-  assert.deepEqual(developmentSettings(enabled, 'control-plane', false), enabled)
-  assert.throws(() => developmentSettings({ ...enabled, normalImportExecutionEnabled: 'true' }, 'control-plane', false))
-})
-
-test('真实模式只有手工请求才重启，合成模式保留源码自动重启', () => {
-  for (const real of [false, true]) {
-    for (const changed of [false, true]) {
-      for (const requested of [false, true]) {
-        assert.equal(shouldReload(real, changed, requested), requested || (!real && changed))
-      }
-    }
-  }
+test('开发启动只接受手工重建，不按源码变化自动重启', async () => {
+  const source = await readFile(new URL('../dev.mjs', import.meta.url), 'utf8')
+  assert.match(source, /if \(!reloadRequested\) continue/)
+  assert.doesNotMatch(source, /--real-execution|--normal-import/)
 })

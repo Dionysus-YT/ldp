@@ -1,3 +1,4 @@
+import { platformTestOrigin } from './platform-origin'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { writeFile } from 'node:fs/promises'
@@ -13,23 +14,23 @@ type Mode = 'ready' | 'empty' | 'quiet' | 'partial' | 'error' | 'denied' | 'inva
 async function fixture(page: Page, initial: Mode = 'ready') {
   let mode = initial, calls = 0, taskMode: 'ready' | 'denied' | 'error' = 'ready'
   const requests: string[] = []
-  await page.route('**/api/v1/**', async route => {
+  await page.route('**/api/v2/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname
     requests.push(`${route.request().method()} ${path}${url.search}`)
-    if (path === '/api/v1/overview') {
+    if (path === '/api/v2/overview') {
       calls++
       if (mode === 'error' || mode === 'denied') return route.fulfill({ status: mode === 'error' ? 503 : 403, json: { error: { code: mode === 'error' ? 'OVERVIEW_UNAVAILABLE' : 'OVERVIEW_SCOPE_DENIED', message: 'synthetic-only', retryable: mode === 'error' } } })
       const range = url.searchParams.get('range') as OverviewRange
       let item: OverviewSnapshot = overviewFixture(mode === 'stale' ? new Date(Date.now() - 100000) : new Date(), range)
       if (mode === 'empty') {
         item = { ...item, summary: '当前授权范围内暂无任务事实；执行节点范围不可见。', metrics: { status: 'READY', data: { running: 0, waiting: 0, todaySucceeded: 0, todayFailed: 0 } },
-          trend: { status: 'READY', data: item.trend.status === 'READY' ? item.trend.data.map(bucket => ({ ...bucket, total: 0, succeeded: 0, failed: 0 })) : [] }, nodes: { status: 'RESTRICTED' },
+          trend: { status: 'READY', data: item.trend.status === 'READY' ? item.trend.data.map(bucket => ({ ...bucket, total: 0, timedOut: 0, succeeded: 0, failed: 0 })) : [] }, nodes: { status: 'RESTRICTED' },
           myTasks: { status: 'READY', data: [] }, attention: { status: 'READY', data: { from: new Date(Date.now() - 86400000).toISOString(), to: item.snapshotAt, coverage: 'TASK_FACTS_ONLY', items: [] } } }
       }
       if (mode === 'partial') item = { ...item, summary: '快照数据不完整，任务趋势和异常事实暂不可用。', trend: { status: 'UNAVAILABLE' }, attention: { status: 'UNAVAILABLE' } }
       if (mode === 'quiet') {
         item = { ...item, summary: '当前授权范围内，1 个执行节点当前不能接收新任务。', metrics: { status: 'READY', data: { running: 0, waiting: 0, todaySucceeded: 0, todayFailed: 0 } },
-          trend: { status: 'READY', data: item.trend.status === 'READY' ? item.trend.data.map(bucket => ({ ...bucket, total: 0, succeeded: 0, failed: 0 })) : [] }, myTasks: { status: 'READY', data: [] },
+          trend: { status: 'READY', data: item.trend.status === 'READY' ? item.trend.data.map(bucket => ({ ...bucket, total: 0, timedOut: 0, succeeded: 0, failed: 0 })) : [] }, myTasks: { status: 'READY', data: [] },
           nodes: item.nodes.status === 'READY' ? { status: 'READY', data: { total: 1, unavailable: 1, items: item.nodes.data.items.filter(node => !node.acceptsNewTasks) } } : item.nodes,
           attention: item.attention.status === 'READY' ? { ...item.attention, data: { ...item.attention.data, items: item.attention.data.items.filter(entry => entry.kind === 'NODE_UNAVAILABLE') } } : item.attention }
       }
@@ -48,14 +49,14 @@ async function fixture(page: Page, initial: Mode = 'ready') {
       }
       return route.fulfill({ json: { requestId: 'synthetic-overview-request', item: mode === 'invalid' ? { ...item, secret: 'synthetic-invalid-field' } : item } })
     }
-    if (path === '/api/v1/tasks/filter-options') return route.fulfill({ json: { dataSources: [], nodes: [], creators: [], environments: [], creatorFilterAvailable: false } })
-    if (path === '/api/v1/tasks') {
+    if (path === '/api/v2/tasks/filter-options') return route.fulfill({ json: { dataSources: [], nodes: [], creators: [], environments: [], creatorFilterAvailable: false } })
+    if (path === '/api/v2/tasks') {
       if (taskMode !== 'ready') return route.fulfill({ status: taskMode === 'denied' ? 403 : 503, json: { error: { code: 'SYNTHETIC_LIST_UNAVAILABLE', message: 'synthetic-only' } } })
       if (!url.searchParams.get('finishedFrom')) return route.fulfill({ json: { items: [], totalPages: 0 } })
       const cursor = url.searchParams.get('cursor'), state = url.searchParams.get('state') || 'SUCCEEDED'
       return route.fulfill({ json: { items: [overviewAnalysisTask(cursor ? 'second-page' : 'first-page', state, url.searchParams.get('finishedFrom')!)], totalPages: 2, ...(cursor ? {} : { nextCursor: 'synthetic-next' }) } })
     }
-    if (path === '/api/v1/execution-nodes') return route.fulfill({ json: { items: [] } })
+    if (path === '/api/v2/execution-nodes') return route.fulfill({ json: { items: [] } })
     return route.fulfill({ json: { items: [] } })
   })
   return { setMode: (next: Mode) => { mode = next }, setTaskMode: (next: typeof taskMode) => { taskMode = next }, get calls() { return calls }, requests }
@@ -109,7 +110,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
     await expect(page.locator('svg g.trend-succeeded')).toHaveCount(0)
     await page.getByRole('button', { name: '成功', exact: true }).click()
     await page.getByText('最近 7 天', { exact: true }).click()
-    await expect.poll(() => model.requests.some(request => request.includes('/api/v1/overview?range=7d'))).toBe(true)
+    await expect.poll(() => model.requests.some(request => request.includes('/api/v2/overview?range=7d'))).toBe(true)
     await expect(page.locator('.overview-trend-chart')).toHaveAttribute('data-bucket-count', '7')
     await expect(page.locator('.overview-trend-hit')).toHaveCount(7)
     expect(await page.getByRole('region', { name: '任务结果趋势内容', exact: true }).evaluate(element => element.scrollHeight <= element.clientHeight), '常规视口完整呈现曲线、图例和时间窗口').toBe(true)
@@ -119,7 +120,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await page.getByRole('button', { name: '查看趋势统计口径', exact: true }).focus()
     await expect(page.getByRole('tooltip')).toHaveCount(1)
-    await expect(page.getByRole('tooltip')).toContainText('终态总数包含成功、失败和已取消')
+    await expect(page.getByRole('tooltip')).toContainText('终态总数包含成功、失败、已取消和已超时')
     await page.getByRole('heading', { name: '首页', exact: true }).click()
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     // 先记录真实首屏；全页截图不能证明固定外壳中的首屏布局。
@@ -165,7 +166,7 @@ test('可信空态保留固定区域并突出节点阻断，过期与未知采�
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('overview-quiet-1440.png'), fullPage: false })
 
-  await page.route('**/api/v1/overview?*', route => {
+  await page.route('**/api/v2/overview?*', route => {
     const source = overviewFixture()
     const item: OverviewSnapshot = { ...source, nodes: source.nodes.status === 'READY' ? { status: 'READY', data: { ...source.nodes.data, items: source.nodes.data.items.map((node, index) => {
       if (index !== 0) return node
@@ -211,10 +212,10 @@ test('摘要区在空态、长内容、失败和受限往返时保持高度及�
     if (mode === 'long') await page.screenshot({ path: info.outputPath('overview-fixed-long-1440.png'), fullPage: false })
   }
   const trend = page.getByRole('region', { name: '任务结果趋势', exact: true })
-  for (const label of ['终态总数', '成功', '失败']) await trend.getByRole('button', { name: label, exact: true }).click()
+  for (const label of ['终态总数', '成功', '失败', '已超时']) await trend.getByRole('button', { name: label, exact: true }).click()
   await expect(trend.getByRole('status')).toContainText('所有系列已隐藏')
   expect((await trend.boundingBox())!.height).toBe(initial[0]!.height)
-  for (const label of ['终态总数', '成功', '失败']) await trend.getByRole('button', { name: label, exact: true }).click()
+  for (const label of ['终态总数', '成功', '失败', '已超时']) await trend.getByRole('button', { name: label, exact: true }).click()
   await page.setViewportSize({ width: 1920, height: 1080 })
   await trend.scrollIntoViewIfNeeded()
   const trendBody = page.getByRole('region', { name: '任务结果趋势内容', exact: true })
@@ -270,9 +271,9 @@ for (const width of [1440, 720]) {
 test('OCP 参考结构：四张指标卡、趋势与关注并列、通栏明细保留同一快照', async ({ page }) => {
   await fixture(page)
   await page.goto('/')
+  await expect(page.locator('.overview-metric-card')).toHaveCount(4)
   const headings = await page.locator('.overview-workspace h2').allTextContents()
   expect(headings).toEqual(['运行状态', '任务结果趋势', '需要关注', '我的任务', '执行节点'])
-  await expect(page.locator('.overview-metric-card')).toHaveCount(4)
   const trend = await page.getByRole('region', { name: '任务结果趋势', exact: true }).boundingBox()
   const attentionBox = await page.getByRole('region', { name: '需要关注', exact: true }).boundingBox()
   expect(trend!.y).toBe(attentionBox!.y)
@@ -304,7 +305,7 @@ test('指标按精确状态和 UTC 终态时间下钻，条件可见且可移除
   await expect(page).toHaveURL(/state=FAILED/)
   await expect(page).toHaveURL(/finishedFrom=/)
   await expect(page.getByText(/终态时间（UTC，含起点、不含终点）/)).toBeVisible()
-  await expect.poll(() => model.requests.some(value => value.includes('/api/v1/tasks?') && value.includes('finishedFrom=') && value.includes('finishedTo='))).toBe(true)
+  await expect.poll(() => model.requests.some(value => value.includes('/api/v2/tasks?') && value.includes('finishedFrom=') && value.includes('finishedTo='))).toBe(true)
   await page.getByRole('button', { name: /移除筛选 终态时间/ }).click()
   await expect(page).not.toHaveURL(/finishedFrom=/)
 })
@@ -323,7 +324,7 @@ test('趋势绘图与 Ant 命中区分离，键盘在独立弹窗按同一桶和
   await expect(dialog).toBeVisible()
   await dialog.getByRole('radiogroup', { name: '分析任务状态' }).getByText('失败', { exact: true }).click()
   const from = label!.slice(3, 22).replace(' ', 'T')
-  await expect.poll(() => model.requests.some(request => { const url = new URL(request.split(' ')[1]!, 'http://synthetic.invalid'); return url.pathname === '/api/v1/tasks' && url.searchParams.get('state') === 'FAILED' && (url.searchParams.get('finishedFrom') ?? '').startsWith(from) })).toBe(true)
+  await expect.poll(() => model.requests.some(request => { const url = new URL(request.split(' ')[1]!, 'http://synthetic.invalid'); return url.pathname === '/api/v2/tasks' && url.searchParams.get('state') === 'FAILED' && (url.searchParams.get('finishedFrom') ?? '').startsWith(from) })).toBe(true)
   await expect(dialog.getByRole('table', { name: '趋势下钻任务列表' })).toBeVisible()
   const link = dialog.getByRole('link', { name: /任务详情（新标签页）/ })
   await expect(link).toHaveAttribute('target', '_blank')
@@ -343,7 +344,7 @@ test('趋势范围分析弹窗带入完整终态窗口且不附加状态', async
   await page.goto('/')
   await page.getByRole('button', { name: '查看对应任务', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '任务结果分析' })).toBeVisible()
-  await expect.poll(() => model.requests.some(request => request.includes('/api/v1/tasks?') && request.includes('finishedFrom=') && request.includes('finishedTo=') && !request.includes('state='))).toBe(true)
+  await expect.poll(() => model.requests.some(request => request.includes('/api/v2/tasks?') && request.includes('finishedFrom=') && request.includes('finishedTo=') && !request.includes('state='))).toBe(true)
   await expect(page).toHaveURL(/\/$/)
 })
 
@@ -368,7 +369,7 @@ test('分析弹窗关闭重开后迟到任务不覆盖新会话', async ({ page 
   await fixture(page)
   let release!: () => void, reads = 0
   const pending = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/api/v1/tasks?*', async route => {
+  await page.route('**/api/v2/tasks?*', async route => {
     reads++
     if (reads === 1) { await pending; return route.fulfill({ json: { items: [overviewAnalysisTask('late-old')], totalPages: 1 } }) }
     return route.fulfill({ json: { items: [overviewAnalysisTask('latest-visible')], totalPages: 1 } })
@@ -438,7 +439,7 @@ test('分析刷新失败保留可信行，授权失效同步清理全页快照�
 
 test('分析可信空结果保留窗口和筛选，不挂空表或误报失败', async ({ page }, info) => {
   await fixture(page)
-  await page.route('**/api/v1/tasks?*', route => route.fulfill({ json: { items: [], totalPages: 0 } }))
+  await page.route('**/api/v2/tasks?*', route => route.fulfill({ json: { items: [], totalPages: 0 } }))
   await page.goto('/'); await page.getByRole('button', { name: '查看对应任务', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '任务结果分析', exact: true })
   await expect(dialog.getByText('该时段与状态下暂无可查看的任务')).toBeVisible()
@@ -452,10 +453,10 @@ test('非法终态窗口在原条件处说明且不发送任务读取', async ({
   const model = await fixture(page)
   await page.goto('/tasks?finishedFrom=2026-10-23T01:00:00Z&finishedTo=2026-10-23T01:00:00Z')
   await expect(page.getByText('终态时间的起点必须早于终点。', { exact: true })).toBeVisible()
-  expect(model.requests.some(value => value.includes('/api/v1/tasks?'))).toBe(false)
+  expect(model.requests.some(value => value.includes('/api/v2/tasks?'))).toBe(false)
   await page.getByRole('button', { name: /移除筛选 终态时间/ }).click()
   await expect(page).not.toHaveURL(/finishedFrom=/)
-  await expect.poll(() => model.requests.some(value => value.includes('/api/v1/tasks?'))).toBe(true)
+  await expect.poll(() => model.requests.some(value => value.includes('/api/v2/tasks?'))).toBe(true)
 })
 
 for (const mode of ['empty', 'partial', 'invalid', 'stale', 'denied'] as const) {
@@ -475,7 +476,7 @@ for (const mode of ['empty', 'partial', 'invalid', 'stale', 'denied'] as const) 
       await expect(page.getByRole('button', { name: '重试趋势', exact: true })).toBeVisible()
       await expect(page.getByText('最近异常事实暂不可用，不能据此认定没有异常。')).toBeVisible()
     } else if (mode === 'invalid') {
-      await expect(page.getByText('首页快照无法校验，请核对网页与控制面版本后重试。')).toBeVisible()
+      await expect(page.getByText('首页快照无法校验，请核对网页与服务端版本后重试。')).toBeVisible()
       await expect(page.getByRole('heading', { name: '需要关注' })).toHaveCount(0)
       await expect(page.getByText('synthetic-invalid-field')).toHaveCount(0)
     } else if (mode === 'stale') {
@@ -520,7 +521,7 @@ test('范围读取期间保留整份旧快照并说明旧范围，重复刷新�
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   let calls = 0
-  await page.route('**/api/v1/overview?range=7d', async route => { calls++; await pending; await route.fulfill({ json: { item: overviewFixture(new Date(), '7d') } }) })
+  await page.route('**/api/v2/overview?range=7d', async route => { calls++; await pending; await route.fulfill({ json: { item: overviewFixture(new Date(), '7d') } }) })
   await page.getByText('最近 7 天', { exact: true }).click()
   await expect(page.getByText('所选时间范围尚未取得，当前仍显示最近 24 小时的完整快照。')).toBeVisible()
   await expect(page.getByRole('button', { name: '运行中任务 2 个，查看任务' })).toBeVisible()
@@ -547,7 +548,7 @@ test('首页原生 200% 缩放下刷新和趋势键盘操作可达', async ({ br
     page.on('pageerror', error => errors.push(error.message))
     await fixture(page)
     // 跟随当前项目的隔离端口，避免与其他会话占用的默认端口耦合。
-    const origin = new URL(String(info.project.use.baseURL ?? 'http://127.0.0.1:15174')).host
+    const origin = new URL(String(info.project.use.baseURL ?? platformTestOrigin())).host
     await page.goto(`http://${origin}/`)
     await expect(page.getByRole('button', { name: '运行中任务 2 个，查看任务' })).toBeVisible()
     const before = await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))
@@ -622,7 +623,7 @@ test('初次加载保留骨架且不展示猜测指标', async ({ page }, info) 
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   let requests = 0
-  await page.route('**/api/v1/overview?range=24h', async route => { requests++; await pending; await route.fulfill({ json: { item: overviewFixture() } }) })
+  await page.route('**/api/v2/overview?range=24h', async route => { requests++; await pending; await route.fulfill({ json: { item: overviewFixture() } }) })
   await page.goto('/')
   await expect(page.locator('.ant-skeleton')).toBeVisible()
   await expect(page.getByRole('button', { name: /刷新中/ })).toBeDisabled()

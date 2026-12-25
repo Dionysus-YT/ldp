@@ -8,11 +8,11 @@ import (
 func Test首页只读快照与受限分区契约(t *testing.T) {
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
-	operation := object(t, object(t, paths, "/api/v1/overview"), "get")
+	operation := object(t, object(t, paths, "/api/v2/overview"), "get")
 	if operation["operationId"] != "getOverviewSnapshot" {
 		t.Fatal("首页只读入口缺失")
 	}
-	if len(object(t, paths, "/api/v1/overview")) != 1 {
+	if len(object(t, paths, "/api/v2/overview")) != 1 {
 		t.Fatal("首页不应提供写操作")
 	}
 	schemas := object(t, object(t, spec, "components"), "schemas")
@@ -39,7 +39,7 @@ func Test首页只读快照与受限分区契约(t *testing.T) {
 			}
 		}
 	}
-	parameters := object(t, object(t, paths, "/api/v1/tasks"), "get")["parameters"].([]any)
+	parameters := object(t, object(t, paths, "/api/v2/tasks"), "get")["parameters"].([]any)
 	seen := map[string]bool{}
 	for _, parameter := range parameters {
 		if name, ok := parameter.(map[string]any)["name"].(string); ok {

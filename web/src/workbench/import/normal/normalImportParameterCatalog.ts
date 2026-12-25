@@ -7,10 +7,11 @@ interface ParameterDetail { label: string; description: string }
 
 // 新建任务只列本轮适用参数；完整 help 的研究基线与排除理由保留在参数映射文档。
 const groups: readonly ParameterGroup[] = [
-  { names: 'host port user password database no-sys sys-user sys-password character-set session-config', step: normalImportSteps.source, placement: 'derived', reason: '由受管数据源与安全上下文负责；本轮不读取秘密、生成连接参数或提供任务级覆盖。' },
+  { names: 'host port user password no-sys sys-user sys-password character-set session-config', step: normalImportSteps.source, placement: 'derived', reason: '由受管数据源与安全上下文负责；本轮不读取秘密、生成连接参数或提供任务级覆盖。' },
   { names: 'file-path file-suffix file-encoding file-regular-expression log-path', step: normalImportSteps.input, placement: 'input', reason: '本地输入配置；文件事实尚未检查。' },
   { names: 'ddl csv sql cut', step: normalImportSteps.input, placement: 'input', reason: '导入内容独立单选，数据文件仅配置 CSV、CUT 或 SQL。' },
   { names: 'column-quote column-separator column-splitter line-separator escape-character skip-header skip-footer ignore-escape trail-delimiter with-trim null-string empty-string compress compression-algo compression-level date-format default-date', step: normalImportSteps.input, placement: 'input', reason: '格式适用时可配置；非活动格式只暂存，不参与配置。' },
+  { names: 'database', step: normalImportSteps.objects, placement: 'input', reason: '必填，可覆盖数据源的默认数据库或 Schema。' },
   { names: 'all table table-group view trigger obj-user role sequence synonym type type-body package package-body function procedure exclude-table ctl-path auto-column-mapping include-column-names exclude-column-names exclude-data-types', step: normalImportSteps.objects, placement: 'input', reason: '按内容、格式与兼容模式显示；对象和映射均未实测。' },
   { names: 'max-discards max-errors strict thread rw batch block-size max-tps max-wait-timeout mem nls-date-format nls-timestamp-format nls-timestamp-tz-format compat-mode replace-data replace-object truncate-table delete-from-table', step: normalImportSteps.execution, placement: 'input', reason: '仅保留当前适用的执行配置；实际资源与行为仍须预检查。' },
   { names: 'yes', step: normalImportSteps.review, placement: 'derived', reason: '只能由服务端在冻结快照的等价确认后派生；本地阅读确认不生成 yes。' },
@@ -18,7 +19,7 @@ const groups: readonly ParameterGroup[] = [
 
 // 字段提示与目录共用含义，避免同一参数在不同入口出现两套解释。
 const details: Record<string, ParameterDetail> = {
-  host: { label: '连接地址', description: '目标数据源的 ODP 地址；由受管连接上下文提供。' },
+  host: { label: '连接地址', description: '目标数据源的连接地址；由受管连接上下文提供。' },
   port: { label: 'SQL 端口', description: '目标数据源的 SQL 连接端口，不是旁路 RPC 端口。' },
   user: { label: '数据库账号', description: '目标数据源的完整数据库账号，由受管连接上下文提供。' },
   password: { label: '数据库凭据', description: '由安全凭据通道短时解析；页面、配置摘要和命令预览不得展示秘密。' },
@@ -28,7 +29,7 @@ const details: Record<string, ParameterDetail> = {
   'sys-password': { label: 'sys 凭据', description: '适用连接上下文中的 sys 凭据，遵守与数据库凭据相同的秘密边界。' },
   'character-set': { label: '连接字符集', description: '属于数据源的连接上下文；与输入文件编码不同，本页不提供任务级覆盖。' },
   'session-config': { label: '受管会话配置', description: '属于受管连接上下文，不接受任务内任意会话配置文件或 SQL。' },
-  'file-path': { label: '文件或目录路径', description: '执行节点上的本地输入路径，原样传递；存在性、可读性与文件匹配仍须节点检查。' },
+  'file-path': { label: '文件或目录路径', description: '填写执行节点上的本地路径。Windows 路径统一为反斜杠格式，文件可读性和匹配范围由节点检查。' },
   'file-suffix': { label: '文件后缀', description: '筛选需要导入的文件后缀；留空沿用当前内容和格式的工具默认值。' },
   'file-encoding': { label: '文件编码', description: '读取输入文件时使用的编码；留空继承 UTF-8，不修改数据库连接字符集。' },
   'file-regular-expression': { label: '文件正则', description: '筛选输入目录内的文件名；填写正则不表示已经发现有效文件。' },
@@ -102,6 +103,6 @@ export function normalImportParameterRows(form: NormalImportForm, compatibilityM
     if (fields && entry.name === 'ctl-path' && fields.mapping !== 'CONTROL') reason = '当前非活动；需要选择控制文件映射。'
     if (fields && ['compression-algo', 'compression-level'].includes(entry.name) && traits.compressedInput && !fields.compress) reason = '当前非活动；需要启用压缩输入。'
     if (fields && entry.name === 'compression-level' && ['gzip', 'snappy'].includes(fields.compressionAlgo)) reason = '当前算法不使用压缩等级，原等级已清除。'
-    return { ...entry, placement: entry.name === 'database' ? 'input' : entry.placement, reason }
+    return { ...entry, reason }
   })
 }

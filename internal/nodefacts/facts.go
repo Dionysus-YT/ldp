@@ -21,7 +21,7 @@ type RuntimeVersions struct {
 }
 
 // ActiveExecution 只包含本机 Worker 当前持有的执行与租约标识。
-// LastEventSeq 是本地已尝试发出的序号，不能当作控制面已接受事件或最终状态。
+// LastEventSeq 是本地已尝试发出的序号，不能当作服务端已接受事件或最终状态。
 type ActiveExecution struct {
 	ExecutionID  string `json:"executionId"`
 	LeaseID      string `json:"leaseId"`
@@ -49,7 +49,7 @@ var idPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_\-]{0,255}$`)
 // ValidVersion 限制安装元数据为纯版本标识，拒绝路径、命令、多行及任意工具输出。
 func ValidVersion(version string) bool { return versionPattern.MatchString(version) }
 
-// Validate 在 Agent 发送和控制面持久化两端复用相同的边界。
+// Validate 在 Agent 发送和服务端持久化两端复用相同的边界。
 func Validate(startedAt *time.Time, observedAt time.Time, versions *RuntimeVersions, executions *ExecutionObservation, queue *LogQueue) error {
 	invalid := errors.New("node diagnostic facts are invalid")
 	if startedAt != nil && (startedAt.IsZero() || startedAt.After(observedAt)) {

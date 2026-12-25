@@ -12,7 +12,7 @@ describe('普通日志策略严格解码与传输', () => {
     const api = createLogRetentionApi({ read, write }), controller = new AbortController(), body = { retentionDays: 7, reason: '合成验证', confirmed: true }
     await api.getLogRetention(controller.signal)
     await expect(api.changeLogRetention(1, body, 'synthetic-key', controller.signal)).resolves.toEqual({ revision: 2, changed: true, replayed: true })
-    expect(write).toHaveBeenCalledWith('/api/v1/settings/log-retention', body, 1, 'synthetic-key', controller.signal)
+    expect(write).toHaveBeenCalledWith('/api/v2/settings/log-retention', body, 1, 'synthetic-key', controller.signal)
     write.mockResolvedValueOnce({ item: { revision: 3, changed: true, replayed: false } })
     await expect(api.changeLogRetention(1, body, 'synthetic-key')).rejects.toMatchObject({ code: 'RESPONSE_INVALID' })
   })

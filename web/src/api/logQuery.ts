@@ -41,9 +41,9 @@ export function parseLogContext(value: unknown): LogContext {
 }
 export function createLogQueryApi(transport: { read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>>; write(path: string, body: unknown, signal?: AbortSignal): Promise<Record<string, unknown>>; download(path: string, body: unknown, signal?: AbortSignal): Promise<Blob> }): LogQueryApi {
   return {
-    async queryTaskLogs(filter, cursor, signal) { const q = new URLSearchParams({ ...filter, limit: String(filter.limit), ...(cursor ? { cursor } : {}) }); return parseLogPage((await transport.read(`/api/v1/logs/tasks?${q}`, signal)).item) },
-    async getLogContext(token, signal) { return parseLogContext((await transport.read(`/api/v1/logs/task-context?${new URLSearchParams({ token })}`, signal)).item) },
-    async copyLogContext(token, signal) { const r = await transport.write('/api/v1/logs/task-context:copy', { token }, signal); return string(r.text, 28 * 1024 * 1024) },
-    downloadTaskLogs: (token, fullTask, signal) => transport.download('/api/v1/logs/tasks:download', { token, fullTask }, signal),
+    async queryTaskLogs(filter, cursor, signal) { const q = new URLSearchParams({ ...filter, limit: String(filter.limit), ...(cursor ? { cursor } : {}) }); return parseLogPage((await transport.read(`/api/v2/logs/tasks?${q}`, signal)).item) },
+    async getLogContext(token, signal) { return parseLogContext((await transport.read(`/api/v2/logs/task-context?${new URLSearchParams({ token })}`, signal)).item) },
+    async copyLogContext(token, signal) { const r = await transport.write('/api/v2/logs/task-context:copy', { token }, signal); return string(r.text, 28 * 1024 * 1024) },
+    downloadTaskLogs: (token, fullTask, signal) => transport.download('/api/v2/logs/tasks:download', { token, fullTask }, signal),
   }
 }

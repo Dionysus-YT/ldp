@@ -17,7 +17,7 @@ interface Transport {
   read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>>
   write(path: string, body: LogRetentionWrite, revision: number, key: string, signal?: AbortSignal): Promise<Record<string, unknown>>
 }
-const path = '/api/v1/settings/log-retention'
+const path = '/api/v2/settings/log-retention'
 function invalid(): never { throw { status: 502, code: 'RESPONSE_INVALID', message: '普通日志策略响应无法校验，请核对版本后重试。', retryable: false, conflict: false, fieldErrors: [] } }
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.keys(value).some(key => !keys.includes(key))) invalid()

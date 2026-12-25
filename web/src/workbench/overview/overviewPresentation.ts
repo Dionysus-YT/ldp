@@ -18,7 +18,7 @@ export function overviewMetricLink(key: keyof OverviewMetrics, snapshot: Overvie
 }
 
 export function overviewAttentionLink(item: OverviewAttentionItem): RouteLocationRaw {
-  return item.kind === 'TASK_FAILED' ? { name: 'task-detail', params: { id: item.objectId } } : { name: 'node-detail', params: { id: item.objectId } }
+  return item.kind !== 'NODE_UNAVAILABLE' ? { name: 'task-detail', params: { id: item.objectId } } : { name: 'node-detail', params: { id: item.objectId } }
 }
 
 export const overviewMetricLabels: Readonly<Record<keyof OverviewMetrics, string>> = {

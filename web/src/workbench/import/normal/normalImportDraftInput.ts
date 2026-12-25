@@ -2,7 +2,7 @@ import type { NormalImportConfig } from '@/api/normalImport'
 import { initialNormalImportForm, type NormalImportForm } from './normalImportForm'
 import type { projectNormalImport } from './normalImportRules'
 
-// 保存只投影当前活动格式；引用事实由控制面重新读取，不由浏览器提交。
+// 保存只投影当前活动格式；引用事实由服务端重新读取，不由浏览器提交。
 export function normalImportDraftInput(p: ReturnType<typeof projectNormalImport>): NormalImportConfig {
   return {
     dataSourceId: p.dataSourceId, nodeId: p.nodeId, database: p.database, filePath: p.filePath,

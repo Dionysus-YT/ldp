@@ -3,10 +3,29 @@ import type { NormalImportCheck } from '@/api/normalImport'
 import { normalImportBlockingSummary, normalImportPrecheckFixAction, normalImportPrecheckPresentation } from './normalImportPrecheckPresentation'
 
 function check(status: NormalImportCheck['status'] = 'FAILED'): NormalImportCheck {
-  return { id: 'check', draftId: 'draft', draftRevision: 1, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status, integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', executionEnabled: false, results: [] }
+  return { id: 'check', draftId: 'draft', draftRevision: 1, configFingerprint: 'a'.repeat(64), checkKind: 'NORMAL_IMPORT_PREFLIGHT', status, integrityStatus: 'COMPLETE', validUntil: '2099-01-01T00:00:00Z', results: [] }
 }
 
 describe('普通导入预检查反馈', () => {
+  it('文件集合不完整时只引导修改输入，三项数据库检查均未执行', () => {
+    const report = check()
+    report.results = ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING'].map(name => {
+      if (name === 'INPUT_FILES') return { check: name, status: 'FAILED', evidenceCode: 'IMPORT_INPUT_SET_INCOMPLETE' }
+      if (name === 'TOOL_ENVIRONMENT' || name === 'NODE_RESOURCE') return { check: name, status: 'PASSED', evidenceCode: 'SYNTHETIC_OK' }
+      return { check: name, status: 'UNKNOWN', evidenceCode: 'PRECHECK_BLOCKED_BY_INPUT_FILES' }
+    })
+    expect(normalImportBlockingSummary(report)).toBe('1 项未通过，3 项因前置条件未执行')
+    for (const result of report.results.filter(item => item.status === 'UNKNOWN')) {
+      expect(normalImportPrecheckPresentation(report, result, false)).toMatchObject({ text: '前置阻断，未执行', detail: expect.stringContaining('文件清单') })
+      expect(normalImportPrecheckFixAction(report, result, false)).toBeUndefined()
+    }
+    const files = report.results[4]!
+    expect(normalImportPrecheckPresentation(report, files, false).detail).toContain('-schema.sql')
+    expect(normalImportPrecheckPresentation(report, { ...files, evidenceCode: 'IMPORT_INPUT_PATH_UNAVAILABLE' }, false).detail).toContain('路径拼写')
+    expect(normalImportPrecheckFixAction(report, files, false)).toMatchObject({ target: 'STEP', step: 2 })
+    expect(normalImportPrecheckPresentation(report, { ...files, evidenceCode: 'IMPORT_REJECTED' }, false).detail).toContain('文件可读性')
+  })
+
   it('权限缺项、无法展开授权、DDL 未识别与目标结构问题分别解释', () => {
     for (const [name, status, code, detail] of [
       ['NODE_RESOURCE', 'FAILED', 'IMPORT_JVM_HEAP_TOO_SMALL', '700 MiB'],

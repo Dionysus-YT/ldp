@@ -6,6 +6,12 @@ const EvidenceNormalImportProbeNotConfigured = "NORMAL_IMPORT_PROBE_NOT_CONFIGUR
 // EvidenceImportJVMHeapTooSmall 表示数据导入堆低于固定工具下限，与节点额度不足分开呈现。
 const EvidenceImportJVMHeapTooSmall = "IMPORT_JVM_HEAP_TOO_SMALL"
 
+const (
+	EvidenceImportInputIncomplete = "IMPORT_INPUT_SET_INCOMPLETE"
+	EvidenceImportPathUnavailable = "IMPORT_INPUT_PATH_UNAVAILABLE"
+	EvidenceBlockedByInputFiles   = "PRECHECK_BLOCKED_BY_INPUT_FILES"
+)
+
 // NormalImportChecks 返回独立导入检查清单；文件发现不能替代完整预检查。
 func NormalImportChecks(kind string) []string {
 	if kind == "NORMAL_IMPORT_FILES" {
@@ -29,6 +35,11 @@ func init() {
 		if check != "INPUT_FILES" {
 			allowedEvidenceCodes[check]["UNKNOWN"][EvidenceNormalImportProbeNotConfigured] = struct{}{}
 		}
+	}
+	allowedEvidenceCodes["INPUT_FILES"]["FAILED"][EvidenceImportInputIncomplete] = struct{}{}
+	allowedEvidenceCodes["INPUT_FILES"]["FAILED"][EvidenceImportPathUnavailable] = struct{}{}
+	for _, check := range []string{"DATABASE_CONNECTIVITY", "WRITE_ACCESS", "INPUT_MAPPING"} {
+		allowedEvidenceCodes[check]["UNKNOWN"][EvidenceBlockedByInputFiles] = struct{}{}
 	}
 	allowedEvidenceCodes["WRITE_ACCESS"]["FAILED"]["IMPORT_WRITE_PERMISSION_REJECTED"] = struct{}{}
 	allowedEvidenceCodes["WRITE_ACCESS"]["UNKNOWN"]["IMPORT_WRITE_PERMISSION_UNAVAILABLE"] = struct{}{}

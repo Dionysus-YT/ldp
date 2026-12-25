@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 // DefinitionObject 是已完整识别的对象权限事实，不携带 SQL 或过程体。

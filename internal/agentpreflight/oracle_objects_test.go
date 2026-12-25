@@ -3,7 +3,7 @@ package agentpreflight
 import (
 	"testing"
 
-	"ob-data-orch/internal/exportobject"
+	"ldp/internal/exportobject"
 )
 
 func TestOracle十类冻结对象仅允许结构内容(t *testing.T) {

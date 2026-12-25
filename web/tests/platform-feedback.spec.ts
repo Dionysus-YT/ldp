@@ -21,8 +21,8 @@ async function navigate(page: Page, path: string) {
 test('节点启用短时确认，预检查边界保留且读取不重放成功', async ({ page }, info) => {
   await mockFacts(page)
   let current = { ...node }
-  await page.route('**/api/v1/execution-nodes/synthetic-feedback-node', route => route.fulfill({ json: { item: current } }))
-  await page.route('**/api/v1/execution-nodes/synthetic-feedback-node:enable', route => {
+  await page.route('**/api/v2/execution-nodes/synthetic-feedback-node', route => route.fulfill({ json: { item: current } }))
+  await page.route('**/api/v2/execution-nodes/synthetic-feedback-node:enable', route => {
     current = { ...current, managementState: 'ENABLED', acceptsNewTasks: true, unavailableReasons: [], revision: 2 }
     return route.fulfill({ json: { item: current } })
   })
@@ -39,43 +39,32 @@ test('节点启用短时确认，预检查边界保留且读取不重放成功',
   await expect(notice).toHaveCount(0)
 })
 
-test('注册码复制失败持久警示，成功短时确认且关闭清除', async ({ page }) => {
+test('批准失败保留错误提示，授权失效立即清除申请', async ({ page }) => {
   await mockFacts(page)
-  await page.addInitScript(() => {
-    Reflect.set(window, 'syntheticCopyDenied', true)
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-      writeText: async () => { if (Reflect.get(window, 'syntheticCopyDenied')) throw new Error('synthetic-denied') },
-    } })
-  })
-  await page.route('**/api/v1/execution-nodes/synthetic-feedback-node', route => route.fulfill({ json: { item: { ...node, agentAssociationStatus: 'PENDING', heartbeatStatus: 'NEVER_CONNECTED', lastHeartbeatAt: null, environmentStatus: 'NOT_CHECKED', capacityStatus: 'UNKNOWN', unavailableReasons: ['AGENT_ASSOCIATION_REQUIRED'] } } }))
-  await page.route('**/api/v1/execution-nodes/synthetic-feedback-node:enrollments', route => route.fulfill({ status: 201, json: {
-    requestId: 'synthetic-request', enrollmentId: 'synthetic-enrollment', nodeId: node.id,
-    enrollmentMaterial: 'synthetic-only-material', expiresAt: '2099-01-01T00:00:00Z', displayedOnce: true,
-  } }))
-  await page.goto('/nodes/synthetic-feedback-node')
-  await page.getByRole('button', { name: '生成一次性注册码', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: '复制注册码', exact: true }).click()
-  const error = dialog.locator('.ant-alert-error').filter({ hasText: '注册码复制失败，请手动选择复制。' })
-  await expect(error).toBeVisible()
-  await page.waitForTimeout(3200)
-  await expect(error).toBeVisible()
-  await page.evaluate(() => Reflect.set(window, 'syntheticCopyDenied', false))
-  await dialog.getByRole('button', { name: '复制注册码', exact: true }).click()
-  await expect(error).toHaveCount(0)
-  const message = page.locator('.ant-message')
-  await expect(message.getByText('注册码已复制。', { exact: true })).toBeVisible()
-  await expect(message).not.toContainText('synthetic-only-material')
-  await navigate(page, '/settings')
-  await expect(message.getByText('注册码已复制。', { exact: true })).toHaveCount(0)
+  await page.route('**/api/v2/agent-admissions', route => route.fulfill({ json: { items: [{ id: 'req', hostname: 'host-a', code: '123456789A', sourceIp: '127.0.0.1', platform: 'WINDOWS_AMD64' }] } }))
+  let status = 409
+  await page.route('**/api/v2/agent-admissions/req:approve', route => route.fulfill({ status, json: { code: 'ADMISSION_CHANGED', message: '合成错误' } }))
+  await page.goto('/nodes')
+  await page.getByRole('tab', { name: /待接入申请/ }).click()
+  const button = page.getByRole('button', { name: '确认接入' })
+  await button.click()
+  await expect(page.getByText(/申请已处理或机器已离线/)).toBeVisible()
+  status = 403
+  await button.click()
+  await expect(page.getByText('123456789A', { exact: true })).toHaveCount(0)
+  await expect(button).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '下载 Agent' })).toHaveCount(0)
+  await expect(page.getByRole('group', { name: '节点软件下载' })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: /待接入申请/ })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: '执行节点列表' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('模板重复成功替换同一提示，离开页面不保留旧成功', async ({ page }) => {
   await mockFacts(page)
   let revision = 1
   const template = { id: 'synthetic-template', taskType: 'OBDUMPER_EXPORT', displayName: '合成初始模板', revision, capabilityVersion: 'synthetic-capability', configFingerprint: 'synthetic-fingerprint', createdAt: time, updatedAt: time }
-  await page.route('**/api/v1/config-templates', route => route.fulfill({ json: { items: [template] } }))
-  await page.route('**/api/v1/config-templates/synthetic-template', route => route.fulfill({ json: { revision: ++revision } }))
+  await page.route('**/api/v2/config-templates', route => route.fulfill({ json: { items: [template] } }))
+  await page.route('**/api/v2/config-templates/synthetic-template', route => route.fulfill({ json: { revision: ++revision } }))
   await page.goto('/templates')
   for (const name of ['合成新模板', '合成初始模板', '合成新模板']) {
     await page.getByRole('button', { name: '改名', exact: true }).click()
@@ -89,9 +78,9 @@ test('模板重复成功替换同一提示，离开页面不保留旧成功', as
 })
 
 for (const [path, endpoint, title] of [
-  ['/tasks', '/api/v1/tasks', '无法加载任务列表'],
-  ['/templates', '/api/v1/config-templates', '操作未完成'],
-  ['/settings/storage-credentials', '/api/v1/storage-credentials', '无法加载存储凭据'],
+  ['/tasks', '/api/v2/tasks', '无法加载任务列表'],
+  ['/templates', '/api/v2/config-templates', '操作未完成'],
+  ['/settings/storage-credentials', '/api/v2/storage-credentials', '无法加载存储凭据'],
 ]) test(`${title}使用持久 Ant Alert`, async ({ page }) => {
   await mockFacts(page)
   await page.route(`**${endpoint}*`, route => route.fulfill({ status: 503, json: { code: 'SYNTHETIC_UNAVAILABLE' } }))
@@ -105,7 +94,7 @@ for (const [path, endpoint, title] of [
 })
 
 test('数据源解析重复成功可感知，关闭编辑会话清除短时提示', async ({ page }) => {
-  await page.route('**/api/v1/**', route => route.abort())
+  await page.route('**/api/v2/**', route => route.abort())
   await page.goto('/data-sources?uiFixture=data-sources')
   await page.getByRole('button', { name: 'Production finance reporting', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: '编辑数据源', exact: true })

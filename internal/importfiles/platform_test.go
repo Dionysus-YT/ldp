@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
 
 func TestCUT换行严格匹配与平台默认不修改输入配置(t *testing.T) {

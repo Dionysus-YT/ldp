@@ -8,10 +8,10 @@ export type LogMode = 'ready' | 'denied' | 'error' | 'invalid' | 'empty' | 'not-
 export async function logQueryFixture(page: Page, initial: LogMode = 'ready') {
   let mode = initial, downloadError = false
   const queries: URL[] = [], contexts: string[] = [], actions: { path: string; body: Record<string, unknown>; csrf: string | undefined }[] = []
-  await page.route('**/api/v1/logs/**', async route => {
+  await page.route('**/api/v2/logs/**', async route => {
     const req = route.request(), url = new URL(req.url())
-    if (url.pathname === '/api/v1/logs/audit-access') return route.fulfill({ json: { allowed: false } })
-    if (url.pathname === '/api/v1/logs/tasks') {
+    if (url.pathname === '/api/v2/logs/audit-access') return route.fulfill({ json: { allowed: false } })
+    if (url.pathname === '/api/v2/logs/tasks') {
       queries.push(url)
       if (mode === 'denied' || mode === 'error') return route.fulfill({ status: mode === 'denied' ? 404 : 503, json: { code: mode === 'denied' ? 'NOT_FOUND' : 'LOG_QUERY_UNAVAILABLE', message: 'synthetic-only' } })
       const base = logPage(), result = { ...base, items: [...base.items] }
@@ -21,7 +21,7 @@ export async function logQueryFixture(page: Page, initial: LogMode = 'ready') {
       if (mode === 'gap') { result.incomplete = true; result.items[0] = { ...logItem(), kind: 'GAP', integrityCode: 'SPOOL_LOST', message: '合成采集缺口' } }
       return route.fulfill({ json: { item: mode === 'invalid' ? { ...result, guessedLevel: 'INFO' } : result } })
     }
-    if (url.pathname === '/api/v1/logs/task-context') { contexts.push(url.searchParams.get('token') ?? ''); return route.fulfill({ json: { item: logContext() } }) }
+    if (url.pathname === '/api/v2/logs/task-context') { contexts.push(url.searchParams.get('token') ?? ''); return route.fulfill({ json: { item: logContext() } }) }
     actions.push({ path: url.pathname, body: req.postDataJSON(), csrf: req.headers()['x-csrf-token'] })
     if (url.pathname.endsWith(':copy')) return route.fulfill({ json: { text: '合成上下文 password=******\n仅同一来源' } })
     if (downloadError) return route.fulfill({ status: 422, json: { code: 'LOG_DOWNLOAD_LIMIT', message: 'synthetic-only' } })

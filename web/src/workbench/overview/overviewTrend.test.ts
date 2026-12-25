@@ -3,9 +3,9 @@ import type { OverviewBucket } from '@/api/overview'
 import { overviewTrendAreaPath, overviewTrendHit, overviewTrendPath, overviewTrendQuery, overviewTrendScale, overviewTrendX, overviewTrendY, type OverviewTrendSession } from './overviewTrend'
 
 const buckets: readonly OverviewBucket[] = [
-  { from: '2026-10-28T00:30:00Z', to: '2026-10-28T01:00:00Z', total: 1, succeeded: 0, failed: 1 },
-  { from: '2026-10-28T01:00:00Z', to: '2026-10-28T02:00:00Z', total: 2, succeeded: 1, failed: 0 },
-  { from: '2026-10-28T02:00:00Z', to: '2026-10-28T02:30:00Z', total: 0, succeeded: 0, failed: 0 },
+  { from: '2026-10-28T00:30:00Z', to: '2026-10-28T01:00:00Z', total: 1, timedOut: 0, succeeded: 0, failed: 1 },
+  { from: '2026-10-28T01:00:00Z', to: '2026-10-28T02:00:00Z', total: 2, timedOut: 0, succeeded: 1, failed: 0 },
+  { from: '2026-10-28T02:00:00Z', to: '2026-10-28T02:30:00Z', total: 0, timedOut: 0, succeeded: 0, failed: 0 },
 ]
 const session: OverviewTrendSession = { id: 1, mode: 'analysis', range: '24h', snapshotAt: buckets.at(-1)!.to, buckets }
 
@@ -20,7 +20,7 @@ describe('首页趋势真实分桶与下钻边界', () => {
   })
   it('整数刻度为小值、尖峰和大值保留顶部空间，所有刻度与纵坐标一致', () => {
     for (const count of [0, 1, 2, 4, 5, 6, 9, 38, 1000000]) {
-      const { maximum, ticks } = overviewTrendScale([{ ...buckets[0]!, total: count, succeeded: 0, failed: 0 }])
+      const { maximum, ticks } = overviewTrendScale([{ ...buckets[0]!, total: count, timedOut: 0, succeeded: 0, failed: 0 }])
       expect(maximum).toBeGreaterThan(count)
       expect(ticks[0]).toBe(maximum)
       expect(ticks.at(-1)).toBe(0)
@@ -35,7 +35,7 @@ describe('首页趋势真实分桶与下钻边界', () => {
     const cases = [[0, 38, 0, 0, 0], [0, 0, 38, 0, 0], [1, 2, 3, 5, 8], [8, 5, 3, 2, 1], [1, 15, 2, 17, 0], [0, 1, 0, 1, 0]]
     const offsets = [0, 1800000, 5400000, 14400000, 25200000, 28800000]
     for (const values of cases) {
-      const facts = values.map((total, index) => ({ ...buckets[0]!, from: new Date(Date.parse(buckets[0]!.from) + offsets[index]!).toISOString(), to: new Date(Date.parse(buckets[0]!.from) + offsets[index + 1]!).toISOString(), total, succeeded: 0, failed: 0 }))
+      const facts = values.map((total, index) => ({ ...buckets[0]!, from: new Date(Date.parse(buckets[0]!.from) + offsets[index]!).toISOString(), to: new Date(Date.parse(buckets[0]!.from) + offsets[index + 1]!).toISOString(), total, timedOut: 0, succeeded: 0, failed: 0 }))
       const maximum = overviewTrendScale(facts).maximum
       const parts = [...overviewTrendPath(facts, 'total', maximum).matchAll(/[MC]([^MC]*)/g)].map(match => match[1]!.trim().split(/[\s,]+/).map(Number))
       expect(parts).toHaveLength(values.length)
@@ -60,7 +60,7 @@ describe('首页趋势真实分桶与下钻边界', () => {
     }
   })
   it('分项和总数使用同一过渡进度，桶间不会出现分项合计超过总数', () => {
-    const facts = [[38, 31, 7], [3, 0, 1], [8, 4, 3]].map(([total, succeeded, failed], index) => ({ ...buckets[index]!, total: total!, succeeded: succeeded!, failed: failed! }))
+    const facts = [[38, 31, 7], [3, 0, 1], [8, 4, 3]].map(([total, succeeded, failed], index) => ({ ...buckets[index]!, total: total!, timedOut: 0, succeeded: succeeded!, failed: failed! }))
     const maximum = overviewTrendScale(facts).maximum
     const curves = ['total', 'succeeded', 'failed'].map(key => [...overviewTrendPath(facts, key as 'total' | 'succeeded' | 'failed', maximum).matchAll(/[MC]([^MC]*)/g)].map(match => match[1]!.trim().split(/[\s,]+/).map(Number)))
     for (let index = 1; index < facts.length; index++) {

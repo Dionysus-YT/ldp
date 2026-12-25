@@ -1,0 +1,5 @@
+[
+  { "id": "windows-x86_64", "goos": "windows", "goarch": "amd64", "extension": ".exe" },
+  { "id": "linux-x86_64", "goos": "linux", "goarch": "amd64", "extension": "" },
+  { "id": "linux-aarch64", "goos": "linux", "goarch": "arm64", "extension": "" }
+]

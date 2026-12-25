@@ -10,7 +10,7 @@ import { useNormalImportReview } from './useNormalImportReview'
 const scopes: ReturnType<typeof effectScope>[] = []
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers(); vi.unstubAllGlobals() })
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { resolve, reject, promise } }
-function record(config: NormalImportConfig, id = 'draft-normal', revision = 1): NormalImportDraft { return { id, revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64), executionEnabled: false } }
+function record(config: NormalImportConfig, id = 'draft-normal', revision = 1): NormalImportDraft { return { id, revision, configVersion: 'normal-import-v1', config, configFingerprint: 'a'.repeat(64) } }
 function setup() {
   const scope = effectScope(); scopes.push(scope)
   return scope.run(() => {
@@ -30,7 +30,7 @@ function setup() {
   })!
 }
 function report(draft: NormalImportDraft, filesOnly = false): NormalImportCheck {
-  return { id: 'check-normal', draftId: draft.id, draftRevision: draft.revision, configFingerprint: draft.configFingerprint, checkKind: filesOnly ? 'NORMAL_IMPORT_FILES' : 'NORMAL_IMPORT_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', executionEnabled: true, validUntil: new Date(Date.now() + 60000).toISOString(),
+  return { id: 'check-normal', draftId: draft.id, draftRevision: draft.revision, configFingerprint: draft.configFingerprint, checkKind: filesOnly ? 'NORMAL_IMPORT_FILES' : 'NORMAL_IMPORT_PREFLIGHT', status: 'SUCCEEDED', integrityStatus: 'COMPLETE', validUntil: new Date(Date.now() + 60000).toISOString(),
     results: (filesOnly ? ['INPUT_FILES'] : ['DATABASE_CONNECTIVITY', 'WRITE_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'INPUT_FILES', 'INPUT_MAPPING']).map(check => ({ check, status: 'PASSED' as const, evidenceCode: 'SYNTHETIC_OK' })),
     inputManifest: { files: [{ path: 'synthetic.csv', kind: 'DATA', object: 'synthetic', size: 2, modified: '1790000000000000000', sha256: 'b'.repeat(64) }], fileCount: 1, totalBytes: 2, digest: 'c'.repeat(64) } }
 }
@@ -38,7 +38,6 @@ function report(draft: NormalImportDraft, filesOnly = false): NormalImportCheck 
 describe('普通导入草稿与冻结事务', () => {
   async function readyToSubmit() {
     const s = setup(), draft = await s.draft.saveDraft()
-    draft!.executionEnabled = true
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!))
     await s.review.startCheck(); await s.review.submitTask()
     return { ...s, savedDraft: draft! }
@@ -152,8 +151,6 @@ describe('普通导入草稿与冻结事务', () => {
     const s = setup(), draft = await s.draft.saveDraft()
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!))
     await s.review.startCheck()
-    expect(s.review.precheckOverview.value).toMatchObject({ type: 'warning', message: '预检查通过，执行暂未开放' })
-    s.draft.currentDraft.value!.executionEnabled = true
     expect(s.review.precheckOverview.value).toMatchObject({ type: 'success', message: '预检查通过，可以提交' })
     s.review.checkExpired.value = true
     expect(s.review.precheckOverview.value.type).toBe('warning')
@@ -162,7 +159,7 @@ describe('普通导入草稿与冻结事务', () => {
   it('复制失败仅保留在复制操作区，重试清除错误且迟到失败不能回写新会话', async () => {
     const s = setup(), pending = deferred<void>(), writeText = vi.fn().mockRejectedValueOnce(new Error('合成剪贴板失败')).mockResolvedValueOnce(undefined).mockReturnValueOnce(pending.promise)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
-    s.review.commandPreview.value = { redactedCommand: 'obloader -p ******', configFingerprint: 'a'.repeat(64), executionEnabled: false }
+    s.review.commandPreview.value = { redactedCommand: 'obloader -p ******', configFingerprint: 'a'.repeat(64) }
     await s.review.copyCommand()
     expect(s.review.copyFailure.value).toContain('手动选择复制')
     expect(s.review.reviewFailure.value).toBe('')
@@ -209,25 +206,25 @@ describe('普通导入草稿与冻结事务', () => {
     await s.draft.loadDraft('wanted-draft'); expect(s.draft.currentDraft.value).toBeNull(); expect(s.draft.draftLoadFailure.value).not.toBe('')
   })
   it('命令预览在配置 A → B → A 后拒绝旧结果，复制也不能补放成功提示', async () => {
-    const s = setup(), pending = deferred<{ redactedCommand: string; configFingerprint: string; executionEnabled: boolean }>()
+    const s = setup(), pending = deferred<{ redactedCommand: string; configFingerprint: string }>()
     await s.draft.saveDraft(); vi.mocked(s.api.previewNormalImportCommand).mockReturnValue(pending.promise)
     const preview = s.review.previewCommand(); await Promise.resolve()
     s.form.database = 'B'; s.form.database = 'synthetic_db'
-    pending.resolve({ redactedCommand: 'obloader --no-sys', configFingerprint: 'a'.repeat(64), executionEnabled: false }); await preview
+    pending.resolve({ redactedCommand: 'obloader --no-sys', configFingerprint: 'a'.repeat(64) }); await preview
     expect(s.review.commandPreview.value).toBeNull(); expect(s.review.previewingCommand.value).toBe(false)
   })
-  it('文件发现不能替代完整预检查；未开放的执行门禁持续阻断提交', async () => {
+  it('文件发现不能替代完整预检查；预检查通过后仍不自动提交', async () => {
     const s = setup(); const draft = await s.draft.saveDraft(); expect(draft).not.toBeNull()
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!, true))
     await s.review.startCheck(true)
     expect(s.review.discoveredFiles.value?.inputManifest?.fileCount).toBe(1); expect(s.review.activePrecheck.value).toBeNull(); expect(s.review.canSubmit.value).toBe(false)
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!))
     await s.review.startCheck(false)
-    expect(s.review.canSubmit.value).toBe(false)
+    expect(s.review.canSubmit.value).toBe(true)
     expect(s.api.submitNormalImport).not.toHaveBeenCalled()
   })
   it('完整检查过期或配置变化立即撤销资格和确认，重复发起只产生一条检查', async () => {
-    vi.useFakeTimers(); const s = setup(); const draft = await s.draft.saveDraft(); draft!.executionEnabled = true; s.draft.currentDraft.value = draft
+    vi.useFakeTimers(); const s = setup(); const draft = await s.draft.saveDraft(); s.draft.currentDraft.value = draft
     const pending = deferred<string>(); vi.mocked(s.api.startNormalImportCheck).mockReturnValue(pending.promise)
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!))
     const check = s.review.startCheck(); await Promise.resolve(); await s.review.startCheck(); expect(s.api.startNormalImportCheck).toHaveBeenCalledTimes(1)
@@ -237,7 +234,7 @@ describe('普通导入草稿与冻结事务', () => {
     s.form.filePath = 'E:\\other'; expect(s.review.activePrecheck.value).toBeNull()
   })
   it('迟到提交响应在新配置下不导航，检查绑定错误保持失败关闭', async () => {
-    const s = setup(), draft = await s.draft.saveDraft(); draft!.executionEnabled = true; s.draft.currentDraft.value = draft
+    const s = setup(), draft = await s.draft.saveDraft(); s.draft.currentDraft.value = draft
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!)); await s.review.startCheck()
     const pending = deferred<string>(); vi.mocked(s.api.submitNormalImport).mockReturnValue(pending.promise)
     await s.review.submitTask(); const submitting = s.review.submitTask(true); s.form.database = 'changed'; pending.resolve('task-normal'); await submitting
@@ -246,7 +243,7 @@ describe('普通导入草稿与冻结事务', () => {
     expect(s.review.canSubmit.value).toBe(false); expect(s.review.reviewFailure.value).not.toBe('')
   })
   it('提交前弹窗可选命名，名称不改变检查绑定；确认防重且无效名称不提交', async () => {
-    const s = setup(), draft = await s.draft.saveDraft(); draft!.executionEnabled = true; s.draft.currentDraft.value = draft
+    const s = setup(), draft = await s.draft.saveDraft(); s.draft.currentDraft.value = draft
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!)); await s.review.startCheck()
     await s.review.submitTask(); expect(s.review.submitConfirmationOpen.value).toBe(true); expect(s.api.submitNormalImport).not.toHaveBeenCalled()
     s.review.taskNameInput.value = '名'.repeat(201); await s.review.submitTask(true)
@@ -259,7 +256,7 @@ describe('普通导入草稿与冻结事务', () => {
     pending.resolve('task-normal'); await submitting; expect(s.navigateTask).toHaveBeenCalledWith('task-normal')
   })
   it('名称留空由服务端生成，配置变更会清除提交名称并关闭弹窗', async () => {
-    const s = setup(), draft = await s.draft.saveDraft(); draft!.executionEnabled = true; s.draft.currentDraft.value = draft
+    const s = setup(), draft = await s.draft.saveDraft(); s.draft.currentDraft.value = draft
     vi.mocked(s.api.getNormalImportCheck).mockResolvedValue(report(draft!)); await s.review.startCheck()
     vi.mocked(s.api.submitNormalImport).mockRejectedValue(new Error('合成提交失败'))
     await s.review.submitTask(); s.review.taskNameInput.value = '   '; await s.review.submitTask(true)

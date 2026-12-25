@@ -2,12 +2,52 @@ package importfiles
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"ob-data-orch/internal/importdomain"
+	"ldp/internal/importdomain"
 )
+
+func Test大文件分片仍全量校验并识别同大小同时间改写(t *testing.T) {
+	root := t.TempDir()
+	const size = 16 << 20
+	data := make([]byte, size)
+	for _, name := range []string{"synthetic.0.csv", "synthetic.1.csv"} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	config := importdomain.Config{FilePath: root, Content: "DATA_ONLY", Format: "CSV", Scope: "ALL"}
+	first, err := Scan(ctx, config, []string{root})
+	hash := sha256.Sum256(data)
+	if err != nil || first.TotalBytes != 2*size || len(first.Files) != 2 ||
+		first.Files[0].SHA256 != hex.EncodeToString(hash[:]) || first.Files[1].SHA256 != first.Files[0].SHA256 {
+		t.Fatalf("分片全量证据错误: files=%d bytes=%d err=%v", len(first.Files), first.TotalBytes, err)
+	}
+	path := filepath.Join(root, first.Files[0].Path)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[size-1] = 1
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Scan(ctx, config, []string{root})
+	if err != nil || len(second.Files) != 2 || first.Digest == second.Digest ||
+		second.Files[0].Modified != first.Files[0].Modified || second.Files[0].SHA256 == first.Files[0].SHA256 ||
+		second.Files[1] != first.Files[1] {
+		t.Fatalf("同尺寸和时间戳的内容变化未被完整识别: %v", err)
+	}
+}
 
 func Test输入清单按格式内容筛选并可复核(t *testing.T) {
 	root := t.TempDir()
@@ -56,12 +96,34 @@ func Test辅助清单变化使冻结摘要失效且不冒充数据文件(t *test
 	}
 }
 
+func Test普通导入SQL区分结构文件与数据文件(t *testing.T) {
+	root := t.TempDir()
+	c := importdomain.Config{FilePath: root, Content: "DATA_ONLY", Format: "SQL", Scope: "ALL"}
+	for _, name := range []string{"sample-schema.sql", "sample.sql"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("-- synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		m, err := Scan(context.Background(), c, []string{root})
+		if name == "sample-schema.sql" {
+			if !errors.Is(err, ErrIncompleteInput) {
+				t.Fatal("仅结构文件不应满足 SQL 数据导入")
+			}
+		} else if err != nil || !m.Valid(c) || m.FileCount != 1 || m.Files[0].Path != name {
+			t.Fatal("匹配的 SQL 数据文件未通过集合检查")
+		}
+	}
+}
+
 func Test输入越界空匹配取消与链接失败关闭(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	c := importdomain.Config{FilePath: outside, Content: "DATA_ONLY", Format: "CSV", Scope: "ALL"}
-	if _, err := Scan(context.Background(), c, []string{root}); err == nil {
+	if _, err := Scan(context.Background(), c, []string{root}); !errors.Is(err, ErrInputPathUnavailable) {
 		t.Fatal("允许根目录被绕过")
+	}
+	c.FilePath = filepath.Join(root, "missing")
+	if _, err := Scan(context.Background(), c, []string{root}); !errors.Is(err, ErrInputPathUnavailable) {
+		t.Fatal("不可访问的输入路径不应被误报为文件格式不匹配")
 	}
 	c.FilePath = root
 	if _, err := Scan(context.Background(), c, []string{root}); err == nil {

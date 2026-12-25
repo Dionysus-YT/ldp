@@ -92,7 +92,9 @@ describe('预检查结果展示', () => {
     expect(precheckResultDetail(space)).toContain('导出目录')
     expect(precheckResultDetail(space, true)).toContain('临时分块目录')
     const object = { check: 'OBJECT_ACCESS' as const, status: 'PASSED' as const, evidenceCode: 'OBJECT_ACCESSIBLE' }
-    expect(precheckResultDetail(object, false, 'ALL')).toContain('数据库级可达性')
+    expect(precheckResultDetail(object, false, 'ALL')).toContain('未检查所填数据库 / Schema 是否存在')
+    expect(precheckResultDetail(object, false, 'ALL')).toContain('未验证对象读取权限')
+    expect(precheckResultDetail({ ...object, evidenceCode: 'PARAMETER_REQUIREMENTS_VERIFIED' }, false, 'ALL')).toContain('已复核')
     expect(precheckResultDetail(object, false, 'QUERY_RESULT')).toContain('不执行查询 SQL')
   })
 

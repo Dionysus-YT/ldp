@@ -3,6 +3,20 @@
 @media (max-width: 1280px) { :root { --ob-product-shell-current-navigation-width: var(--ob-product-shell-collapsed-width); } }
 @media (max-width: 480px) { :root { --ob-product-shell-current-navigation-width: 0px; } }
 .orch-icon-action { width: var(--ob-component-action-icon-size); height: var(--ob-component-action-icon-size); padding: 0; }
+/* 页签与内容共用一个工作面。抽屉已有内边距，表格沿用自己的工具栏和内容间距。 */
+.orch-sheet.ant-tabs { container-type: inline-size; }
+.orch-sheet.ant-tabs > .ant-tabs-nav { margin: 0; padding-inline: var(--ob-foundation-space-6); }
+.orch-sheet.ant-tabs > .ant-tabs-nav .ant-tabs-tab { padding-block: var(--ob-foundation-space-4); }
+.orch-sheet.ant-tabs > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: var(--ob-foundation-space-8); }
+.orch-sheet-count { font-variant-numeric: tabular-nums; }
+.orch-sheet-padded > .ant-tabs-content-holder { padding: var(--ob-foundation-space-4) var(--ob-foundation-space-6) var(--ob-foundation-space-6); }
+@container (max-width: 600px) {
+  .orch-sheet.ant-tabs > .ant-tabs-nav { flex-wrap: wrap; padding-inline: var(--ob-foundation-space-3); }
+  .orch-sheet.ant-tabs > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: var(--ob-foundation-space-4); }
+  .orch-sheet.ant-tabs > .ant-tabs-nav .ant-tabs-extra-content:not(:empty) { flex-basis: 100%; padding-bottom: var(--ob-foundation-space-3); }
+  .orch-sheet-padded > .ant-tabs-content-holder { padding: var(--ob-foundation-space-3); }
+}
+.orch-sheet.orch-sheet-inline > .ant-tabs-nav { padding-inline: 0; margin-bottom: var(--ob-foundation-space-4); }
 /* 产品显式图标仅用现有两档 Canonical 尺寸；Ant 负责内部布局与 currentColor。 */
 .product-icon.anticon { font-size: var(--ob-component-control-font-size); }
 .ant-btn .product-icon.anticon,
@@ -29,6 +43,10 @@
 .orch-operational-table .ant-table-title { padding: 0; }
 .orch-operational-table .ant-table-thead > tr > th { height: var(--ob-component-table-header-height); padding: var(--ob-component-table-padding-block) var(--ob-component-table-padding-inline); background: var(--ob-color-surface); font-weight: 400; border-bottom-color: var(--ob-foundation-header-border); }
 .orch-operational-table .ant-table-tbody > tr > td { height: var(--ob-component-table-row-height); padding: var(--ob-component-table-padding-block) var(--ob-component-table-padding-inline); }
+.orch-operational-table .ant-table-placeholder .ant-table-expanded-row-fixed {
+  margin-inline: calc(-1 * var(--ob-component-table-padding-inline));
+  padding-inline: var(--ob-component-table-padding-inline);
+}
 .orch-operational-table .ant-table-thead > tr > th::before { display: none; }
 .orch-operational-table .ant-table-tbody > tr:nth-child(even) > td { background: var(--ob-foundation-row-alternate); }
 .orch-operational-table .ant-table-tbody > tr:hover > td { background: var(--ob-foundation-row-hover); }
@@ -55,4 +73,17 @@
 :where(button, a, input, textarea, [tabindex]):focus-visible { outline: var(--ob-component-focus-width) solid var(--ob-color-primary); outline-offset: var(--ob-component-focus-offset); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
+}
+.orch-empty-state .ant-empty-description { margin: 0 auto; }
+.orch-empty-state h2 {
+  margin: 0;
+  color: var(--ob-color-form-text);
+  font-size: var(--ob-product-typography-section-size);
+  font-weight: var(--ob-product-typography-weight);
+  line-height: var(--ob-product-typography-title-line-height);
+}
+.orch-empty-state h2 + p {
+  margin: var(--ob-foundation-space-2) auto 0;
+  color: var(--ob-color-form-secondary);
+  font-size: var(--ob-component-control-font-size);
 }

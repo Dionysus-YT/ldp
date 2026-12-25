@@ -1,5 +1,7 @@
 # 通用导出模块技术契约
 
+> **恢复任务复检决定，2026-12-16**　检查点继续不豁免预检查有效期。原证明过期后，按[写入冲突决定](../adr/0003-write-conflicts.md#检查点继续的复检)重新核验恢复场景所需条件，并在领取前复核权限、配置、绑定、凭据与写入冲突。不得对恢复任务套用新任务空输出目录要求。下文历史实现记录若描述 TTL 豁免，仅代表当时实现；当前差距见[决策差距 D06](decision-audit.md#d06)。本补充不表示恢复路径已完成整改。
+
 > 2026-10-28 提交恢复：同一草稿修订只冻结一个新任务，换键/新预检查返回 `409 SUBMISSION_CONFLICT`。原键、原请求在当前授权复验后可返回原 taskId（HTTP 200、replayed=true），不要求已消费证明仍在有效期；未受理请求仍遵守完整预检查门禁。草稿与检查可选 submittedTaskId 仅用于恢复唯一已受理结果；响应未知时保留原提交意图，导航失败后只恢复导航。
 
 > 文档状态：Export v1 技术 Canonical（EX-D2 产出持续维护）
@@ -42,9 +44,9 @@ v12 继承 v11 的 79 项定义，仅 `compact-schema` 支持显式布尔发射�
 本文是 EX-D2 完整技术契约的唯一产出。它将首条切片（单表 CSV）的六个专项契约泛化为覆盖 OBDUMPER 4.3.5 V1.0 全部导出能力的通用技术框架。首条切片契约继续作为已验证基线保留证据价值，本文在其基础上扩展，不替代或回退已确认的安全边界。
 
 本文同时驱动以下代码同步变更：
-- 参数元数据设计稿与受控运行时版本链（`internal/parammeta/drafts/`、`internal/parammeta/resources/obdumper-4.3.5-slice-v5.json` 至 `v7.json`）
+- [历史参数设计稿](../README.md#history)与受控运行时版本链（`internal/parammeta/resources/obdumper-4.3.5-slice-v5.json` 至 `v7.json`）
 - 迁移脚本（`0014_export_generalization.sql`）
-- Go 类型定义（`internal/store/types.go`）
+- Go 类型定义（`internal/server/store/types.go`）
 - OpenAPI schema（`contracts/openapi.json`）
 
 ### 0.1 2026-08-22 目标契约修订
@@ -331,11 +333,22 @@ Oracle 的完整分类为 TABLE、VIEW、FUNCTION、PROCEDURE、PACKAGE、TRIGGE
 
 固定目录与精确预检查共用 `OracleObjectMetadata`：PACKAGE/TYPE/FUNCTION/PROCEDURE 查询 ALL_OBJECTS 并固定 OBJECT_TYPE，TRIGGER 查询 ALL_TRIGGERS，私有 SYNONYM 按 ALL_SYNONYMS.OWNER，PUBLIC_SYNONYM 按 PUBLIC/__public 与当前 TABLE_OWNER 绑定筛选。Schema 与精确名称全部绑定，Oracle 例程不依赖驱动 LIKE 转义或混合过程目录；MySQL 例程保持原 JDBC 路径。只读取元数据，不读取同义词目标、执行触发器或运行包/类型代码。每类失败保持不可用；Oracle ALL 成功必须返回十类，MySQL 必须五类；字节预算和租约不变。
 
+2026-11-05，纯数据模式使用完整 `TABLE` 目录和 35 秒探针预算。包含结构时继续请求 `ALL`，同一连接内合并表与视图的 JDBC 读取，Oracle 合并同一 Schema 的四类 ALL_OBJECTS 读取。Agent 复核返回的 Schema 和类型，按原顺序回传完整分组。合并读取异常时逐类复查，字节超限时拒绝整个响应。正式预检查按冻结选择和当前租约核验。
+
 新增不可变 v13 继承 v12，共 84 项，新增 --package / --trigger / --synonym / --public-synonym / --type，仅绑定四种包含 DDL 的能力并依赖 --ddl。仅新建或明确保存含新增类型的完整配置选择 v13，历史目录和任务不升级；未完成草稿沿用 EDITING 占位版本，不能生成命令或预检查。不增加专家权限要求，专家配置仍按现有领域分类和冻结授权复验。包体、类型体不隐式加入本次选择。
 
 目录单类请求新增五种类型，0043 用独立受约束列 catalog_oracle_object_type 保存，保留旧列和历史迁移。浏览器与机器身份、CSRF、节点/数据源授权、幂等与失效门禁均沿用现役链路。合成平台链及 7 项真实 Oracle 固定工具组件输出已验证；Work 浏览器访问关闭，真实平台任务链仍归 EX-V1 待验证，不以组件结果代替平台端到端证明，见[本轮证据](evidence/export-oracle-objects-2026-11-02.md)。
 
 ## 2. 向后兼容策略
+
+| 字段 | 所有者与固定时点 | 消费方 |
+| --- | --- | --- |
+| `configVersion` | 草稿写入和草稿编解码固定配置结构。`v5` 是扁平单表 CSV，`v6` 是泛化配置。 | 草稿读取、写入、回填和归一化。 |
+| `metadataVersion` | 导出命令入口为新配置选择适用的冻结参数目录；写入后与草稿及任务一同持久化。目录名称里的 `v6` 与草稿结构版本独立。 | 预览、预检查和提交复算，以及历史 argv 和指纹重放。 |
+| `capabilityVersion` | 配置的任务能力由领域形状和命令生成结果确定，未完成草稿使用专用编辑能力标记。 | 活动参数集合、预检查形态及执行资格。 |
+| `snapshotVersion` | 提交事务随不可变任务保存，由现有草稿版本映射。 | 读取冻结配置和生成派生草稿。 |
+
+新草稿由 `generateNewExportDraft` 选择参数版本；使用已保存配置的预览、预检查与提交走 `replayFrozenExportDraft`。两个入口在 [export_command.go](../../internal/server/httpapi/export_command.go) 共享授权、凭据引用和唯一生成器。
 
 ### 2.1 草稿兼容
 
@@ -347,7 +360,7 @@ Oracle 的完整分类为 TABLE、VIEW、FUNCTION、PROCEDURE、PACKAGE、TRIGGE
 
 ### 2.3 参数元数据兼容
 
-v5 元数据继续作为 `export-odp-single-table-csv-v1` 的冻结基线；v6 是已发布的泛化历史版本；v7 是当前泛化版本。草稿、预检查与任务均绑定精确 metadataVersion，重算时必须按该版本选择定义集，不能把 v5/v6 静默提升到 v7。
+v5 元数据是 `export-odp-single-table-csv-v1` 的冻结基线，v6 是已发布的泛化历史版本，v7 是后续通用目录的基线。新草稿按内容、对象范围和活动参数选择适用目录。草稿、预检查与任务均绑定精确 `metadataVersion`，重算按该版本选择定义集。
 
 ### 2.4 命令生成兼容
 
@@ -492,7 +505,7 @@ v5 请求继续使用 `database/table/format/filePath/logPath/skipCheckDir/csvOp
 
 ## 4. Go 类型定义同步
 
-### 4.1 ExportConfig 及子结构（internal/store/types.go 新增）
+### 4.1 ExportConfig 及子结构（internal/server/store/types.go 新增）
 
 ```go
 // ExportConfig 是通用导出配置的结构化领域模型。
@@ -595,7 +608,7 @@ type DDLBehavior struct {
 }
 ```
 
-### 4.2 SubmissionSnapshot 扩展（internal/store/types.go 新增）
+### 4.2 SubmissionSnapshot 扩展（internal/server/store/types.go 新增）
 
 ```go
 // SubmissionSnapshot 是泛化后的提交快照领域模型。
@@ -620,9 +633,9 @@ type SubmissionSnapshot struct {
 }
 ```
 
-### 4.3 ExportConfigTemplate（internal/store/types.go 新增）
+### 4.3 ExportConfigTemplate（internal/server/store/types.go 新增）
 
-2026-11-02 现役模板端口沿用历史名称，并已通过 task_type 区分导出与普通导入；下方原型仅作导出结构设计追溯，当前完整字段以 [types.go](../../internal/store/types.go) 为准。浏览器只读取安全摘要，不返回 ConfigJSON。按 [DEC-069](../01-product/decisions.md#dec-069-模板中心按现役能力重定义)，本版不接入手工创建、复制、模板参数编辑或兼容服务，也不承诺第 1.6 节/快照原型中的完整模板来源版本链已持久化；页面及当前差距见[模板中心设计](../02-design/template-center-module.md)。本次实施仅在列表安全投影增加只读 availableActions 并同步 OpenAPI；存储端口和 SQLite 不变。两类模板保存/创建按精确名称或绑定计算幂等摘要，浏览器会话保留原键并区分结果未知与导航失败。
+2026-11-02 现役模板端口沿用历史名称，并已通过 task_type 区分导出与普通导入；下方原型仅作导出结构设计追溯，当前完整字段以 [types.go](../../internal/server/store/types.go) 为准。浏览器只读取安全摘要，不返回 ConfigJSON。按 [DEC-069](../01-product/decisions.md#dec-069-模板中心按现役能力重定义)，本版不接入手工创建、复制、模板参数编辑或兼容服务，也不承诺第 1.6 节/快照原型中的完整模板来源版本链已持久化；页面及当前差距见[模板中心设计](../02-design/template-center-module.md)。本次实施仅在列表安全投影增加只读 availableActions 并同步 OpenAPI；存储端口和 SQLite 不变。两类模板保存/创建按精确名称或绑定计算幂等摘要，浏览器会话保留原键并区分结果未知与导航失败。
 
 ```go
 // ExportConfigTemplate 是从成功任务保存的导出配置模板。
@@ -645,16 +658,21 @@ type ExportConfigTemplate struct {
 
 ## 5. 参数元数据泛化
 
+<a id="runtime-versions"></a>
+
 ### 5.1 参数元数据运行时版本链
 
 运行时只嵌入 `internal/parammeta/resources/` 中通过清单身份、继承链、定义数、状态和命令顺序校验的版本。`drafts/` 仅保存历史设计输入，不得由运行时加载。
 
 - v5：18 个定义，冻结单表 CSV 基线。
 - v6：59 个定义，冻结的泛化历史版本，仅用于重放已持久化 v6 草稿和任务。
-- v7：在 v6 上新增 13 个定义，共 72 个定义；当前只新增启用 MySQL DATE/DATETIME 格式、分区筛选和类型排除。其余 9 个第二批定义保持 VALIDATION_GATED。
+- v7：泛化导出的默认目录，共 72 个定义。启用 MySQL DATE/DATETIME 格式、分区筛选和类型排除，其余 9 个第二批定义保持 VALIDATION_GATED。
+- v8 `object-selection`：旧对象选择目录，用于按已保存版本重放。
+- v9 `combined-object-selection`：混合对象以及表、视图以外的指定对象，按配置选用。
+- v10 `ddl-text-formats`：DDL 与 CUT/SQL 数据组合，按配置选用。
 - v11：专家参数版本，共 79 项；资格和固定 JDBC 依赖见 0.3，历史资源不可变。
-- v13 `oracle-objects`：继承 v12，84 项；新增五个 Oracle 对象参数，按本节 2026-11-02 规则选择，旧版本不改写。
 - v12 `schema-boolean`：继承 v11，仍为 79 项；仅 compact-schema 的显式布尔语法改变，适用范围和历史重放见本节开头的 2026-10-27 修订及[参数契约](parameter-command-contract.md#2026-10-27-v12-结构策略布尔值)。
+- v13 `oracle-objects`：继承 v12，84 项；新增五个 Oracle 对象参数，按 2026-11-02 规则选择。
 
 **运行时定义字段**（每个参数）：
 - `supportState`：ENABLED | VALIDATION_GATED | HIDDEN | BLOCKED
@@ -700,9 +718,9 @@ type ExportConfigTemplate struct {
 
 ### 5.3 命令生成泛化
 
-当前 `generateExportDraft` 中的硬编码参数列表改为参数元数据驱动：
+导出命令按照冻结的参数元数据生成：
 
-1. 加载草稿或任务绑定的 metadataVersion 对应定义集（v1 基础 + 逐层 overrides/additions）；仅新建泛化草稿选择当前 v7
+1. 加载草稿或任务绑定的 `metadataVersion` 定义集（v1 基础与逐层 `overrides` / `additions`）。新建时按配置选择适用的目录版本。
 2. 按 capabilityVersion 筛选活动参数子集
 3. 按 ExportConfig 映射每个参数的值
 4. 执行 activation 条件判断、requiredWhen 校验和 conflictsWith 互斥检查
@@ -753,7 +771,7 @@ EX-I2 实施收敛：三个新能力已接入固定六项检查。OBJECT_ACCESS 
 
 **EX-I6 存储层实施（2026-08-14）**：对象存储输出任务的预检查使用“存储形态清单”——`DATABASE_CONNECTIVITY → OBJECT_ACCESS → TOOL_ENVIRONMENT → AVAILABLE_SPACE → STORAGE_CONNECTIVITY → STORAGE_AUTH`（裁剪不适用 URI 输出的 OUTPUT_PATH/OUTPUT_EMPTY；AVAILABLE_SPACE 转向 `--tmp-path` 卷，未指定时 UNKNOWN）。本地输出保持冻结六项不变。两项存储检查由 Agent 探测：
 
-- STORAGE_CONNECTIVITY：受控 TCP 端点可达性探测，仅在显式运行开关（`OB_DATA_ORCH_ENABLE_AGENT_STORAGE_CONNECTIVITY_PROBE=true`）开启时装配；Agent 二进制直接启动时默认 UNKNOWN。本机 MVP/Agent 包启动器固定开启该开关，运行启动器即视为对该 Agent 生命周期内受控 provider endpoint TCP 建连的持续授权，关闭开关或停止进程即撤销；探针不发送凭据或业务数据，该授权不扩展到 STORAGE_AUTH、工具执行或数据库操作。
+- STORAGE_CONNECTIVITY：受控 TCP 端点可达性探测，仅在显式运行开关（`LDP_ENABLE_AGENT_STORAGE_CONNECTIVITY_PROBE=true`）开启时装配；Agent 二进制直接启动时默认 UNKNOWN。普通任务能力不代替该独立授权，关闭开关或停止进程即撤销；探针不发送凭据或业务数据，该授权不扩展到 STORAGE_AUTH、工具执行或数据库操作。
 - STORAGE_AUTH：凭据有效性探测接口与失败关闭默认实现已就位。预检查创建会冻结已校验的存储凭据引用；按 2026-10-13 用户确认，认证只依赖 STORAGE_CONNECTIVITY 通过且探测器显式声明需要凭据，不再依赖数据库/对象或本机空间结果。满足条件后才可经独立 `STORAGE_CREDENTIAL` 槽位短时解析该引用。默认探测器不解析凭据并返回 UNKNOWN；真实四类云厂商签名探测仍归 EX-V1。
 
 任务提交门禁由结果驱动：对象存储输出要求两项存储检查均 PASSED（`STORAGE_PRECHECK_REQUIRED`），未启用探测时保持 UNKNOWN 并失败关闭。旧 `STORAGE_PRECHECK_UNAVAILABLE` 功能门禁已移除；STORAGE_AUTH 真实凭据取证仍须另行授权。
@@ -890,9 +908,9 @@ ManifestObject {
 - Agent 在成功与失败路径都上报 `dump.ckpt` 存在性事实（失败路径作为失败终态后的迟到事实，由同一租约与连续序号接受）；控制面合并为 `result_summary_json`（`result/fileCount/totalBytes/files/checkpointPresent/observedAt`），任务详情投影受限结果摘要。进程证据另以 `process_evidence_json` 保存直接 Java 退出码、固定错误码和 planned/actual argv SHA-256 摘要比较；耗时由可信 `started_at/finished_at` 派生，输出位置按主体权限返回完整值或仅类型。
 - 派生任务模型：迁移 0018 增加 `tasks.derivation_kind`（REBUILD_FROM_CONFIG/RERUN_FROM_SCRATCH/CHECKPOINT_RESUME）与 `export_drafts.source_task_id/source_derivation`；`parent_task_id` 沿用 0014。
 - 基于原配置新建/从头重新执行：`POST /tasks/{id}:rebuild-draft` 从失败任务冻结快照重建可编辑 v6 草稿；从头执行提交时服务端强制 configFingerprint 与来源任务一致（否则 422 RERUN_CONFIGURATION_CHANGED）。
-- 检查点继续：`POST /tasks/{id}:resume-checkpoint` 资格 = 失败终态 + 结果摘要确认 dump.ckpt 存在 + 原预检查 SUCCEEDED/COMPLETE；新任务继承原快照并追加 `--retry`（服务端固定构造，不新增参数元数据版本），领取执行时复验数据源/凭据/节点/Agent 事实版本但豁免预检查 TTL。
+- 检查点继续：`POST /tasks/{id}:resume-checkpoint` 资格 = 失败终态 + 结果摘要确认 dump.ckpt 存在 + 原预检查 SUCCEEDED/COMPLETE；新任务继承原快照并追加 `--retry`（服务端固定构造，不新增参数元数据版本），领取执行时复验数据源/凭据/节点/Agent 事实版本；当前预期还须按恢复场景重新核验过期预检查，不豁免其有效期。
 - 真实 `dump.ckpt` 续跑取证与结果清单的行数/校验和解析归 EX-V1；当前文件清单只含相对路径与字节数。
-- Cancel 已纳入当前执行协议，但只允许受控、有界和可核验的取消意图：浏览器 `POST /api/v1/tasks/{taskId}:cancel` 要求 CSRF、幂等键和任务授权；排队任务短事务投影 `CANCELLED`，运行中任务先进入 `CANCELLING`。Agent 在同一有效租约内以固定 `OBDUMPER_EXPORT_POLL_CONTROL` 信封轮询，控制面校验冻结任务信封摘要后才返回取消事实。
+- Cancel 已纳入当前执行协议，但只允许受控、有界和可核验的取消意图：浏览器 `POST /api/v2/tasks/{taskId}:cancel` 要求 CSRF、幂等键和任务授权；排队任务短事务投影 `CANCELLED`，运行中任务先进入 `CANCELLING`。Agent 在同一有效租约内以固定 `EXECUTION_POLL_CONTROL` 信封轮询，控制面校验冻结任务信封摘要后才返回取消事实。
 - Agent 终止受控 Java 进程树并按序上报 `PROCESS_CANCELLED`、`PROCESS_EXITED` 和结果事实。只有树终止已观察且终态证据完整时才投影 `CANCELLED`；取消失败、期限到期、摘要不一致或事件缺口均失败关闭，使用固定 `CANCEL_FAILED`、`CANCEL_TIMEOUT` 或 `EXECUTION_EVIDENCE_UNAVAILABLE`，必要时保留 `reconciliation_required`。浏览器不能直接终止节点进程，也不能提交命令、路径、SQL、秘密或自由原因。
 
 ### 8.4 终态证据
@@ -964,8 +982,8 @@ EX-I4 交付收敛：CUT（export-odp-cut-v1）与 SQL（export-odp-sql-v1）已
 | 事实面 | 唯一权威 | 允许的下游副本 | 不允许的行为 |
 |---|---|---|---|
 | 官方参数与格式适用性 | `internal/parammeta/resources/` v5～v7 | 前端字段显示、领域适配器和文档引用 | 在 Vue、handler 或测试夹具中另造默认能力矩阵 |
-| 导出范围/内容/格式组合 | `internal/exportdomain/selection.go`、`internal/exportdomain/storage.go` 与服务端归一化 | 前端即时校验可提前提示同一错误 | 仅依赖浏览器校验创建草稿或任务 |
-| 配置快照与提交事实 | `internal/store` 的 `ExportConfig`、`SubmissionSnapshot` 和任务表 | API/OpenAPI 只做白名单投影 | 用草稿表单状态推断已冻结任务 |
+| 导出范围/内容/格式组合 | `internal/server/exportdomain/selection.go`、`internal/server/exportdomain/storage.go` 与服务端归一化 | 前端即时校验可提前提示同一错误 | 仅依赖浏览器校验创建草稿或任务 |
+| 配置快照与提交事实 | `internal/server/store` 的 `ExportConfig`、`SubmissionSnapshot` 和任务表 | API/OpenAPI 只做白名单投影 | 用草稿表单状态推断已冻结任务 |
 | 执行命令 | `internal/commandgen` 与泛化字段适配器 | 预览和执行共用脱敏/执行形态摘要 | 前端或 handler 拼接另一份 Shell 字符串 |
 | 预检查与安全上下文 | 控制面 + Agent 协议/租约 | 页面只展示状态和稳定摘要 | Agent 决定产品参数、页面绕过预检查或提交门禁 |
 | 任务状态与结果证据 | 控制面 `store` 事件投影 | API/页面只展示授权投影 | 以 Agent 自报状态、父进程退出码或包装脚本单独判成功 |
@@ -978,10 +996,10 @@ EX-I4 交付收敛：CUT（export-odp-cut-v1）与 SQL（export-odp-sql-v1）已
 | 文件 | 说明 |
 |---|---|
 | `docs/03-technical/export-general-contract.md` | 本文（通用导出技术契约） |
-| `internal/parammeta/drafts/obdumper-4.3.5-slice-v6.draft.json` | 历史设计输入，不由运行时加载 |
+| [Git 中的 v6 设计稿](../README.md#history) | 历史设计输入，运行时目录使用经取证的 v6 子集 |
 | `internal/parammeta/resources/obdumper-4.3.5-slice-v5.json` 至 `v7.json` | 冻结基线、历史泛化重放与当前泛化参数元数据 |
-| `migrations/0014_export_generalization.sql` | 通用导出领域模型迁移 |
-| `internal/store/types.go` | 泛化导出配置类型 |
+| `migrations/ldp/0001_baseline.sql` | V2 通用导出初始结构 |
+| `internal/server/store/types.go` | 泛化导出配置类型 |
 | `contracts/openapi.json` | 导出草稿和任务快照 schema |
 
 ### 2026-10-08 前端卸数参数组织
@@ -999,7 +1017,7 @@ EX-I4 交付收敛：CUT（export-odp-cut-v1）与 SQL（export-odp-sql-v1）已
 
 ## 2026-10-13 预检查完整性整改
 
-本节取代前文六项清单的现役约束，历史定义仅用于已有报告读取。当前清单以 `internal/precheckcontract` 和 OpenAPI 为准：
+本节取代前文六项清单的现役约束，旧六项报告不再读取。当前清单以 `internal/precheckcontract` 和 OpenAPI 为准：
 
 - 本地：`DATABASE_CONNECTIVITY → OBJECT_ACCESS → TOOL_ENVIRONMENT → NODE_RESOURCE → OUTPUT_PATH → OUTPUT_EMPTY → AVAILABLE_SPACE`。
 - 存储：`DATABASE_CONNECTIVITY → OBJECT_ACCESS → TOOL_ENVIRONMENT → NODE_RESOURCE → OUTPUT_PATH → AVAILABLE_SPACE → STORAGE_CONNECTIVITY → STORAGE_AUTH → STORAGE_WRITE`。

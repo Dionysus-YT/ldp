@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"ob-data-orch/internal/inputpath"
-	"ob-data-orch/internal/outputpath"
-	"ob-data-orch/internal/parammeta"
+	"ldp/internal/inputpath"
+	"ldp/internal/outputpath"
+	"ldp/internal/parammeta"
 )
 
 const (
@@ -54,82 +54,37 @@ func NewDefault() (*Generator, error) {
 }
 
 // NewGeneralized 加载 v7 及各受控增量目录，由调用方声明精确版本，不静默升级历史草稿。
-// v6 与 v8 只用于冻结重放；Oracle 新对象通过独立 v13 保持其他目录原样。
+// Oracle 新对象通过独立 v13 保持其他目录原样。
 func NewGeneralized() (*Generator, error) {
-	catalog, err := parammeta.LoadGeneralized()
-	if err != nil {
-		return nil, err
+	var current *Generator
+	versions := make(map[string]*Generator)
+	for _, entry := range parammeta.ExportCatalogs() {
+		if entry.SingleTable {
+			continue
+		}
+		catalog, err := entry.Load()
+		if err != nil {
+			return nil, err
+		}
+		g, err := newGenerator(catalog)
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := versions[g.metadataVersion]; exists {
+			return nil, fmt.Errorf("duplicate export metadata version")
+		}
+		versions[g.metadataVersion] = g
+		if entry.DefaultGeneral {
+			if current != nil {
+				return nil, fmt.Errorf("invalid default export catalog")
+			}
+			current = g
+		}
 	}
-	current, err := newGenerator(catalog)
-	if err != nil {
-		return nil, err
+	if current == nil {
+		return nil, fmt.Errorf("missing default export catalog")
 	}
-	legacyCatalog, err := parammeta.LoadLegacyGeneralized()
-	if err != nil {
-		return nil, err
-	}
-	legacy, err := newGenerator(legacyCatalog)
-	if err != nil {
-		return nil, err
-	}
-	objectCatalog, err := parammeta.LoadObjectSelection()
-	if err != nil {
-		return nil, err
-	}
-	objectGenerator, err := newGenerator(objectCatalog)
-	if err != nil {
-		return nil, err
-	}
-	combinedCatalog, err := parammeta.LoadCombinedObjectSelection()
-	if err != nil {
-		return nil, err
-	}
-	combinedGenerator, err := newGenerator(combinedCatalog)
-	if err != nil {
-		return nil, err
-	}
-	ddlTextCatalog, err := parammeta.LoadDDLTextFormats()
-	if err != nil {
-		return nil, err
-	}
-	ddlTextGenerator, err := newGenerator(ddlTextCatalog)
-	if err != nil {
-		return nil, err
-	}
-	expertCatalog, err := parammeta.LoadExpertParameters()
-	if err != nil {
-		return nil, err
-	}
-	expertGenerator, err := newGenerator(expertCatalog)
-	if err != nil {
-		return nil, err
-	}
-	schemaCatalog, err := parammeta.LoadSchemaBoolean()
-	if err != nil {
-		return nil, err
-	}
-	schemaGenerator, err := newGenerator(schemaCatalog)
-	if err != nil {
-		return nil, err
-	}
-	oracleCatalog, err := parammeta.LoadOracleObjects()
-	if err != nil {
-		return nil, err
-	}
-	oracleGenerator, err := newGenerator(oracleCatalog)
-	if err != nil {
-		return nil, err
-	}
-	current.versions = map[string]*Generator{
-		oracleGenerator.metadataVersion:   oracleGenerator,
-		current.metadataVersion:           current,
-		legacy.metadataVersion:            legacy,
-		objectGenerator.metadataVersion:   objectGenerator,
-		combinedGenerator.metadataVersion: combinedGenerator,
-		ddlTextGenerator.metadataVersion:  ddlTextGenerator,
-		expertGenerator.metadataVersion:   expertGenerator,
-		schemaGenerator.metadataVersion:   schemaGenerator,
-	}
+	current.versions = versions
 	return current, nil
 }
 
@@ -426,8 +381,8 @@ func (g *Generator) validateRequestIdentity(request Request) []Issue {
 	} else if request.CapabilityVersion == "" {
 		issues = append(issues, Issue{Code: "CAPABILITY_VERSION_MISMATCH", Field: "capabilityVersion"})
 	}
-	// 旁路只开放本地 ODP 和 OBServer，其他历史能力保留原 ODP 约束。
-	if request.ConnectionKind != ConnectionODP && !(g.capabilityVersion == directLoadCapability && request.ConnectionKind == ConnectionObserverDirect) {
+	// 导出、普通导入和旁路命令只接受本地 ODP 与 OBServer 连接。
+	if request.ConnectionKind != ConnectionODP && request.ConnectionKind != ConnectionObserverDirect {
 		issues = append(issues, Issue{Code: "CONNECTION_KIND_NOT_IN_SLICE", Field: "connectionKind"})
 	}
 	if request.DataSourceFactVersion == "" {
@@ -476,6 +431,9 @@ func normalizeValue(definition parammeta.Definition, value Value, platform Platf
 			return NormalizedValue{}, []string{code}
 		}
 		if definition.ValueType == "path" {
+			if capability == "import-odp-local-v1" || capability == directLoadCapability {
+				value.String = inputpath.LoaderPath(string(platform), value.String)
+			}
 			// EX-I6 对象存储（2026-08-07）：--file-path 在受控对象存储输出下按 URI 校验；
 			// 其余 path 参数（本地路径/日志/控制文件/临时分块）仍要求平台绝对路径。
 			if definition.LongName == "--file-path" && isStorageOutputKind(outputKind) {
@@ -602,7 +560,7 @@ func isStorageOutputKind(outputKind string) bool {
 	return outputKind == "OSS" || outputKind == "S3" || outputKind == "COS" || outputKind == "OBS"
 }
 
-// validControlledStorageURI 校验对象存储输出 URI（与控制面归一化同一规则）：
+// validControlledStorageURI 校验对象存储输出 URI（与服务端归一化同一规则）：
 // scheme 与输出类型一致且在白名单内，bucket 非空，路径以 / 开头，
 // query 参数只允许 endpoint/region/storage-class；拒绝任何密钥参数，存储凭据走执行槽位。
 func validControlledStorageURI(outputKind, uri string) bool {

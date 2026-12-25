@@ -1,4 +1,12 @@
-import type { PrecheckResult } from '@/api/browser'
+import type { GeneralizedExportConfig, PrecheckResult } from '@/api/browser'
+
+export function hasParameterChecks(config?: GeneralizedExportConfig) {
+  return Boolean(config?.filterConfig?.weakRead || config?.filterConfig?.enableHiddenPk || config?.ddlBehavior?.addExtraMessage)
+}
+
+export function connectionOnlyExport(config?: GeneralizedExportConfig) {
+  return config?.objectScope.scopeKind === 'ALL' && !hasParameterChecks(config)
+}
 
 // 当前固定清单包含静态资源资格；存储输出还要求本地辅助目录与独立写权限证据。
 export const fixedPrecheckChecks = ['DATABASE_CONNECTIVITY', 'OBJECT_ACCESS', 'TOOL_ENVIRONMENT', 'NODE_RESOURCE', 'OUTPUT_PATH', 'OUTPUT_EMPTY', 'AVAILABLE_SPACE'] as const
@@ -19,7 +27,7 @@ const blockedResultDetails: Record<string, string> = {
 }
 
 const failedResultDetails: Record<string, string> = {
-  DATABASE_CONNECTION_FAILED: 'Agent 使用任务短时凭据未能建立数据库连接。请核对数据源网络、ODP 地址和端口、租户用户名及密码后重新测试数据源。',
+  DATABASE_CONNECTION_FAILED: 'Agent 使用任务短时凭据未能建立数据库连接。请核对数据源网络、连接地址和端口、租户用户名及密码后重新测试数据源。',
   OBJECT_NOT_ACCESSIBLE: '数据库连接已完成，但当前账号无法访问所选表。可能是读取权限不足，或对象不存在、不可见；请核对库表名、兼容模式和对象授权。',
   TOOL_RUNTIME_INVALID: '节点上的 Java、OB Loader/Dumper 或受控本机运行时不满足启动要求。请在执行节点页面完成环境检查并修复后重试。',
   NODE_RESOURCE_INSUFFICIENT: '本任务 JVM 堆与堆外开销超过节点总执行额度。请减小 JVM 内存，或选择额度足够的节点；本项不预留实时资源。',
@@ -107,7 +115,7 @@ export function precheckResultDetail(result: PrecheckResult | undefined, storage
   }
   if (result.check === 'OBJECT_ACCESS' && result.status === 'PASSED') {
     if (scopeKind === 'QUERY_RESULT') return '已确认数据库连接；预检查不执行查询 SQL，实际语法、对象和权限由导出时确认。'
-    if (scopeKind === 'ALL') return '已确认数据库连接；此项按数据库级可达性投影，实际对象由导出时确认。'
+    if (scopeKind === 'ALL') return '仅验证数据源连接。未检查所填数据库 / Schema 是否存在，也未验证对象读取权限。'
     if (result.evidenceCode === 'OBJECT_SELECTION_VERIFIED') return '已核对所选表的列名与分区名，并完成固定元数据及零行业务读取验证；未执行筛选表达式。'
     return '已核对所选对象的固定元数据；表对象还进行了不返回业务行的读取验证。'
   }

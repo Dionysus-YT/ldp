@@ -33,9 +33,9 @@ export function parseAuditPage(value: unknown): AuditPage {
 }
 export function createAuditLogApi(transport: { read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>>; download(path: string, body: unknown, signal?: AbortSignal): Promise<Blob> }): AuditLogApi {
  return {
-  async getAuditAccess(signal) { return bool((await transport.read('/api/v1/logs/audit-access', signal)).allowed) },
-  async queryAuditLogs(filter, cursor, signal) { const q = new URLSearchParams({ ...filter, limit: String(filter.limit), ...(cursor ? { cursor } : {}) }); return parseAuditPage((await transport.read(`/api/v1/logs/audit?${q}`, signal)).item) },
-  async getAuditDetail(token, signal) { return parseAuditItem((await transport.read(`/api/v1/logs/audit-detail?${new URLSearchParams({ token })}`, signal)).item) },
-  downloadAuditLogs: (token, signal) => transport.download('/api/v1/logs/audit:download', { token }, signal),
+  async getAuditAccess(signal) { return bool((await transport.read('/api/v2/logs/audit-access', signal)).allowed) },
+  async queryAuditLogs(filter, cursor, signal) { const q = new URLSearchParams({ ...filter, limit: String(filter.limit), ...(cursor ? { cursor } : {}) }); return parseAuditPage((await transport.read(`/api/v2/logs/audit?${q}`, signal)).item) },
+  async getAuditDetail(token, signal) { return parseAuditItem((await transport.read(`/api/v2/logs/audit-detail?${new URLSearchParams({ token })}`, signal)).item) },
+  downloadAuditLogs: (token, signal) => transport.download('/api/v2/logs/audit:download', { token }, signal),
  }
 }

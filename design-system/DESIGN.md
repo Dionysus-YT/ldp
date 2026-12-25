@@ -73,7 +73,7 @@ Feature Pages
 | UI Font | `"Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | Technical Font | `"JetBrains Mono", "Cascadia Mono", Consolas, "SFMono-Regular", ui-monospace, monospace` |
 | Component System | Ant Design Vue |
-| Icons | `@ant-design/icons-vue`；操作图标采用 Outlined，导航按已确认 OCP 风格优先 Filled，无对应实心图标时保留 Outlined |
+| Icons | `@ant-design/icons-vue`。操作图标采用 Outlined，导航按已确认 OCP 风格优先 Filled。导出任务与普通导入沿用 Ant Icon 容器和实心文件轮廓，以向外和向内的镂空箭头区分。其他无对应实心图标的导航保留 Outlined。 |
 | Visual Mode | Light-first |
 | Density | Medium-high |
 | Motion | Low |
@@ -198,7 +198,7 @@ Design Token taxonomy 见 [tokens/README.md](tokens/README.md)。实现唯一值
 | `web/src/workbench/export/components/SqlQueryEditor.vue` | `.sql-query-in-icon` / `font-size` / `8px` | SQL 工具栏 IN 图形中的字形；不用于普通文本或输入区 |
 | `web/src/workbench/sources/SourceEditor.vue` | `.orch-environment-chip` / `font-size` / `12px` | Ant Select 选项内部的静态环境标记；元信息密度与现役页面一致 |
 | 同上 | `.orch-environment-chip--default` / `background` / `#f0f0f0` | 仅禁选的“默认”提示；不是已保存环境值或状态色 |
-| `internal/deployment/loginpage/` | 去白底的客户标识、用户定稿的浅蓝等距场景与 LD 字形图片；登录控件 40px 及手写输入/按钮/提示状态 | 认证前无 Ant 与前端资源；素材通过 `data:` URL 内嵌，仅承担登录品牌装饰，不引入全局颜色、业务状态或公共控件体系；字号与交互仍消费既有 Token（[DEC-067](../docs/01-product/decisions.md#dec-067-登录页采用客户品牌标识)、[登录页 P1](pages/login.md)）。2026-10-31 定稿及最终注释修订取代旧蓝绿轨道纹样例外 |
+| `internal/server/deployment/loginpage/` | 去白底的客户标识、用户定稿的浅蓝等距场景与 LD 字形图片；登录控件 40px 及手写输入/按钮/提示状态 | 认证前无 Ant 与前端资源；素材通过 `data:` URL 内嵌，仅承担登录品牌装饰，不引入全局颜色、业务状态或公共控件体系；字号与交互仍消费既有 Token（[DEC-067](../docs/01-product/decisions.md#dec-067-登录页采用客户品牌标识)、[登录页 P1](pages/login.md)）。2026-10-31 定稿及最终注释修订取代旧蓝绿轨道纹样例外 |
 | `web/src/components/ProductHeader.vue` | 与登录页相同的静态 LD 图标 | 2026-10-31 按用户要求延伸至登录后品牌链接；同源素材由 Vite 打包，32px 图标盒、18px 品牌字与间距消费现有 Token，不延伸登录插画或客户配色到工作区 |
 
 ## 9. Component Semantics

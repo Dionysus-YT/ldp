@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, ref } from 'vue'
-import type { BrowserApi, TaskCommandEvidence, TaskExecution, TaskLog, TaskLogPage, TaskOverview, TaskSnapshot } from '@/api/browser'
+import { effectScope, ref, watch } from 'vue'
+import type { RouteLocationRaw } from 'vue-router'
+import type { BrowserApi, TaskCommandEvidence, TaskExecution, TaskListItem, TaskLog, TaskLogPage, TaskOverview, TaskSnapshot } from '@/api/browser'
+import { taskDetailPrimary } from './taskDetailRules'
 import { useTaskDetail } from './useTaskDetail'
-import { useTaskActions } from './useTaskActions'
+import { useTaskListActions } from './useTaskListActions'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -12,6 +14,14 @@ function deferred<T>() {
 }
 const time = '2026-01-01T00:00:00Z'
 const overview = (id: string): TaskOverview => ({ id, type: 'OBDUMPER_EXPORT', dataSourceId: `source-${id}`, nodeId: `node-${id}`, precheckId: `precheck-${id}`, submittedAt: time })
+function actionTask(id: string, state: TaskListItem['state'], availableActions: TaskListItem['availableActions']): TaskListItem {
+  return {
+    id, type: 'OBDUMPER_EXPORT', dataSourceId: `source-${id}`, nodeId: `node-${id}`, state, availableActions,
+    stageEvidence: 'UNAVAILABLE', progressEvidence: 'UNAVAILABLE', reconciliationRequired: false,
+    ownedByCurrentUser: true, submittedAt: time, updatedAt: time, displayName: id,
+    dataSourceDeleted: false, nodeDeleted: false, cancelRequested: false,
+  }
+}
 const execution = (id: string, state = 'RUNNING'): TaskExecution => ({ state, executionId: id, reconciliationRequired: false, stageEvidence: 'UNAVAILABLE', progressEvidence: 'UNAVAILABLE', updatedAt: time })
 const snapshot = (id: string): TaskSnapshot => ({ type: 'OBDUMPER_EXPORT', snapshotVersion: 'v2', dataSourceId: id, nodeId: id, precheckId: id, format: 'CSV', configFingerprint: id, toolVersion: '4.3.5', metadataVersion: id, capabilityVersion: id })
 const command = (id: string): TaskCommandEvidence => ({ kind: 'PLANNED', command: id, redaction: 'PASSWORD_ONLY' })
@@ -21,18 +31,19 @@ const scopes: ReturnType<typeof effectScope>[] = []
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
 async function settle() { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
-function setup(overrides: Partial<BrowserApi> = {}) {
+function setup(overrides: Partial<BrowserApi> = {}, showLogs = true) {
   vi.useFakeTimers()
   const id = ref('A')
-  const streams: Array<{ id: string; record: (record: TaskLog, cursor?: string) => void; disconnect: () => void; close: ReturnType<typeof vi.fn> }> = []
+  const logsVisible = ref(showLogs)
+  const streams: Array<{ id: string; record: (record: TaskLog, cursor?: string) => void; disconnect: () => void; connect: () => void; close: ReturnType<typeof vi.fn> }> = []
   const api = {
     getTaskOverview: vi.fn(async (id: string) => overview(id)),
     getTaskExecution: vi.fn(async (id: string) => execution(id)),
     getTaskSnapshot: vi.fn(async (id: string) => snapshot(id)),
     getTaskCommandEvidence: vi.fn(async (id: string) => command(id)),
     getTaskLogs: vi.fn(async (id: string) => logPage(id)),
-    streamTaskLogs: vi.fn((id, _cursor, record, disconnect) => {
-      const stream = { id, record, disconnect, close: vi.fn() }
+    streamTaskLogs: vi.fn((id, _cursor, record, disconnect, connect) => {
+      const stream = { id, record, disconnect, connect: () => connect?.(), close: vi.fn() }
       streams.push(stream)
       return stream
     }),
@@ -43,17 +54,55 @@ function setup(overrides: Partial<BrowserApi> = {}) {
   } satisfies Partial<BrowserApi>
   const signals: AbortSignal[] = []
   const createApi = vi.fn((signal: AbortSignal) => { signals.push(signal); return api as BrowserApi })
-  const router = { push: vi.fn(async () => {}) }
+  const router = { push: vi.fn<(location: RouteLocationRaw) => void>() }
   const scope = effectScope()
   scopes.push(scope)
   const state = scope.run(() => {
-    const detail = useTaskDetail(id, createApi)
-    return { ...detail, ...useTaskActions(detail.session, router, detail.execution) }
+    const detail = useTaskDetail(id, logsVisible, createApi)
+    const actions = useTaskListActions({
+      navigate: router.push,
+      beginMutation: detail.beginMutation,
+      endMutation: detail.endMutation,
+      createApi: () => api as BrowserApi,
+    })
+    watch(detail.session, actions.invalidate, { flush: 'sync' })
+    return { ...detail, actions }
   })!
-  return { id, state, api, scope, router, streams, signals }
+  return { id, state, api, scope, router, streams, signals, logsVisible }
 }
 
 describe('任务详情会话与读取隔离', () => {
+  it('概览不读取日志，打开日志先显示首批，补页不阻塞状态核对，切回继续原快照', async () => {
+    const held = deferred<TaskLogPage>()
+    const read = vi.fn<BrowserApi['getTaskLogs']>()
+      .mockResolvedValueOnce({ ...logPage('首批'), nextCursor: 'page-2' })
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(logPage('末批'))
+    const s = setup({ getTaskLogs: read }, false)
+    await settle()
+    expect(s.state.loading.value).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    s.logsVisible.value = true
+    await settle()
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['首批'])
+    expect(s.state.logsLoading.value).toBe(true)
+    expect(s.streams).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskExecution).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenCalledTimes(2)
+    s.logsVisible.value = false
+    held.resolve({ ...logPage('第二批'), nextCursor: 'page-3' })
+    await settle()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(s.state.logsLoading.value).toBe(false)
+    s.logsVisible.value = true
+    await settle()
+    expect(read).toHaveBeenLastCalledWith('A', 'page-3', undefined)
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['首批', '第二批', '末批'])
+    expect(s.api.streamTaskLogs).toHaveBeenCalledOnce()
+    expect(s.state.logCursor.value).toBe('cursor-末批')
+  })
+
   it('终态日志自动补齐 200 条后的固定快照，再使用增量游标刷新', async () => {
     const records = Array.from({ length: 201 }, (_, index) => ({ ...log(`合成记录 ${index + 1}`), sourceSeq: index + 1 }))
     const read = vi.fn<BrowserApi['getTaskLogs']>()
@@ -69,6 +118,52 @@ describe('任务详情会话与读取隔离', () => {
     expect(read).toHaveBeenCalledTimes(2)
     await s.state.loadLogs()
     expect(read).toHaveBeenLastCalledWith('A', undefined, 'after-201')
+  })
+
+  it('大日志在五页后暂停，定时刷新不越过游标，继续与回看始终受窗口限制', async () => {
+    const read = vi.fn<BrowserApi['getTaskLogs']>(async (_id, cursor) => {
+      const offset = Number(cursor ?? '0')
+      const end = Math.min(offset + 200, 1_201)
+      const items = Array.from({ length: end - offset }, (_, index) => ({
+        ...log(`合成记录 ${offset + index + 1}`), sourceSeq: offset + index + 1,
+      }))
+      return { items, nextCursor: end < 1_201 ? String(end) : undefined, lastReliableCursor: `after-${end}`, integrity: 'COMPLETE' }
+    })
+    const s = setup({ getTaskLogs: read })
+    await settle()
+    expect(read).toHaveBeenCalledTimes(5)
+    expect(s.state.historyPaused.value).toBe(true)
+    expect(s.state.logs.value).toHaveLength(1_000)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(read).toHaveBeenCalledTimes(5)
+    expect(s.streams).toHaveLength(0)
+    await s.state.loadLogs(false, true)
+    expect(read.mock.calls[5]).toEqual(['A', '1000', undefined])
+    expect(s.state.historyPaused.value).toBe(false)
+    expect(s.state.logs.value).toHaveLength(1_000)
+    expect(s.state.windowTruncated.value).toBe(true)
+    expect(s.state.logs.value[0]?.sourceSeq).toBe(202)
+    expect(s.streams).toHaveLength(1)
+    await s.state.restartHistory()
+    expect(s.streams[0]?.close).toHaveBeenCalledOnce()
+    expect(s.state.logs.value[0]?.sourceSeq).toBe(1)
+    expect(s.state.historyPaused.value).toBe(true)
+    expect(s.state.windowTruncated.value).toBe(false)
+  })
+
+  it('实时日志的长正文滚动淘汰旧记录并更新错误定位', async () => {
+    const s = setup()
+    await settle()
+    const message = 'x'.repeat(240 * 1024)
+    for (let sourceSeq = 2; sourceSeq <= 27; sourceSeq++) {
+      s.streams[0]!.record({ ...log(sourceSeq === 2 ? `[ERROR] ${message}` : message), sourceSeq }, `cursor-${sourceSeq}`)
+    }
+    await vi.advanceTimersByTimeAsync(50)
+    expect(s.state.logs.value[0]?.sourceSeq).toBe(7)
+    expect(s.state.logs.value.at(-1)?.sourceSeq).toBe(27)
+    expect(s.state.firstLogErrorIndex.value).toBe(-1)
+    expect(s.state.lastLogError.value?.sourceSeq).toBe(2)
+    expect(s.state.windowTruncated.value).toBe(true)
   })
 
   it('后页失败保留页游标，补齐前不开流，重试不跳到增量也不重复记录', async () => {
@@ -131,16 +226,16 @@ describe('任务详情会话与读取隔离', () => {
   it('同一实例 A → B 立即清空事实、游标、输入和反馈，只接纳 B', async () => {
     const s = setup()
     await settle()
-    s.state.templateNameInput.value = 'A 的输入'
-    s.state.noticeTemplate.value = 'A 的反馈'
+    s.state.actions.updateTemplateName('A 的输入')
+    s.state.actions.notice.value = 'A 的反馈'
     s.id.value = 'B'
     expect(s.state.overview.value).toBeNull()
     expect(s.state.snapshot.value).toBeNull()
     expect(s.state.commandEvidence.value).toBeNull()
     expect(s.state.logs.value).toEqual([])
     expect(s.state.logCursor.value).toBeUndefined()
-    expect(s.state.templateNameInput.value).toBe('')
-    expect(s.state.noticeTemplate.value).toBe('')
+    expect(s.state.actions.templateName.value).toBe('')
+    expect(s.state.actions.notice.value).toBe('')
     expect(s.signals[0]!.aborted).toBe(true)
     expect(s.streams[0]!.close).toHaveBeenCalledOnce()
     await settle()
@@ -179,16 +274,14 @@ describe('任务详情会话与读取隔离', () => {
     expect(vi.getTimerCount()).toBe(1)
   })
 
-  it('A 四类详情成功响应迟到，不能覆盖 B 的任一事实、游标或流', async () => {
+  it('A 执行、快照和命令迟到不能覆盖 B 或启动旧任务日志', async () => {
     const e = deferred<TaskExecution>()
     const sn = deferred<TaskSnapshot>()
     const c = deferred<TaskCommandEvidence>()
-    const l = deferred<TaskLogPage>()
     const s = setup({
       getTaskExecution: vi.fn(id => id === 'A' ? e.promise : Promise.resolve(execution(id))),
       getTaskSnapshot: vi.fn(id => id === 'A' ? sn.promise : Promise.resolve(snapshot(id))),
       getTaskCommandEvidence: vi.fn(id => id === 'A' ? c.promise : Promise.resolve(command(id))),
-      getTaskLogs: vi.fn(id => id === 'A' ? l.promise : Promise.resolve(logPage(id))),
     })
     await settle()
     s.id.value = 'B'
@@ -196,12 +289,12 @@ describe('任务详情会话与读取隔离', () => {
     e.resolve(execution('A', 'FAILED'))
     sn.resolve(snapshot('A'))
     c.resolve(command('A'))
-    l.resolve(logPage('A'))
     await settle()
     expect(s.state.execution.value?.executionId).toBe('B')
     expect(s.state.snapshot.value?.dataSourceId).toBe('B')
     expect(s.state.commandEvidence.value?.command).toBe('B')
     expect(s.state.logs.value.map(l => l.message)).toEqual(['B'])
+    expect(s.api.getTaskLogs).toHaveBeenCalledExactlyOnceWith('B', undefined, undefined)
     expect(s.state.logCursor.value).toBe('cursor-B')
     expect(s.streams.map(stream => stream.id)).toEqual(['B'])
   })
@@ -278,14 +371,63 @@ describe('任务详情会话与读取隔离', () => {
 })
 
 describe('任务日志的会话与连接代隔离', () => {
+  it('实时连通后降低日志补查频率，初连、断开、手动刷新和终态及时补读', async () => {
+    const s = setup()
+    await settle()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(2)
+
+    s.streams[0]!.connect()
+    await vi.advanceTimersByTimeAsync(28_000)
+    expect(s.api.getTaskExecution).toHaveBeenCalledTimes(16)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(3)
+
+    await s.state.refresh(true)
+    await settle()
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(4)
+    s.streams[0]!.record(log('实时记录'), 'cursor-live')
+    s.streams[0]!.disconnect()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(5)
+    expect(s.api.getTaskLogs).toHaveBeenLastCalledWith('A', undefined, 'cursor-live')
+
+    s.streams[1]!.connect()
+    s.api.getTaskExecution = vi.fn(async () => execution('A', 'SUCCEEDED'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(s.api.getTaskLogs).toHaveBeenCalledTimes(6)
+    expect(s.streams[1]!.close).toHaveBeenCalledOnce()
+  })
+
+  it('实时突发先保留可靠位置，批量显示时去重并保留错误和缺口证据', async () => {
+    const s = setup()
+    await settle()
+    const stream = s.streams[0]!
+    for (const message of ['后续', '[ERROR] 合成首条错误', '[ERROR] 合成末条错误', '[ERROR] System exit 1']) {
+      stream.record(log(message), 'burst')
+      stream.record(log(message), 'burst')
+    }
+    stream.record({ ...log('合成缺口'), integrityCode: 'INCOMPLETE' }, 'burst-end')
+    expect(s.state.logCursor.value).toBe('burst-end')
+    expect(s.state.logs.value).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['A', '后续', '[ERROR] 合成首条错误', '[ERROR] 合成末条错误', '[ERROR] System exit 1', '合成缺口'])
+    expect(s.state.firstLogErrorIndex.value).toBe(2)
+    expect(s.state.lastLogError.value?.message).toBe('[ERROR] 合成末条错误')
+    expect(s.state.logGap.value).toBe(true)
+  })
+
   it('A 迟到事件与断开回调不能进入或关闭 B 的流', async () => {
     const s = setup()
     await settle()
     const old = s.streams[0]!
+    old.record(log('合成旧批次'), 'cursor-buffered-A')
     s.id.value = 'B'
     await settle()
     old.record(log('late-A'), 'cursor-late-A')
     old.disconnect()
+    await vi.advanceTimersByTimeAsync(100)
     expect(s.state.logs.value.map(l => l.message)).toEqual(['B'])
     expect(s.state.logCursor.value).toBe('cursor-B')
     expect(s.streams[1]!.close).not.toHaveBeenCalled()
@@ -301,23 +443,49 @@ describe('任务日志的会话与连接代隔离', () => {
     old.record(log('late-disconnected'))
     expect(s.state.logStreamStatus.value).toBe('interrupted')
     await s.state.refresh()
+    await settle()
     expect(s.api.getTaskLogs).toHaveBeenLastCalledWith('A', undefined, 'cursor-live-A')
     old.record(log('late-replaced'))
     s.streams[1]!.record(log('live-A'), 'cursor-live-A')
+    await vi.advanceTimersByTimeAsync(100)
     expect(s.state.logs.value.map(l => l.message)).toEqual(['A', 'live-A'])
     expect(s.streams).toHaveLength(2)
   })
 
-  it('流已推进可靠游标时，迟到的 HTTP 补读不得回退游标', async () => {
+  it('流已推进可靠游标时，迟到的 HTTP 快照及后页均不得回退游标', async () => {
     const s = setup()
     await settle()
     const late = deferred<TaskLogPage>()
-    s.api.getTaskLogs = vi.fn(() => late.promise)
-    void s.state.loadLogs()
-    s.streams[0]!.record(log('new-live'), 'new-cursor')
-    late.resolve({ ...logPage('old-http'), lastReliableCursor: 'old-cursor' })
+    s.api.getTaskLogs = vi.fn<BrowserApi['getTaskLogs']>()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ ...logPage('old-http-2'), lastReliableCursor: 'old-cursor-2' })
+    const reading = s.state.loadLogs()
     await settle()
+    s.streams[0]!.record(log('new-live'), 'new-cursor')
+    late.resolve({ ...logPage('old-http'), lastReliableCursor: 'old-cursor', nextCursor: 'old-page-2' })
+    await reading
     expect(s.state.logCursor.value).toBe('new-cursor')
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['A', 'new-live', 'old-http', 'old-http-2'])
+  })
+
+  it('补页中任务转为终态，补完原快照后再读取最新持久化尾部', async () => {
+    const held = deferred<TaskLogPage>()
+    const read = vi.fn<BrowserApi['getTaskLogs']>()
+      .mockResolvedValueOnce({ ...logPage('首批'), nextCursor: 'snapshot-2' })
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(logPage('终态尾部'))
+    const s = setup({ getTaskLogs: read })
+    await settle()
+    s.api.getTaskExecution = vi.fn(async () => execution('A', 'SUCCEEDED'))
+    await s.state.refresh()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(s.state.loading.value).toBe(false)
+    held.resolve(logPage('原快照末条'))
+    await settle()
+    expect(read).toHaveBeenLastCalledWith('A', undefined, 'cursor-原快照末条')
+    expect(s.state.logs.value.map(item => item.message)).toEqual(['首批', '原快照末条', '终态尾部'])
+    expect(s.streams).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('终态关闭实时流，迟到事件拒绝，后续轮询不再建流', async () => {
@@ -335,78 +503,151 @@ describe('任务日志的会话与连接代隔离', () => {
 })
 
 describe('任务派生与模板操作', () => {
-  it('检查点按钮只在失败且明确报告检查点时可用，不从缺省结果推断资格', async () => {
-    const s = setup()
+  it.each(['成功', '失败'] as const)('A → B → A 后旧操作%s及收尾不影响当前会话的写入', async outcome => {
+    const old = deferred<Awaited<ReturnType<BrowserApi['rebuildTaskDraft']>>>()
+    const current = deferred<Awaited<ReturnType<BrowserApi['rebuildTaskDraft']>>>()
+    const rebuildTaskDraft = vi.fn<BrowserApi['rebuildTaskDraft']>()
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(current.promise)
+    const s = setup({ rebuildTaskDraft }, false)
+    const { actions } = s.state
     await settle()
-    expect(s.state.checkpointResumeAvailable.value).toBe(false)
-    s.state.execution.value = execution('A', 'FAILED')
-    expect(s.state.checkpointResumeAvailable.value).toBe(false)
+    const row = actionTask('A', 'FAILED', ['REBUILD_FROM_CONFIG', 'RERUN_FROM_SCRATCH'])
+    actions.request(row, 'REBUILD_FROM_CONFIG')
+    const first = actions.confirm()
+    s.id.value = 'B'
+    await settle()
+    s.id.value = 'A'
+    await settle()
+    actions.request(row, 'RERUN_FROM_SCRATCH')
+    const second = actions.confirm()
+    expect(rebuildTaskDraft.mock.calls).toEqual([['A', 'REBUILD_FROM_CONFIG'], ['A', 'RERUN_FROM_SCRATCH']])
+
+    if (outcome === '成功') old.resolve({ draftId: 'old-draft', sourceTaskId: 'A', derivation: 'REBUILD_FROM_CONFIG' })
+    else old.reject(new Error('合成旧会话失败'))
+    await first
+    expect(actions.busyTaskId.value).toBe('A')
+    expect(actions.confirmation.value?.kind).toBe('RERUN_FROM_SCRATCH')
+    expect(actions.failure.value).toBe('')
+    expect(actions.notice.value).toBe('')
+    expect(s.router.push).not.toHaveBeenCalled()
+    const reads = vi.mocked(s.api.getTaskExecution).mock.calls.length
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(s.api.getTaskExecution).toHaveBeenCalledTimes(reads)
+
+    current.resolve({ draftId: 'current-draft', sourceTaskId: 'A', derivation: 'RERUN_FROM_SCRATCH' })
+    await second
+    expect(s.router.push).toHaveBeenCalledExactlyOnceWith({ path: '/exports/new', query: { draft: 'current-draft', step: '5' } })
+    expect(actions.busyTaskId.value).toBe('')
+  })
+
+  it.each([
+    { state: 'RUNNING', hasCheckpoint: false, availableActions: [], primary: undefined },
+    { state: 'FAILED', hasCheckpoint: false, availableActions: ['REBUILD_FROM_CONFIG'], primary: 'REBUILD_FROM_CONFIG' },
+    { state: 'FAILED', hasCheckpoint: true, availableActions: ['REBUILD_FROM_CONFIG', 'CHECKPOINT_RESUME'], primary: 'CHECKPOINT_RESUME' },
+    { state: 'SUCCEEDED', hasCheckpoint: true, availableActions: ['SAVE_TEMPLATE'], primary: 'SAVE_TEMPLATE' },
+    { state: 'FAILED', hasCheckpoint: true, availableActions: [], primary: undefined },
+  ] as const)('检查点入口遵循行资格：$state，检查点事实=$hasCheckpoint，主操作=$primary', async ({ state, hasCheckpoint, availableActions, primary }) => {
+    const row = actionTask('A', state, availableActions)
+    // 概览提供服务端行资格；执行事实分开读取，详情不能用它补造权限。
     const resultSummary = { result: 'FAILED' as const, fileCount: 0, totalBytes: 0, files: [], checkpointPresent: true, observedAt: time }
-    s.state.execution.value = { ...execution('A', 'FAILED'), resultSummary }
-    expect(s.state.checkpointResumeAvailable.value).toBe(true)
-    s.state.execution.value = { ...execution('A', 'SUCCEEDED'), resultSummary }
-    expect(s.state.checkpointResumeAvailable.value).toBe(false)
+    const s = setup({
+      getTaskOverview: vi.fn(async () => ({ ...overview('A'), presentation: row })),
+      getTaskExecution: vi.fn(async () => ({ ...execution('A', state), resultSummary: hasCheckpoint ? resultSummary : undefined })),
+    }, false)
+    await settle()
+    const { actions } = s.state
+    const presentation = s.state.overview.value!.presentation!
+    expect(s.state.execution.value?.resultSummary?.checkpointPresent).toBe(hasCheckpoint ? true : undefined)
+    expect(taskDetailPrimary(presentation)).toBe(primary)
+    actions.request(presentation, 'CHECKPOINT_RESUME')
+    expect(actions.confirmation.value?.kind).toBe(primary === 'CHECKPOINT_RESUME' ? 'CHECKPOINT_RESUME' : undefined)
+    expect(s.api.resumeTaskFromCheckpoint).not.toHaveBeenCalled()
   })
   it.each(['REBUILD_FROM_CONFIG', 'RERUN_FROM_SCRATCH'] as const)('%s 保留草稿来源及目标步骤，方法入口防重', async kind => {
     const late = deferred<Awaited<ReturnType<BrowserApi['rebuildTaskDraft']>>>()
     const s = setup({ rebuildTaskDraft: vi.fn(() => late.promise) })
     await settle()
-    const operation = s.state.rebuildFromTask(kind)
-    await s.state.rebuildFromTask(kind)
+    const { actions } = s.state
+    const row = actionTask('A', 'FAILED', [kind])
+    actions.request(row, kind)
+    const operation = actions.confirm()
+    actions.request(row, kind)
+    await actions.confirm()
     expect(s.api.rebuildTaskDraft).toHaveBeenCalledExactlyOnceWith('A', kind)
     late.resolve({ draftId: 'derived-draft', sourceTaskId: 'A', derivation: kind })
     await operation
     expect(s.router.push).toHaveBeenCalledExactlyOnceWith({ path: '/exports/new', query: { draft: 'derived-draft', step: kind === 'RERUN_FROM_SCRATCH' ? '5' : '1' } })
-    expect(s.state.derivationBusy.value).toBe('')
+    expect(actions.busyTaskId.value).toBe('')
   })
 
   it('检查点继续保留新任务导航，模板保存裁剪输入且清空已完成输入', async () => {
     const s = setup()
     await settle()
-    await s.state.resumeFromCheckpoint()
+    const { actions } = s.state
+    actions.request(actionTask('A', 'FAILED', ['CHECKPOINT_RESUME']), 'CHECKPOINT_RESUME')
+    await actions.confirm()
     expect(s.api.resumeTaskFromCheckpoint).toHaveBeenCalledExactlyOnceWith('A')
     expect(s.router.push).toHaveBeenLastCalledWith('/tasks/resume-A')
-    s.state.templateNameInput.value = '  合成模板  '
-    await s.state.saveAsTemplate()
-    expect(s.api.saveTaskTemplate).toHaveBeenCalledExactlyOnceWith('A', '合成模板')
-    expect(s.state.templateNameInput.value).toBe('')
-    expect(s.state.noticeTemplate.value).toContain('模板已保存')
+    actions.request(actionTask('A', 'SUCCEEDED', ['SAVE_TEMPLATE']), 'SAVE_TEMPLATE')
+    actions.updateTemplateName('  合成模板  ')
+    await actions.confirm()
+    expect(s.api.saveTaskTemplate).toHaveBeenCalledExactlyOnceWith('A', '合成模板', expect.any(String))
+    expect(actions.templateName.value).toBe('')
+    expect(actions.notice.value).toBe('模板「合成模板」已保存。')
   })
 
-  it.each(['rebuild', 'resume', 'template'] as const)('%s 在路由变化或卸载后完成不得跳转、提示或清空 B 输入', async kind => {
-    const late = deferred<never>()
-    const key = { rebuild: 'rebuildTaskDraft', resume: 'resumeTaskFromCheckpoint', template: 'saveTaskTemplate' }[kind]
-    const s = setup({ [key]: vi.fn(() => late.promise) })
+  it.each(['REBUILD_FROM_CONFIG', 'CHECKPOINT_RESUME', 'SAVE_TEMPLATE'] as const)('%s 在路由变化后完成不得跳转、提示或清空 B 输入', async kind => {
+    const draft = deferred<Awaited<ReturnType<BrowserApi['rebuildTaskDraft']>>>()
+    const resume = deferred<Awaited<ReturnType<BrowserApi['resumeTaskFromCheckpoint']>>>()
+    const template = deferred<string>()
+    const s = setup({
+      rebuildTaskDraft: vi.fn(() => draft.promise),
+      resumeTaskFromCheckpoint: vi.fn(() => resume.promise),
+      saveTaskTemplate: vi.fn(() => template.promise),
+    })
     await settle()
-    s.state.templateNameInput.value = 'A 输入'
-    const pending = kind === 'rebuild' ? s.state.rebuildFromTask('REBUILD_FROM_CONFIG') : kind === 'resume' ? s.state.resumeFromCheckpoint() : s.state.saveAsTemplate()
+    const { actions } = s.state
+    actions.request(actionTask('A', kind === 'SAVE_TEMPLATE' ? 'SUCCEEDED' : 'FAILED', [kind]), kind)
+    if (kind === 'SAVE_TEMPLATE') actions.updateTemplateName('A 输入')
+    const pending = actions.confirm()
+    expect(actions.busyTaskId.value).toBe('A')
     s.id.value = 'B'
     await settle()
-    s.state.templateNameInput.value = 'B 输入'
-    late.resolve((kind === 'template' ? 'synthetic-template' : { draftId: 'late-draft', id: 'late-resume' }) as never)
+    actions.request(actionTask('B', 'SUCCEEDED', ['SAVE_TEMPLATE']), 'SAVE_TEMPLATE')
+    actions.updateTemplateName('B 输入')
+    draft.resolve({ draftId: 'late-draft', sourceTaskId: 'A', derivation: 'REBUILD_FROM_CONFIG' })
+    resume.resolve({ id: 'late-resume', parentTaskId: 'A', derivationKind: 'CHECKPOINT_RESUME' })
+    template.resolve('synthetic-template')
     await pending
     expect(s.router.push).not.toHaveBeenCalled()
-    expect(s.state.templateNameInput.value).toBe('B 输入')
-    expect(s.state.noticeTemplate.value).toBe('')
-    expect(s.state.derivationFailure.value).toBe('')
+    expect(actions.templateName.value).toBe('B 输入')
+    expect(actions.confirmation.value?.task.id).toBe('B')
+    expect(actions.notice.value).toBe('')
+    expect(actions.failure.value).toBe('')
     s.scope.stop()
   })
 
   it('过期写操作的 catch/finally 不覆盖 B 的在途操作；卸载后写成功不导航', async () => {
-    const a = deferred<never>()
-    const b = deferred<never>()
+    const a = deferred<Awaited<ReturnType<BrowserApi['rebuildTaskDraft']>>>()
+    const b = deferred<Awaited<ReturnType<BrowserApi['rebuildTaskDraft']>>>()
     const s = setup({ rebuildTaskDraft: vi.fn(id => id === 'A' ? a.promise : b.promise) })
     await settle()
-    const first = s.state.rebuildFromTask('REBUILD_FROM_CONFIG')
+    const { actions } = s.state
+    actions.request(actionTask('A', 'FAILED', ['REBUILD_FROM_CONFIG']), 'REBUILD_FROM_CONFIG')
+    const first = actions.confirm()
     s.id.value = 'B'
     await settle()
-    const second = s.state.rebuildFromTask('RERUN_FROM_SCRATCH')
+    actions.request(actionTask('B', 'FAILED', ['RERUN_FROM_SCRATCH']), 'RERUN_FROM_SCRATCH')
+    const second = actions.confirm()
     a.reject(new Error('合成旧操作失败'))
     await first
-    expect(s.state.derivationBusy.value).toBe('RERUN_FROM_SCRATCH')
-    expect(s.state.derivationFailure.value).toBe('')
+    expect(actions.busyTaskId.value).toBe('B')
+    expect(actions.confirmation.value?.kind).toBe('RERUN_FROM_SCRATCH')
+    expect(actions.failure.value).toBe('')
+    expect(actions.notice.value).toBe('')
     s.scope.stop()
-    b.resolve({ draftId: 'late' } as never)
+    b.resolve({ draftId: 'late', sourceTaskId: 'B', derivation: 'RERUN_FROM_SCRATCH' })
     await second
     expect(s.router.push).not.toHaveBeenCalled()
   })

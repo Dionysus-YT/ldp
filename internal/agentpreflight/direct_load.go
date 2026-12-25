@@ -3,12 +3,13 @@ package agentpreflight
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
-	"ob-data-orch/internal/commandgen"
-	"ob-data-orch/internal/directload"
-	"ob-data-orch/internal/directloadfiles"
-	"ob-data-orch/internal/importfiles"
-	"ob-data-orch/internal/precheckcontract"
+	"ldp/internal/commandgen"
+	"ldp/internal/directload"
+	"ldp/internal/directloadfiles"
+	"ldp/internal/importfiles"
+	"ldp/internal/precheckcontract"
 )
 
 // DirectLoadInputScanner 只读取受认证旁路租约绑定的输入，不提供任意路径接口。
@@ -62,10 +63,15 @@ func runDirectLoad(ctx context.Context, r Request, p Probe) (Report, error) {
 				} else if ctx.Err() == nil {
 					result.Status = StatusFailed
 					result.EvidenceCode = "DIRECT_LOAD_REJECTED"
+					if errors.Is(err, directloadfiles.ErrNoMatchingFiles) {
+						result.EvidenceCode = precheckcontract.EvidenceDirectLoadNoMatchingFiles
+					}
 				}
 			}
 		} else if (name == "DATABASE_CONNECTIVITY" || name == "RPC_CONNECTIVITY" || name == "DIRECT_LOAD_VERSION" || name == "WRITE_ACCESS" || name == "DIRECT_LOAD_STRUCTURE") && results[CheckToolEnvironment].Status != StatusPassed {
 			result.EvidenceCode = precheckcontract.EvidenceBlockedByTool
+		} else if precheckcontract.DirectLoadRequiresInput(name) && r.InputManifest == nil {
+			result.EvidenceCode = precheckcontract.EvidenceBlockedByInputFiles
 		} else if (name == "WRITE_ACCESS" || name == "DIRECT_LOAD_STRUCTURE") && results[CheckDatabaseConnectivity].Status != StatusPassed {
 			result.EvidenceCode = precheckcontract.EvidenceBlockedByDatabase
 		} else if observed, err := p.Probe(ctx, check, r); err == nil && observed.Check == check && precheckcontract.ValidDirectLoadResult(name, string(observed.Status), observed.EvidenceCode) {

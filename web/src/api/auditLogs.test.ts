@@ -13,7 +13,7 @@ describe('审计严格传输', () => {
   const read = vi.fn<(path: string, signal?: AbortSignal) => Promise<Record<string, unknown>>>(async () => ({ item: page(), allowed: true })), download = vi.fn(async () => new Blob(['已脱敏'])), api = createAuditLogApi({ read, download }), controller = new AbortController()
   const f = { from: '2026-10-25T00:00:00Z', to: '2026-10-25T01:00:00Z', actorId: 'user-1', objectType: '', objectId: '', action: '', result: '', keyword: 'a&b', limit: 200 }
   expect(await api.getAuditAccess(controller.signal)).toBe(true); await api.queryAuditLogs(f, 'page-token', controller.signal)
-  const path = String(read.mock.calls.at(-1)?.[0]), url = new URL(path, 'https://example.test'); expect(url.pathname).toBe('/api/v1/logs/audit'); expect(url.searchParams.get('keyword')).toBe('a&b'); expect(read.mock.calls.at(-1)?.[1]).toBe(controller.signal)
-  await api.downloadAuditLogs('snapshot-token', controller.signal); expect(download).toHaveBeenCalledWith('/api/v1/logs/audit:download', { token: 'snapshot-token' }, controller.signal)
+  const path = String(read.mock.calls.at(-1)?.[0]), url = new URL(path, 'https://example.test'); expect(url.pathname).toBe('/api/v2/logs/audit'); expect(url.searchParams.get('keyword')).toBe('a&b'); expect(read.mock.calls.at(-1)?.[1]).toBe(controller.signal)
+  await api.downloadAuditLogs('snapshot-token', controller.signal); expect(download).toHaveBeenCalledWith('/api/v2/logs/audit:download', { token: 'snapshot-token' }, controller.signal)
  })
 })

@@ -6,7 +6,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 10
   test(`首页不依赖其他页面加载，导航后按需打开导出 ${viewport.width}×${viewport.height}`, async ({ page }, info) => {
     await page.setViewportSize(viewport)
     await mockFacts(page)
-    await page.route('**/api/v1/overview?*', route => route.fulfill({ json: { item: overviewFixture() } }))
+    await page.route('**/api/v2/overview?*', route => route.fulfill({ json: { item: overviewFixture() } }))
     const errors: string[] = [], requestedViews: string[] = [], prematureRequests: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })

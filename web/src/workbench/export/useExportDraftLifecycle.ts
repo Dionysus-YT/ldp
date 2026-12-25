@@ -1,7 +1,10 @@
+import { copyPlainText } from '@/platform/httpBrowser'
+import { usePrecheckSession } from '../task-builder/sessions'
+import { useSubmissionSession } from '../task-builder/submission'
 import { ref, computed, watch, onScopeDispose } from 'vue'
 import { isNavigationFailure } from 'vue-router'
 import { type ExportDraft, type CommandPreview, type Precheck, exportDraftErrorMessage } from '@/api/browser'
-import { groupPrecheckRows, precheckBlockingSummary, precheckChecksForOutput, precheckResultBlocksSubmission } from './exportPrecheckPresentation'
+import { connectionOnlyExport, groupPrecheckRows, precheckBlockingSummary, precheckChecksForOutput, precheckResultBlocksSubmission } from './exportPrecheckPresentation'
 import type { ExportForm } from './exportForm'
 import type { ExportReferences } from './useExportReferences'
 import type { ExportRuntime } from './exportRuntime'
@@ -23,7 +26,6 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
   const startingPrecheck = ref(false)
 
   const precheckFailure = ref('')
-  const submitting = ref(false)
 
   const submissionFailure = ref('')
   const submitConfirmationOpen = ref(false)
@@ -46,12 +48,9 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
   const copyFailure = ref('')
   let copyEpoch = 0
   let submissionEpoch = 0, autoPreviewVersion = -1
-  const submittedTaskID = ref('')
-  const submissionUncertain = ref(false)
+  const submission = useSubmissionSession<{ draft: ExportDraft; precheckId: string }>('draft')
+  const { submitting, submissionUncertain, submittedTaskID, submissionLocked } = submission
   const openingSubmittedTask = ref(false)
-  // 同一次确认冻结草稿、证明和幂等键；未知结果只能重放原意图，不能再次创建。
-  let submissionIntent: { draft: ExportDraft; precheckId: string; key: string } | undefined
-  const submissionLocked = computed(() => submitting.value || submissionUncertain.value || !!submittedTaskID.value)
   const persistence = useExportDraftPersistence({ ...deps, resetReview,
     busy: computed(() => submissionLocked.value || startingPrecheck.value || precheckRunning.value || previewingCommand.value),
   })
@@ -61,12 +60,12 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
   function resetReview() {
     previewEpoch++; precheckStartEpoch++; copyEpoch++; submissionEpoch++
     autoPrecheckVersion = autoPreviewVersion = -1
-    previewingCommand.value = startingPrecheck.value = submitting.value = false
+    previewingCommand.value = startingPrecheck.value = false
     stopPrecheckPolling()
     commandPreview.value = null; activePrecheck.value = null; precheckID.value = ''
     commandPreviewFailure.value = copyNotice.value = copyFailure.value = precheckFailure.value = submissionFailure.value = ''
-    submitConfirmationOpen.value = false; submittedTaskID.value = disposed ? '' : currentDraft.value?.submittedTaskId ?? ''
-    submissionUncertain.value = false; submissionIntent = undefined
+    submitConfirmationOpen.value = false
+    submission.reset(disposed ? '' : currentDraft.value?.submittedTaskId)
     openingSubmittedTask.value = false
   }
 
@@ -150,7 +149,7 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
     if (disposed || submitting.value || submittedTaskID.value || startingPrecheck.value || precheckRunning.value) return false
     const draft = currentDraft.value
     // 原请求已可能提交时，证明过期不阻止按同一键恢复回执；服务端仍复验当前授权。
-    if (submissionUncertain.value && submissionIntent) return draft?.id === submissionIntent.draft.id && draft.revision === submissionIntent.draft.revision && draft.configFingerprint === submissionIntent.draft.configFingerprint
+    if (submissionUncertain.value && submission.intent) return draft?.id === submission.intent.draft.id && draft.revision === submission.intent.draft.revision && draft.configFingerprint === submission.intent.draft.configFingerprint
     return precheckReadyForSubmission.value
   })
   const canStartPrecheck = computed(() => Boolean(currentDraft.value && currentDraft.value.draftState !== 'EDITING' && commandPreview.value && !draftDirty.value
@@ -170,6 +169,9 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
     if (precheckExpired.value || activePrecheck.value?.status === 'EXPIRED') return { type: 'warning', message: '预检查结果已过期', description: '请重新检查，取得当前有效的结果后再提交。' }
     if (activePrecheck.value?.status === 'INVALIDATED') return { type: 'warning', message: '预检查结果已失效', description: '请核对当前配置并重新检查。' }
     if (activePrecheck.value?.status === 'FAILED') return { type: 'error', message: '预检查未通过', description: `${precheckBlockingSummary(precheckRows.value) || '检查结果不完整'}。请按对应项目修正后重新检查。` }
+    if (precheckReadyForSubmission.value && connectionOnlyExport(displayedDraftConfig.value)) {
+      return { type: 'warning', message: '可以提交，源库和对象权限尚未核实', description: `请核对数据库 / Schema「${currentDraft.value.config.objectScope.database}」及读取权限。库名错误或权限不足可能导致导出失败。` }
+    }
     if (precheckReadyForSubmission.value) return { type: 'success', message: '预检查通过，可以提交', description: '当前配置的必需检查全部通过；提交后才会启动导出。' }
     if (activePrecheck.value) return { type: 'warning', message: '预检查结果无法用于当前配置', description: '结果缺失、绑定不一致或命令已变化；请重新检查。' }
     return { type: 'info', message: '等待自动预检查', description: '准备就绪后自动开始；检查结束后可手动重新检查。' }
@@ -177,11 +179,9 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
 
   const derivedDraftBindingLocked = computed(() => !!currentDraft.value?.sourceTaskId && typeof route.query.draft === 'string' && route.query.draft === currentDraft.value.id)
 
-  let precheckPollTimer: ReturnType<typeof setTimeout> | undefined
+  const polling = usePrecheckSession()
 
-  let precheckPollResolve: (() => void) | undefined
 
-  let precheckPollVersion = 0
 
   // 保存仅持久化输入；进入第五步才准备命令，每个版本自动尝试一次，失败保留显式重试。
   watch([activeStep, currentDraft, draftDirty, creatingDraft, loadingDraft, previewingCommand, hydratingDerivedDraft], () => {
@@ -222,7 +222,7 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
     copyNotice.value = copyFailure.value = ''
     // 剪贴板回调不能在预览变化、切换草稿或卸载后恢复旧成功或错误。
     try {
-      await navigator.clipboard.writeText(preview.command)
+      await copyPlainText(preview.command)
       if (valid()) copyNotice.value = '脱敏命令已复制。'
     } catch {
       if (valid()) copyFailure.value = '复制失败，请检查浏览器剪贴板权限或手动选择复制。'
@@ -306,45 +306,24 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
   async function confirmSubmitTask() {
     if (disposed || !currentDraft.value || !activePrecheck.value || !canSubmit.value) return
     const request = ++submissionEpoch, version = formVersion.value
-    if (!submissionIntent) {
-      try { submissionIntent = { draft: JSON.parse(JSON.stringify(currentDraft.value)), precheckId: activePrecheck.value.id, key: crypto.randomUUID() } }
-      catch { submissionFailure.value = '无法生成安全提交标识，请刷新后重试。'; return }
-    }
-    const intent = submissionIntent
-    submitting.value = true
+    const active = () => !disposed && request === submissionEpoch && version === formVersion.value
     submissionFailure.value = ''
-    try {
-      const taskID = await api.submitExportDraft(intent.draft, intent.precheckId, intent.key)
-      if (disposed || request !== submissionEpoch || version !== formVersion.value) return
-      submitConfirmationOpen.value = false
-      submittedTaskID.value = taskID
-      submissionUncertain.value = false
-      await openSubmittedTask()
-    } catch (error) {
-      if (disposed || request !== submissionEpoch) return
-      let rejection = error
-      try {
-        const observed = await api.getPrecheck(intent.precheckId)
-        if (disposed || request !== submissionEpoch) return
-        if (observed.id === intent.precheckId && observed.draftId === intent.draft.id && observed.draftRevision === intent.draft.revision && observed.configFingerprint === intent.draft.configFingerprint && observed.submittedTaskId) {
-          submittedTaskID.value = observed.submittedTaskId; submissionUncertain.value = false; submitConfirmationOpen.value = false
-          await openSubmittedTask(); return
-        }
-      } catch (readError) {
-        if (readError && typeof readError === 'object' && 'status' in readError && [401, 403, 404].includes(Number(readError.status))) rejection = readError
-      }
-      if (disposed || request !== submissionEpoch) return
-      const status = rejection && typeof rejection === 'object' && 'status' in rejection ? Number(rejection.status) : 0
-      if ([400, 401, 403, 404, 409, 412, 422].includes(status)) {
-        resetReview()
-        autoPrecheckVersion = autoPreviewVersion = formVersion.value
-        submissionFailure.value = '提交被拒绝，请核对权限和当前配置后重新预检查。'
-      } else {
-        submissionUncertain.value = true
-        submissionFailure.value = '提交结果尚未确认。核对将复用原提交，请勿另建相同任务。'
-      }
-    } finally {
-      if (!disposed && request === submissionEpoch) submitting.value = false
+    const outcome = await submission.submit(
+      { draft: currentDraft.value, precheckId: activePrecheck.value.id }, active,
+      intent => api.submitExportDraft(intent.draft, intent.precheckId, intent.key),
+      (id, key) => api.getPrecheck(id, key),
+      async () => {
+        submitConfirmationOpen.value = false
+        await openSubmittedTask()
+      },
+    )
+    if (!active()) return
+    if (outcome === 'unavailable') submissionFailure.value = '无法生成安全提交标识，请刷新后重试。'
+    if (outcome === 'unknown') submissionFailure.value = '提交结果尚未确认。核对将复用原提交，请勿另建相同任务。'
+    if (outcome === 'rejected') {
+      resetReview()
+      autoPrecheckVersion = autoPreviewVersion = formVersion.value
+      submissionFailure.value = '提交被拒绝，请核对权限和当前配置后重新预检查。'
     }
   }
 
@@ -358,10 +337,10 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
   }
 
   async function pollPrecheck(id: string) {
-    const pollVersion = ++precheckPollVersion
-    while (!disposed && pollVersion === precheckPollVersion) {
+    const pollVersion = polling.begin()
+    while (!disposed && polling.current(pollVersion)) {
       const result = await api.getPrecheck(id)
-      if (disposed || pollVersion !== precheckPollVersion) return
+      if (disposed || !polling.current(pollVersion)) return
       if (result.id !== id) throw new Error('预检查回执与当前请求不匹配。')
       activePrecheck.value = result
       if (isTerminalPrecheckStatus(result.status)) {
@@ -372,33 +351,15 @@ export function useExportDraftLifecycle(deps: ExportForm & Pick<ExportReferences
     }
   }
 
-  function waitForPrecheckPoll(pollVersion: number): Promise<void> {
-    return new Promise((resolve) => {
-      precheckPollResolve = () => {
-        precheckPollResolve = undefined
-        resolve()
-      }
-      precheckPollTimer = setTimeout(() => {
-        precheckPollTimer = undefined
-        if (pollVersion === precheckPollVersion) precheckPollResolve?.()
-      }, 1000)
-    })
-  }
-
-  function stopPrecheckPolling() {
-    precheckPollVersion += 1
-    if (precheckPollTimer !== undefined) {
-      clearTimeout(precheckPollTimer)
-      precheckPollTimer = undefined
-    }
-    precheckPollResolve?.()
-  }
+  function waitForPrecheckPoll(pollVersion: number) { return polling.wait(pollVersion, 1000) }
+  function stopPrecheckPolling() { polling.cancel() }
 
   function isTerminalPrecheckStatus(status: string) {
     return status === 'SUCCEEDED' || status === 'FAILED' || status === 'EXPIRED' || status === 'INVALIDATED'
   }
 
   function precheckNotice(precheck: Precheck) {
+    if (precheck.status === 'SUCCEEDED' && connectionOnlyExport(displayedDraftConfig.value)) return '预检查已完成，源库是否存在及对象读取权限尚未核实。'
     if (precheck.status === 'SUCCEEDED') return '预检查已通过；结果仍需与当前配置和有效期匹配，提交后 Agent 才会启动 OBDUMPER。'
     if (precheck.status === 'FAILED') return '预检查未通过；请按结果修正配置并保存后重新检查。'
     if (precheck.status === 'EXPIRED') return '预检查在 Agent 完成前已过期；请重新发起。'

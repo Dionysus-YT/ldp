@@ -4,7 +4,7 @@
 
 ## 读取与权限
 
-- `GET /api/v1/settings/tools` 使用现有浏览器身份；`TOOL_COMPATIBILITY_READ(platform)` 只允许当前 ACTIVE 系统管理员。不新增角色、可授予能力或业务对象范围，不授予节点事实读取。
+- `GET /api/v2/settings/tools` 使用现有浏览器身份；`TOOL_COMPATIBILITY_READ(platform)` 只允许当前 ACTIVE 系统管理员。不新增角色、可授予能力或业务对象范围，不授予节点事实读取。
 - 先授权再读取，返回成功或失败前再次复验。撤权统一为不可访问，不通过状态或错误差异泄露目录；机器身份和其他对象范围不适用。
 - 无查询、正文或写方法，未知长度正文也拒绝；响应 `Cache-Control: no-store`。缺失服务、目录错误、取消和无效时间失败关闭，错误不返回内部路径或原始异常。
 
@@ -15,13 +15,13 @@
 | 工具/模块 | 当前事实 |
 |---|---|
 | OBDUMPER | 受控目标及模块内置新建默认目标均为 `4.3.5-RELEASE`，没有平台持久覆盖。 |
-| 导出目录 | `metadataSelection=TASK_CONFIGURATION`；现役生成路径按配置选择 v5、v7、v9-combined-object-selection、v10-ddl-text-formats、v11-expert-parameters。版本保持完整受控 ID，不按字符串“最新”排序或静默升级。 |
-| 导出历史目录 | v6 与 v8-object-selection 的 `usage=HISTORICAL_REPLAY`，仅由已冻结草稿显式重放，不作为新建候选。其余目录标记 `TASK_CONFIGURATION` 不代表任意配置均可使用。 |
+| 导出目录 | `metadataSelection=TASK_CONFIGURATION`；现役生成路径按配置选择 v5、v7、v9-combined-object-selection、v10-ddl-text-formats、v11-expert-parameters、v12-schema-boolean、v13-oracle-objects。版本保持完整受控 ID，不按字符串“最新”排序或静默升级。 |
+| 导出目录边界 | v6 与 v8 不再接受生成或重放请求。目录继承依赖不代表可以直接选择该版本。 |
 | OBLOADER | 受控目标及两个模块的内置默认目标为 `4.3.5-RELEASE`；普通/旁路目标必须一致，但参数与资格不合并。 |
 | 普通导入 | 固定 `obloader-4.3.5-normal-v1`，`taskType=OBLOADER_NORMAL_IMPORT`、`metadataSelection=FIXED`。 |
 | 旁路导入 | 固定 `obloader-4.3.5-direct-v1`，`taskType=OBLOADER_DIRECT_LOAD`、`metadataSelection=FIXED`。研究目录 103 项不因此变成活动页面的 103 个可用选项。 |
 
-现役导出并不存在全平台单一“活动元数据版本”配置。页面如实读取配置选择与历史重放分类，属于实现事实补充；不取消已确认的后续受控版本管理设计，也不把只读目录列表当作可激活列表。支持目标只说明产品当前内置目标，真实能力仍受任务模块、组合验证、节点环境、用户授权和执行门禁约束。
+现役导出并不存在全平台单一“活动元数据版本”配置。页面只读取现行配置目录，属于实现事实补充；不取消已确认的后续受控版本管理设计，也不把只读目录列表当作可激活列表。支持目标只说明产品当前内置目标，真实能力仍受任务模块、组合验证、节点环境、用户授权和执行门禁约束。
 
 ## 数据与页面边界
 

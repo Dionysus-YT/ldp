@@ -72,7 +72,7 @@ export function useOverview(options: OverviewOptions = {}) {
       if (problem.status === 401 || problem.status === 403) {
         invalidateAuthorization(problem.status)
       } else {
-        failure.value = problem.code === 'RESPONSE_INVALID' ? '首页快照无法校验，请核对网页与控制面版本后重试。' : '首页快照读取失败，请检查控制面状态后重试。'
+        failure.value = problem.code === 'RESPONSE_INVALID' ? '首页快照无法校验，请核对网页与服务端版本后重试。' : '首页快照读取失败，请检查服务端状态后重试。'
       }
     } finally {
       if (active()) { loading.value = refreshing.value = false; controller = undefined; schedule() }

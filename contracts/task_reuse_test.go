@@ -9,7 +9,7 @@ import (
 func Test任务草稿与模板复用显式类型边界(t *testing.T) {
 	spec := loadOpenAPI(t)
 	paths := object(t, spec, "paths")
-	for _, path := range []string{"/api/v1/task-drafts", "/api/v1/config-templates", "/api/v1/config-templates/{templateId}", "/api/v1/config-templates/{templateId}:create-draft"} {
+	for _, path := range []string{"/api/v2/task-drafts", "/api/v2/config-templates", "/api/v2/config-templates/{templateId}", "/api/v2/config-templates/{templateId}:create-draft"} {
 		if _, exists := paths[path]; !exists {
 			t.Fatalf("缺少任务复用入口 %s", path)
 		}

@@ -4,16 +4,15 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   ContainerFilled,
   DatabaseFilled,
-  ExportOutlined,
   FileTextFilled,
   HddFilled,
   HomeFilled,
-  ImportOutlined,
   ProfileFilled,
   ThunderboltFilled,
 } from '@ant-design/icons-vue'
 import ProductHeader from './ProductHeader.vue'
 import ProductSystemNavigation from './ProductSystemNavigation.vue'
+import { ExportTaskFilled, ImportTaskFilled } from './TaskTransferIcons'
 import { provideLogoutGuard } from '@/composables/useLogoutGuard'
 import { Button, Modal, Tooltip } from 'ant-design-vue'
 
@@ -42,7 +41,7 @@ watch(() => route.fullPath, () => { navigationOpen.value = false })
 
 const navGroups = [
   { label: '运行概览', items: [{ label: '首页', to: '/', icon: HomeFilled }] },
-  { label: '任务配置', items: [{ label: '数据源管理', to: '/data-sources', icon: DatabaseFilled }, { label: '导出任务', to: '/exports/new', icon: ExportOutlined }, { label: '普通导入', to: '/imports/normal/new', icon: ImportOutlined }, { label: '旁路导入', to: '/imports/direct/new', icon: ThunderboltFilled }, { label: '模板中心', to: '/templates', icon: ProfileFilled }] },
+  { label: '任务配置', items: [{ label: '数据源管理', to: '/data-sources', icon: DatabaseFilled }, { label: '导出任务', to: '/exports/new', icon: ExportTaskFilled }, { label: '普通导入', to: '/imports/normal/new', icon: ImportTaskFilled }, { label: '旁路导入', to: '/imports/direct/new', icon: ThunderboltFilled }, { label: '模板中心', to: '/templates', icon: ProfileFilled }] },
   { label: '运行与支持', items: [{ label: '任务中心', to: '/tasks', icon: ContainerFilled }, { label: '执行节点', to: '/nodes', icon: HddFilled }, { label: '日志中心', to: '/logs', icon: FileTextFilled }] },
 ]
 
@@ -73,6 +72,6 @@ const activeNavigation = computed(() => navGroups.flatMap((group) => group.items
     <div class="page-frame">
       <main id="main-workspace" class="page-content" :class="{ 'page-content-wide': wideContent }" tabindex="-1"><slot /></main>
     </div>
-    <Modal :open="helpOpen" title="LDP" :footer="null" @cancel="helpOpen = false"><p>OB Loader / Dumper 4.3.5 的轻量可视化编排平台。</p><p>从数据源开始配置任务，在预检查后核对脱敏命令；执行状态与失败原因在任务中心查看。</p><p>数据源保存与连接测试相互独立，页面不会直接连接数据库。</p><Button @click="helpOpen = false">关闭</Button></Modal>
+    <Modal :open="helpOpen" title="LDP" :footer="null" @cancel="helpOpen = false"><p>OB Loader/Dumper 的轻量可视化编排平台。</p><p>从数据源开始配置任务，在预检查后核对脱敏命令；执行状态与失败原因在任务中心查看。</p><p>数据源保存与连接测试相互独立，页面不会直接连接数据库。</p><Button @click="helpOpen = false">关闭</Button></Modal>
   </div>
 </template>

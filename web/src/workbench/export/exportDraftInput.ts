@@ -113,7 +113,7 @@ export const BLOCK_SIZE_PATTERN = /^[1-9][0-9]*(MB|ROW)?$/
 // 时间格式只允许 ASCII 空格与已核验的格式字符，不能把制表符或换行作为空白字符接受。
 const TIMESTAMP_FORMAT_PATTERN = /^[A-Za-z0-9 \-/:.'TZ]+$/
 
-// 结果集入口只接受受控的单条 SELECT，行数上限由控制面按租户模式写入外层查询。
+// 结果集入口只接受受控的单条 SELECT，行数上限由服务端按租户模式写入外层查询。
 export function queryResultInputMessage(querySql: string, rowLimit: string): string {
   if (!/^[1-9][0-9]*$/.test(rowLimit) || Number(rowLimit) > 2147483647) return '查询结果条数限制须为 1～2147483647 的整数。'
   const query = querySql.trim()
@@ -267,7 +267,7 @@ export function validateExportDraftInput(values: ExportDraftFormValues): ExportD
     // 文件布局、筛选与性能选项官方不限定格式，CSV/CUT/SQL 均参与校验。
     if (values.formatKind === 'CSV' && values.columnQuoteMode !== '' && !CSV_QUOTE_MODES.includes(values.columnQuoteMode)) return { valid: false, message: 'CSV 包围模式不是受支持的枚举值。' }
     if (values.formatKind === 'CSV' && values.columnQuoteMode === 'none' && !values.escapeCharacter) return { valid: false, message: '不使用包围符时，请填写转义字符。' }
-    if (values.formatKind === 'CSV' && (Array.from(values.columnSeparator).length > 1 || Array.from(values.columnQuote).length > 1)) return { valid: false, message: 'CSV 字段分隔符和文本识别符在 OBDUMPER 4.3.5 中仅支持单字符。' }
+    if (values.formatKind === 'CSV' && (Array.from(values.columnSeparator).length > 1 || Array.from(values.columnQuote).length > 1)) return { valid: false, message: 'CSV 字段分隔符和文本识别符仅支持单字符。' }
     if ((values.formatKind === 'CSV' || values.formatKind === 'CUT') && !isValidEscapeCharacter(values.escapeCharacter)) return { valid: false, message: '转义字符当前仅支持单个 ASCII 字符，且不能使用换行或 NUL。' }
     // 前置 DROP 与保留 Schema 仅在 DDL 内容时生效；紧凑 Schema 已在上方按表 DDL 范围单独失败关闭。
     if (values.contentKind === 'DATA_ONLY' && (values.dropObject || values.retainSchema)) return { valid: false, message: 'DDL 行为参数仅在导出 DDL 内容时生效。' }

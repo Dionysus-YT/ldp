@@ -1,4 +1,4 @@
-// Package precheckcontract 定义控制面与 Agent 共享的固定预检查结果契约。
+// Package precheckcontract 定义服务端与 Agent 共享的固定预检查结果契约。
 // 它只表达固定检查、受控状态和有限证据码，不包含路径、SQL、命令或秘密。
 //
 // 当前本地清单为七项，对象存储清单为九项；未授权或不可用的检查保持 UNKNOWN。
@@ -94,22 +94,9 @@ func StorageOutputChecks() []string {
 	return append([]string{"DATABASE_CONNECTIVITY", "OBJECT_ACCESS", "TOOL_ENVIRONMENT", "NODE_RESOURCE", "OUTPUT_PATH", "AVAILABLE_SPACE"}, storageChecks...)
 }
 
-// LegacyChecks 仅用于还原已持久化的历史六项报告，不允许新的完成回执使用旧清单。
-func LegacyChecks(storage bool) []string {
-	if storage {
-		return []string{"DATABASE_CONNECTIVITY", "OBJECT_ACCESS", "TOOL_ENVIRONMENT", "AVAILABLE_SPACE", "STORAGE_CONNECTIVITY", "STORAGE_AUTH"}
-	}
-	return []string{"DATABASE_CONNECTIVITY", "OBJECT_ACCESS", "TOOL_ENVIRONMENT", "OUTPUT_PATH", "OUTPUT_EMPTY", "AVAILABLE_SPACE"}
-}
-
 // FixedChecks 返回当前本地检查清单副本，调用方不能修改全局范围。
 func FixedChecks() []string {
 	return append([]string(nil), fixedChecks...)
-}
-
-// StorageChecks 返回对象存储专用检查清单的副本。
-func StorageChecks() []string {
-	return append([]string(nil), storageChecks...)
 }
 
 // ValidResult 只接受固定检查与状态组合的受控证据码。

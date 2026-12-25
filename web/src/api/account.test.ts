@@ -14,7 +14,7 @@ describe('账户认证 API', () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
     await createAccountApi({ fetcher, csrfToken: () => 'synthetic-csrf' }).changePassword('synthetic-current', 'synthetic-next')
     const [path, init] = fetcher.mock.calls[0]!
-    expect(path).toBe('/api/v1/session/password')
+    expect(path).toBe('/api/v2/session/password')
     expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', headers: { 'X-CSRF-Token': 'synthetic-csrf', 'Content-Type': 'application/x-www-form-urlencoded' } })
     expect((init.body as URLSearchParams).get('currentPassword')).toBe('synthetic-current')
     fetcher.mockClear()
